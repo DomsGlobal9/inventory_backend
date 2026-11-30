@@ -1,3 +1,4 @@
+import { onStockMovement as followSupplierCredit } from './supplier-credit';
 import { prisma } from '../lib/prisma';
 import { TransactionType, InventoryReason, Prisma } from '@prisma/client';
 import { InventoryAlertService } from './inventory-alert.service';
@@ -300,6 +301,16 @@ export class InventoryMutationService {
         scanned: spots,
         itemName: variant.product?.title ? `${variant.product.title} (${variant.sku})` : variant.sku
       });
+
+      // 4c. A supplier's pieces on credit (sale or return): whatever channel sold, used, lost or returned one, it is
+      // recorded here, in this transaction -- or the movement is refused (own stock into a credit item).
+      if (!shelfMove) {
+        await followSupplierCredit(tx, {
+          clientId, variantId, locationId, reason, quantityDelta, referenceType, referenceId, transactionId: transaction.id, createdBy,
+          boutique: boutique ? { kind: boutique.kind, orderRef: boutique.orderRef ?? null, actorName: boutique.actorName ?? null } : null,
+          product: { title: variant.product.title, soldBy: variant.product.soldBy }, sku: variant.sku
+        });
+      }
 
       if (shelfMove) {
         // The location holds what it held: no alert to re-evaluate, nothing for a storefront to hear.

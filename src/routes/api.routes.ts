@@ -18,6 +18,7 @@ import photoJobsRoutes from './photo-jobs.routes';
 import searchRoutes from './search.routes';
 import stockCountRoutes from './stock-count.routes';
 import supplierRoutes from './supplier.routes';
+import supplierCreditRoutes from './supplier-credit.routes';
 import purchaseOrderRoutes from './purchase-order.routes';
 import reportRoutes from './report.routes';
 import customerRoutes from './customer.routes';
@@ -206,6 +207,8 @@ router.use('/photo-jobs', photoJobsRoutes);
 router.use('/search', hideCost, searchRoutes);
 router.use('/stock-counts', hideCost, stockCountRoutes);
 router.use('/suppliers', supplierRoutes);
+// Suppliers on credit -- sale or return (PLAN-supplier-credit.md, 30 Nov 2026): its own service.
+router.use('/supplier-credit', supplierCreditRoutes);
 // Mounted at the root because it spans two nouns -- /suppliers/:id/products and
 // /variants/:id/suppliers are the same relationship read from either end.
 router.use('/', supplierProductRoutes);

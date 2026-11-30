@@ -66,12 +66,24 @@ export const UNIT_COST = Prisma.sql`COALESCE(
   0
 )`;
 
+/**
+ * A supplier's pieces on credit (sale or return, PLAN-supplier-credit.md) are not the shop's money until sold or bought
+ * out: they come off the quantity valued -- only for items that hold some (an oversold item's negative count is valued
+ * exactly as before). Per item; at one store the credit pieces are taken off that store's count
+ * first, which never overstates the shop's own value.
+ */
+const creditLeft = (clientFilter: Prisma.Sql) => Prisma.sql`
+  SELECT l.client_id, l.variant_id, SUM(GREATEST(l.qty_in - l.qty_sold - l.qty_back - l.qty_bought - l.qty_lost, 0)) AS credit
+  FROM consignment_lines l JOIN consignments c ON c.id = l.consignment_id
+  WHERE c.status IN ('OPEN', 'DUE') ${clientFilter}
+  GROUP BY l.client_id, l.variant_id`;
+
 /** Stock on hand valued for one client, optionally at one location. Trashed products excluded. */
 export async function inventoryValueFor(clientId: string, locationId?: string): Promise<number> {
   const atLocation = locationId ? Prisma.sql`AND location_id = ${locationId}` : Prisma.empty;
 
   const rows = await prisma.$queryRaw<{ totalValue: string | null }[]>`
-    SELECT SUM(COALESCE(s.qty, 0) * ${UNIT_COST}) AS "totalValue"
+    SELECT SUM((CASE WHEN cr.credit IS NULL THEN COALESCE(s.qty, 0) ELSE GREATEST(COALESCE(s.qty, 0) - cr.credit, 0) END) * ${UNIT_COST}) AS "totalValue"
     FROM inventory_product_variants v
     JOIN inventory_products p ON v.product_id = p.id
     LEFT JOIN (
@@ -80,6 +92,7 @@ export async function inventoryValueFor(clientId: string, locationId?: string): 
       WHERE client_id = ${clientId} ${atLocation}
       GROUP BY variant_id
     ) s ON s.variant_id = v.id
+    LEFT JOIN (${creditLeft(Prisma.sql`AND c.client_id = ${clientId}`)}) cr ON cr.variant_id = v.id
     WHERE v.client_id = ${clientId} AND p.status != 'TRASHED'
   `;
   return Number(rows?.[0]?.totalValue ?? 0);
@@ -94,7 +107,7 @@ export async function inventoryValueFor(clientId: string, locationId?: string): 
  */
 export async function inventoryValueByClient(): Promise<Map<string, number>> {
   const rows = await prisma.$queryRaw<{ client_id: string; totalValue: string | null }[]>`
-    SELECT v.client_id, SUM(COALESCE(s.qty, 0) * ${UNIT_COST}) AS "totalValue"
+    SELECT v.client_id, SUM((CASE WHEN cr.credit IS NULL THEN COALESCE(s.qty, 0) ELSE GREATEST(COALESCE(s.qty, 0) - cr.credit, 0) END) * ${UNIT_COST}) AS "totalValue"
     FROM inventory_product_variants v
     JOIN inventory_products p ON v.product_id = p.id
     LEFT JOIN (
@@ -102,6 +115,7 @@ export async function inventoryValueByClient(): Promise<Map<string, number>> {
       FROM inventory_stocks
       GROUP BY client_id, variant_id
     ) s ON s.variant_id = v.id AND s.client_id = v.client_id
+    LEFT JOIN (${creditLeft(Prisma.empty)}) cr ON cr.variant_id = v.id AND cr.client_id = v.client_id
     WHERE p.status != 'TRASHED'
     GROUP BY v.client_id
   `;

@@ -1,3 +1,4 @@
+import { refuseIfOnCredit } from './supplier-credit';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { generateSequentialCode } from '../utils/codeGenerator';
@@ -121,6 +122,11 @@ export class SupplierService {
     });
     
     if (!supplier) throw notFound("Supplier not found");
+    // Credit deliveries are this supplier's history too (30 Nov 2026): open ones must be settled, and settled ones kept.
+    await refuseIfOnCredit(prisma as any, clientId, { supplierId: id });
+    if (await prisma.consignment.count({ where: { clientId, supplierId: id } })) {
+      throw Object.assign(new Error('This supplier has credit deliveries, so it is kept for their history. Switch it off instead.'), { statusCode: 409 });
+    }
     
     if (supplier.purchaseOrders.length > 0) {
       throw new Error("Cannot delete supplier with historical purchase orders. Deactivate instead.");

@@ -22,6 +22,7 @@ import { tenantRateLimiter } from './middleware/rate-limiter.middleware';
 import { ModuleOutboxDispatcher } from './services/module-outbox';
 import { CrmLinkWorker } from './services/crm-identity';
 import { SnapshotScheduler } from './jobs/snapshot.scheduler';
+import { SupplierCreditScheduler } from './jobs/supplier-credit.scheduler';
 import { HousekeepingScheduler } from './jobs/housekeeping.scheduler';
 import { WhatsAppDayBookScheduler } from './jobs/whatsapp-daybook.scheduler';
 import { OfferMirrorWorker } from './services/shopify-discounts';
@@ -305,6 +306,8 @@ app.listen(PORT, () => {
     // Every customer of a shop with CRM on gets CRM's id (waits quietly until both sides are set up).
     CrmLinkWorker.start();
     HousekeepingScheduler.start();
+    // Suppliers on credit: deliveries past their due date become due, their pieces held (services/supplier-credit).
+    SupplierCreditScheduler.start();
     WhatsAppDayBookScheduler.start();
     CampaignsScheduler.start();
     OfferMirrorWorker.start();

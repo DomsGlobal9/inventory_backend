@@ -7,6 +7,7 @@
  *
  * Statuses in CRM-B's words: DRAFT, ORDERED, PARTLY_RECEIVED, RECEIVED, CANCELLED (ours: SENT for ORDERED).
  */
+import { termsFrom } from '../supplier-credit';
 import { Prisma, PurchaseOrderStatus } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { factorOf, formatQty, type SoldBy } from '../../lib/units';
@@ -53,7 +54,9 @@ function supplierFields(input: any, partial: boolean) {
 
 const supplierView = (s: any) => ({
   id: s.id, code: s.supplierCode, name: s.name, contactPerson: s.contactPerson ?? null, phone: s.phone ?? null, email: s.email ?? null,
-  address: s.address ?? null, gstin: s.gstin ?? null, notes: s.notes ?? null, active: s.isActive
+  address: s.address ?? null, gstin: s.gstin ?? null, notes: s.notes ?? null, active: s.isActive,
+  // How the shop buys from them (30 Nov 2026): PREPAID, or ON_CREDIT (sale or return; see /credit-deliveries).
+  buyingTerms: s.buyingTerms ?? 'PREPAID', creditDays: s.creditDays ?? 90
 });
 
 async function refuseTakenName(tx: Db, clientId: string, name: string, notId?: string) {
@@ -63,7 +66,7 @@ async function refuseTakenName(tx: Db, clientId: string, name: string, notId?: s
 
 export async function addSupplier(tx: Db, actor: Actor, input: any) {
   mustSupply(actor);
-  const data = supplierFields(input, false);
+  const data: Record<string, unknown> = { ...supplierFields(input, false), ...termsFrom(input ?? {}) };
   // Supplier names have no unique index: two adds of "Ravi Silks" at the same moment are queued, so the second sees the first.
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`boutique-supplier|${actor.clientId}`}))::text`;
   await refuseTakenName(tx, actor.clientId, data.name as string);
@@ -76,7 +79,7 @@ export async function changeSupplier(tx: Db, actor: Actor, id: string, input: an
   mustSupply(actor);
   const s = await tx.supplier.findFirst({ where: { id, clientId: actor.clientId } });
   if (!s) throw problem('That supplier is not in this shop.', 404);
-  const data = supplierFields(input, true);
+  const data: Record<string, unknown> = { ...supplierFields(input, true), ...termsFrom(input ?? {}) };
   if (!Object.keys(data).length) throw problem('Nothing to change.');
   if (data.name) {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`boutique-supplier|${actor.clientId}`}))::text`;

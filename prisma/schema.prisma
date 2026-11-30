@@ -1028,6 +1028,12 @@ model Supplier {
 
   isActive Boolean @default(true) @map("is_active")
 
+  /// How the shop buys from this supplier (PLAN-supplier-credit.md, 30 Nov 2026): PREPAID (pays first, purchase
+  /// orders) or ON_CREDIT (sale or return: pays only for what sold, gives the rest back). Text, never an enum.
+  buyingTerms String @default("PREPAID") @map("buying_terms")
+  /// The usual credit period for an on-credit delivery, in days.
+  creditDays  Int    @default(90) @map("credit_days")
+
   lastOrderDate DateTime? @map("last_order_date")
   totalOrders   Int       @default(0) @map("total_orders")
 
@@ -5905,4 +5911,133 @@ model UpiClaim {
   @@index([clientId, status])
   @@index([status, expiresAt])
   @@map("upi_claims")
+}
+
+
+// ── Suppliers on credit: sale or return (PLAN-supplier-credit.md, 30 Nov 2026) ─────────────────────────────────
+// Its own service (services/supplier-credit), used by Inventory's screens and the boutique app.
+
+/// One credit delivery from a supplier. status: OPEN, DUE (past its due date with pieces left), TO_PAY (nothing left,
+/// money still owed), SETTLED, CANCELLED.
+model Consignment {
+  id         String    @id @default(uuid())
+  clientId   String    @map("client_id")
+  number     String
+  supplierId String    @map("supplier_id")
+  locationId String    @map("location_id")
+  challanNo  String?   @map("challan_no")
+  receivedAt DateTime  @default(now()) @map("received_at")
+  dueAt      DateTime  @map("due_at")
+  status     String    @default("OPEN")
+  /// Past the due date, its pieces are kept off sale (held) until extended, given back or bought out.
+  holdOnDue  Boolean   @default(true) @map("hold_on_due")
+  notes      String?
+  requestId  String?   @map("request_id")
+  createdBy  String?   @map("created_by")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
+  settledAt  DateTime? @map("settled_at")
+  cancelledAt DateTime? @map("cancelled_at")
+
+  lines    ConsignmentLine[]
+  events   ConsignmentEvent[]
+  payments ConsignmentPayment[]
+
+  @@unique([clientId, number])
+  @@unique([clientId, requestId])
+  @@index([clientId, status, dueAt])
+  @@index([supplierId])
+  @@map("consignments")
+}
+
+/// One item of a credit delivery, in the item's base unit (pieces, or centimetres of cloth).
+model ConsignmentLine {
+  id               String      @id @default(uuid())
+  clientId         String      @map("client_id")
+  consignmentId    String      @map("consignment_id")
+  consignment      Consignment @relation(fields: [consignmentId], references: [id], onDelete: Cascade)
+  variantId        String      @map("variant_id")
+  qtyIn            Int         @map("qty_in")
+  /// Sold, or used for a stitching order.
+  qtySold          Int         @default(0) @map("qty_sold")
+  qtyBack          Int         @default(0) @map("qty_back")
+  /// Bought out, or refused by the supplier at return: the shop's own now, paid for.
+  qtyBought        Int         @default(0) @map("qty_bought")
+  /// Lost or damaged while with the shop: the shop pays.
+  qtyLost          Int         @default(0) @map("qty_lost")
+  /// The price agreed per unit (per piece, per metre), in paise.
+  agreedPricePaise Int         @map("agreed_price_paise")
+  createdAt        DateTime    @default(now()) @map("created_at")
+
+  @@unique([consignmentId, variantId])
+  @@index([clientId, variantId])
+  @@map("consignment_lines")
+}
+
+/// What happened to a credit delivery, one row each. amountPaise is what it adds to (or takes off) what is owed.
+model ConsignmentEvent {
+  id             String      @id @default(uuid())
+  clientId       String      @map("client_id")
+  consignmentId  String      @map("consignment_id")
+  consignment    Consignment @relation(fields: [consignmentId], references: [id], onDelete: Cascade)
+  lineId         String?     @map("line_id")
+  variantId      String?     @map("variant_id")
+  kind           String
+  quantity       Int         @default(0)
+  amountPaise    Int         @default(0) @map("amount_paise")
+  /// For a sale (or use, loss): how much of it came back since.
+  reversedQty    Int         @default(0) @map("reversed_qty")
+  salesOrderId   String?     @map("sales_order_id")
+  orderNumber    String?     @map("order_number")
+  customerId     String?     @map("customer_id")
+  customerName   String?     @map("customer_name")
+  channel        String?
+  salePricePaise Int?        @map("sale_price_paise")
+  dispatchId     String?     @map("dispatch_id")
+  salesReturnId  String?     @map("sales_return_id")
+  transactionId  String?     @map("transaction_id")
+  locationId     String?     @map("location_id")
+  note           String?
+  actorName      String?     @map("actor_name")
+  createdBy      String?     @map("created_by")
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  @@index([transactionId])
+  @@index([clientId, createdAt, id])
+  @@index([consignmentId])
+  @@index([clientId, customerId])
+  @@index([variantId, kind])
+  @@map("consignment_events")
+}
+
+/// Money paid to the supplier against a credit delivery.
+model ConsignmentPayment {
+  id                String      @id @default(uuid())
+  clientId          String      @map("client_id")
+  consignmentId     String      @map("consignment_id")
+  consignment       Consignment @relation(fields: [consignmentId], references: [id], onDelete: Cascade)
+  amountPaise       Int         @map("amount_paise")
+  method            String?
+  reference         String?
+  paidAt            DateTime    @default(now()) @map("paid_at")
+  supplierInvoiceNo String?     @map("supplier_invoice_no")
+  gstPaise          Int?        @map("gst_paise")
+  note              String?
+  createdBy         String?     @map("created_by")
+  createdAt         DateTime    @default(now()) @map("created_at")
+
+  @@index([consignmentId])
+  @@map("consignment_payments")
+}
+
+/// Pieces kept off sale once a delivery is past its due date, per store (counted in inventory_stocks.reserved_qty).
+model ConsignmentHold {
+  id         String @id @default(uuid())
+  clientId   String @map("client_id")
+  lineId     String @map("line_id")
+  locationId String @map("location_id")
+  quantity   Int
+
+  @@unique([lineId, locationId])
+  @@map("consignment_holds")
 }

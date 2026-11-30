@@ -1,4 +1,5 @@
 import { guardProductPrice, noteProductStatus, beforeProductDelete } from './boutique/price-lock';
+import { refuseIfOnCredit } from './supplier-credit';
 import { productRepository } from '../repositories/product.repository';
 import { afterCommit } from '../lib/afterCommit';
 import { Prisma } from '@prisma/client';
@@ -337,6 +338,9 @@ export class ProductService {
 
   async trashProduct(id: string, clientId: string) {
     const existing = await this.getProductById(id, clientId);
+    // A supplier's pieces on credit are not the shop's to throw away (30 Nov 2026).
+    const ids = (await prisma.productVariant.findMany({ where: { productId: id, clientId }, select: { id: true } })).map(v => v.id);
+    await refuseIfOnCredit(prisma as any, clientId, { variantIds: ids });
 
     validateProductTransition(existing.status, 'TRASHED');
 

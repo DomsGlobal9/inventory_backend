@@ -27,6 +27,7 @@ import * as cr from '../services/boutique/counts-returns';
 import * as bulkPhotos from '../services/boutique/bulk-photos';
 import * as reels from '../services/boutique/reels';
 import * as btqPos from '../services/boutique/pos';
+import * as btqCredit from '../services/boutique/credit';
 
 /**
  * The boutique (CRM-B) on ScaleEzy Inventory: its items and their stock, nothing else (PLAN-boutique-sync.md §0).
@@ -304,6 +305,25 @@ router.get('/suppliers/performance', read(req => {
 }));
 router.post('/suppliers', write((tx, a, req) => buying.addSupplier(tx, a, req.body ?? {})));
 router.put('/suppliers/:id', write((tx, a, req) => buying.changeSupplier(tx, a, String(req.params.id), req.body ?? {})));
+
+// ── suppliers on credit: sale or return (PLAN-supplier-credit.md, 30 Nov 2026) ─────────────────────────────
+// The same service Inventory's screens use (services/supplier-credit). Reads: any pass; writes: suppliers:write.
+const cid = (req: Request) => String(req.params.id);
+router.get('/credit-deliveries', read(req => btqCredit.list(actorOf(req), req.query)));
+router.get('/credit-deliveries/summary', read(req => btqCredit.summary(actorOf(req))));
+router.get('/credit-deliveries/changes', read(req => btqCredit.changes(actorOf(req), req.query)));
+router.post('/credit-deliveries', write(async (tx, a, req) => btqCredit.answer(tx, a, await btqCredit.receive(tx, a, req.body ?? {}))));
+router.get('/credit-deliveries/:id', read(req => btqCredit.one(actorOf(req), cid(req))));
+router.get('/credit-deliveries/:id/sales', read(req => btqCredit.sales(actorOf(req), cid(req))));
+router.get('/credit-deliveries/:id/statement', read(req => btqCredit.statement(actorOf(req), cid(req))));
+router.post('/credit-deliveries/:id/lines', write(async (tx, a, req) => btqCredit.answer(tx, a, await btqCredit.addLines(tx, a, cid(req), req.body ?? {}))));
+router.post('/credit-deliveries/:id/extend', write(async (tx, a, req) => btqCredit.answer(tx, a, await btqCredit.extend(tx, a, cid(req), req.body ?? {}))));
+router.post('/credit-deliveries/:id/lost', write(async (tx, a, req) => btqCredit.answer(tx, a, await btqCredit.lost(tx, a, cid(req), req.body ?? {}))));
+router.post('/credit-deliveries/:id/payments', write(async (tx, a, req) => btqCredit.answer(tx, a, await btqCredit.pay(tx, a, cid(req), req.body ?? {}))));
+router.post('/credit-deliveries/:id/settle', write(async (tx, a, req) => btqCredit.answer(tx, a, await btqCredit.settle(tx, a, cid(req), req.body ?? {}))));
+router.post('/credit-deliveries/:id/cancel', write(async (tx, a, req) => btqCredit.answer(tx, a, await btqCredit.cancel(tx, a, cid(req), req.body ?? {}))));
+router.get('/suppliers/:id/credit', read(req => btqCredit.supplier(actorOf(req), cid(req))));
+router.get('/customers/:id/credit-purchases', read(req => btqCredit.customerPurchases(actorOf(req), cid(req))));
 router.get('/purchase-orders', read(req => buying.listOrders(actorOf(req), req.query as any)));
 router.get('/purchase-orders/:id', read(req => buying.getOrder(actorOf(req), String(req.params.id))));
 /**

@@ -24,6 +24,7 @@
  *
  * Each item is deleted inside its own savepoint, so in a bulk call one refusal undoes nothing else.
  */
+import { refuseIfOnCredit } from '../supplier-credit';
 import { supabase } from '../../lib/supabase';
 import { afterCommit } from '../../lib/afterCommit';
 import { inventoryMutationService } from '../inventory-mutation.service';
@@ -69,6 +70,8 @@ async function deleteOne(tx: Db, actor: Actor, itemCode: string, force: boolean)
   // Locked, then read: a till sale or a hold landing between the checks below and the delete would otherwise be lost.
   await tx.$queryRaw`SELECT id FROM inventory_product_variants WHERE id = ${seen.id} FOR UPDATE`;
   const v = await tx.productVariant.findUniqueOrThrow({ where: { id: seen.id }, include: { product: true } });
+  // A supplier's pieces on credit are not the shop's to delete (30 Nov 2026): give them back or buy them out first.
+  await refuseIfOnCredit(tx, actor.clientId, { variantIds: [v.id] }).catch((e: any) => { throw refuse(e.message, 409, 'ON_CREDIT'); });
   const soldBy = v.product.soldBy as SoldBy;
   const f = factorOf(soldBy);
   const say = (n: number) => formatQty(n, soldBy);
