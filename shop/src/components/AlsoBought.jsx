@@ -3,6 +3,7 @@ import { shownPrice, perWord } from '../units';
 import { Link } from 'react-router-dom';
 import { getAlsoBought, money } from '../api';
 import Shot from './Shot';
+import { productPath } from '../seoWords';
 
 /**
  * "Customers who bought this also bought", under the piece being looked at.
@@ -48,7 +49,7 @@ export default function AlsoBought({ slug, product, onRows }) {
           const prices = (p.variants ?? []).filter(v => v.sellable).map(v => Number(v.price)).filter(Number.isFinite);
           const from = prices.length ? Math.min(...prices) : null;
           return (
-            <Link key={p.productCode} className="small" to={`/${slug}/p/${encodeURIComponent(p.productCode)}`}>
+            <Link key={p.productCode} className="small" to={productPath(slug, p)}>
               <Shot src={photo?.url} alt={p.title} />
               <h3>{p.title}</h3>
               {from != null ? <p className="now">{money(shownPrice(from, p.soldBy), p.variants?.[0]?.currency ?? 'INR')}{perWord(p.soldBy)}</p> : null}

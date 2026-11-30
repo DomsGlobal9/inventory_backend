@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { money, offerWords } from '../api';
 import Shot from './Shot';
 import { shownPrice, perWord } from '../units';
+import { productPath } from '../seoWords';
 
 /**
  * One piece in a grid: the shop's home page and the endless "You may also like" under a product
@@ -37,7 +38,7 @@ export default function Tile({ slug, p, to }) {
   }
 
   return (
-    <Link className={`tile${sellable ? '' : ' gone'}`} to={to ?? `/${slug}/p/${encodeURIComponent(p.productCode)}`}>
+    <Link className={`tile${sellable ? '' : ' gone'}`} to={to ?? productPath(slug, p)}>
       <Shot src={photo?.url} alt={p.title}>
         {/*
           Stacked rather than laid on top of each other. A piece can be marked down AND carry an

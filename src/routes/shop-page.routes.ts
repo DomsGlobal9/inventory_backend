@@ -5,6 +5,8 @@ import path from 'path';
 import { onlineShop } from '../services/online-shop';
 import shopPublicRoutes from './shop-public.routes';
 import * as reelLinks from '../services/reel-links';
+import * as seo from '../services/online-shop/seo';
+import { prisma } from '../lib/prisma';
 
 /**
  * Serving the shop a customer sees, at `shop.scaleezy.com/<slug>`.
@@ -84,24 +86,36 @@ function withTags(
   tags: Record<string, string>,
   title: string,
   description: string,
-  logoUrl?: string | null
+  logoUrl?: string | null,
+  /**
+   * Found on Google (PLAN-seo.md, 30 Nov 2026): `head` -- the canonical address and Google's product information,
+   * already safe markup; `body` -- the page's own words (escaped by the caller) inside #root, so Google reads them
+   * before any JavaScript runs. The app replaces them the moment it starts.
+   */
+  more: { head?: string[]; body?: string } = {}
 ) {
   const meta = [
     `<title>${esc(title)}</title>`,
     `<meta name="description" content="${esc(description)}" />`,
     ...iconTags(logoUrl),
     ...Object.entries(tags).map(([k, v]) =>
-      (k.startsWith('og:') || k.startsWith('article:')
+      (k.startsWith('og:') || k.startsWith('article:') || k.startsWith('product:')
         ? `<meta property="${esc(k)}" content="${esc(v)}" />`
-        : `<meta name="${esc(k)}" content="${esc(v)}" />`))
+        : `<meta name="${esc(k)}" content="${esc(v)}" />`)),
+    ...(more.head ?? [])
   ].join('\n    ');
 
-  return html
+  const out = html
     .replace(/<title>[\s\S]*?<\/title>/i, '')
     .replace(/<meta\s+name="description"[^>]*>/i, '')
     .replace(/<link\s+rel="(?:icon|apple-touch-icon)"[^>]*>/gi, '')
     .replace('</head>', `  ${meta}\n  </head>`);
+  return more.body ? out.replace('<div id="root"></div>', `<div id="root">${more.body}</div>`) : out;
 }
+
+/** The page's own words for Google, plain: a heading and a line, shown for the moment before the app starts. */
+const firstWords = (heading: string, line: string) =>
+  `<main style="max-width:720px;margin:40px auto;padding:0 16px;font-family:system-ui,sans-serif;color:#333"><h1 style="font-size:22px">${esc(heading)}</h1><p>${esc(line)}</p></main>`;
 
 /**
  * A shop's page, or one of its products.
@@ -126,10 +140,18 @@ async function page(req: Request, res: Response) {
     return res.type('html').send(withTags(html, { robots: 'noindex' }, 'Shop', 'This shop is not open.'));
   }
 
-  const url = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+  const origin = `${req.protocol}://${req.get('host')}`;
+  let url = `${origin}${req.originalUrl}`;
   const code = String(req.params.productCode ?? '');
   let title = shop.name;
   let description = `Shop online with ${shop.name}.`;
+  // Found on Google (PLAN-seo.md): one address per page (canonical), Google's information, the page's own words.
+  let canonical = `${origin}/${encodeURIComponent(slug)}`;
+  const head: string[] = [];
+  const extraTags: Record<string, string> = {};
+  let body = '';
+  let gone = false;
+  const city = seo.cityFrom(shop.seller?.address);
   /*
    * The picture WhatsApp shows beside the link. The shop's first banner is the shop's own choice
    * of what it looks like, so it comes before the old single banner picture and before the logo --
@@ -152,17 +174,44 @@ async function page(req: Request, res: Response) {
   } else if (req.params.reels) {
     title = `Shop our reels · ${shop.name}`;
     description = `Every piece from ${shop.name}'s reels, reel by reel.`;
+    canonical = `${origin}/${encodeURIComponent(slug)}/reels`;
   }
 
   if (code) {
     const product = await onlineShop.publicProduct(shop, code).catch(() => null);
     if (product) {
-      title = `${product.title} · ${shop.name}`;
-      description = product.description?.trim()
-        || [product.fabric, product.dressType].filter(Boolean).join(' · ')
-        || `${product.title} at ${shop.name}.`;
+      // Title, description and Google's product information, built from the product's details (seo.ts).
+      const f = await seo.seoFactsFor(shop.clientId, { name: shop.name, locationIds: shop.locationIds, address: shop.seller?.address }, product as any);
+      title = seo.seoTitle(f);
+      description = seo.seoDescription(f);
+      canonical = `${origin}/${encodeURIComponent(slug)}/p/${encodeURIComponent(product.productCode)}/${seo.urlWords(f)}`;
+      url = canonical;
       image = product.images?.find((i: { isPrimary?: boolean; url?: string }) => i.isPrimary)?.url ?? product.images?.[0]?.url ?? image;
+      head.push(seo.ldScript(seo.productJsonLd(f, canonical, description)));
+      const lo = f.prices.length ? Math.min(...f.prices) : null;
+      if (lo) { extraTags['product:price:amount'] = lo.toFixed(2); extraTags['product:price:currency'] = 'INR'; }
+      extraTags['product:availability'] = f.inStock === false ? 'out of stock' : 'in stock';
+      body = firstWords(title.split(' | ')[0], description);
+    } else {
+      // Taken off sale, deleted, or never there: Google is told it is gone (the app still says so kindly).
+      gone = true;
     }
+  } else if (!lookCode && !req.params.reels) {
+    // The shop's front page: what it sells, where, and the shop itself as Google's "Store".
+    const kinds = await prisma.product.groupBy({ by: ['dressType'], where: { clientId: shop.clientId, status: 'ACTIVE' as any, dressType: { not: null } }, _count: { _all: true }, orderBy: { _count: { dressType: 'desc' } }, take: 4 }).catch(() => [] as any[]);
+    const sells = kinds.map((k: any) => String(k.dressType ?? '').trim()).filter(Boolean).map((k: string) => (/s$/i.test(k) ? k : `${k}s`).toLowerCase());
+    const where = city ? `${shop.name}, ${city}` : shop.name;
+    description = sells.length
+      ? seo.fit(`Shop ${sells.length > 1 ? `${sells.slice(0, -1).join(', ')} and ${sells[sells.length - 1]}` : sells[0]} online from ${where}. New pieces, prices and stock as in the shop.`, 160)
+      : `Shop online with ${where}.`;
+    title = city ? `${shop.name}, ${city} | Shop online` : `${shop.name} | Shop online`;
+    head.push(seo.ldScript(seo.shopJsonLd({ name: shop.name, url: canonical, logoUrl: shop.logoUrl, city, address: shop.seller?.address ?? null, description })));
+    body = firstWords(shop.name, description);
+  }
+  head.unshift(`<link rel="canonical" href="${esc(canonical)}" />`);
+  if (gone) {
+    res.status(404);
+    return res.type('html').send(withTags(html, { robots: 'noindex' }, `Not available · ${shop.name}`, `This piece is no longer at ${shop.name}.`, shop.iconUrl));
   }
 
   res.type('html').send(withTags(html, {
@@ -173,9 +222,38 @@ async function page(req: Request, res: Response) {
     'og:url': url,
     ...(image ? { 'og:image': image } : {}),
     'twitter:card': image ? 'summary_large_image' : 'summary',
+    ...extraTags,
     // A shop's own pages are its own to index; ScaleEzy does not claim them.
     robots: 'index, follow'
-  }, title, description, shop.iconUrl));
+  }, title, description, shop.iconUrl, { head, body }));
+}
+
+/**
+ * Found on Google (PLAN-seo.md, 30 Nov 2026): a sitemap per shop -- every product page a shopper can open, at its
+ * address with words -- and the index of every open shop's sitemap, named in robots.txt so search engines find them
+ * without anybody submitting anything.
+ */
+const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+async function shopSitemap(req: Request, res: Response) {
+  const slug = String(req.params.slug ?? '');
+  const shop = await onlineShop.publicShop(slug).catch(() => ({ state: 'UNKNOWN' as const }));
+  if (shop.state !== 'OPEN') return res.status(404).type('text/plain').send('No such shop.');
+  const origin = `${req.protocol}://${req.get('host')}`;
+  const base = `${origin}/${encodeURIComponent(slug)}`;
+  const urls: { loc: string; lastmod?: string }[] = [{ loc: base }];
+  for (let page = 1; page <= 60; page++) {
+    const r: any = await onlineShop.publicProducts(shop as any, { page, limit: 48 } as any).catch(() => null);
+    for (const p of r?.products ?? []) {
+      const colours = [...new Set((p.variants ?? []).map((v: any) => String(v.colour ?? '').trim()).filter(Boolean))] as string[];
+      const at = p.updatedAt ? new Date(p.updatedAt) : null;
+      urls.push({ loc: `${base}/p/${encodeURIComponent(p.productCode)}/${seo.urlWords({ title: String(p.title ?? ''), colours })}`, ...(at && !isNaN(at.getTime()) ? { lastmod: at.toISOString().slice(0, 10) } : {}) });
+    }
+    if (!r?.hasMore) break;
+  }
+  res.set('Cache-Control', 'public, max-age=3600').type('application/xml').send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url><loc>${xmlEsc(u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ''}</url>`).join('\n')}\n</urlset>\n`
+  );
 }
 
 /**
@@ -247,8 +325,27 @@ router.get('/_look/:code', async (req: Request, res: Response) => {
   res.set('Cache-Control', 'no-store').redirect(302, `/${slug}/look/${encodeURIComponent(String(req.params.code))}${sz}`);
 });
 
+// Before '/:slug', or "robots.txt" and "sitemap.xml" would be read as shop addresses.
+router.get('/robots.txt', (req: Request, res: Response) => {
+  const origin = `${req.protocol}://${req.get('host')}`;
+  res.set('Cache-Control', 'public, max-age=3600').type('text/plain').send(
+    `User-agent: *\nAllow: /\nDisallow: /_api/\nDisallow: /_look/\n\nSitemap: ${origin}/sitemap.xml\n`
+  );
+});
+router.get('/sitemap.xml', async (req: Request, res: Response) => {
+  const origin = `${req.protocol}://${req.get('host')}`;
+  const shops = await prisma.onlineShop.findMany({ where: { isLive: true } as any, select: { slug: true } }).catch(() => [] as { slug: string }[]);
+  const open: string[] = [];
+  for (const s of shops) if ((await onlineShop.publicShop(s.slug).catch(() => null))?.state === 'OPEN') open.push(s.slug);
+  res.set('Cache-Control', 'public, max-age=3600').type('application/xml').send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${open.map(sl => `  <sitemap><loc>${xmlEsc(`${origin}/${encodeURIComponent(sl)}/sitemap.xml`)}</loc></sitemap>`).join('\n')}\n</sitemapindex>\n`
+  );
+});
+router.get('/:slug/sitemap.xml', shopSitemap);
 router.get('/:slug', page);
 router.get('/:slug/p/:productCode', page);
+// The same product with its words after the code (PLAN-seo.md): /lakshmi-silks/p/PRD-000123/maroon-kanchi-silk-saree.
+router.get('/:slug/p/:productCode/:words', page);
 router.get('/:slug/look/:lookCode', page);
 router.get('/:slug/:reels(reels)', page);
 /*

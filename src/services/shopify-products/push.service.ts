@@ -33,6 +33,7 @@ import {
   withFinalPrices, VariantTax
 } from './render';
 import { mayChargeTax, registrationInForce } from '../pricing/tax';
+import * as seo from '../online-shop/seo';
 
 export type ApiFor = (installation: { id: string; shopDomain: string }) => Promise<ShopifyAdminApi>;
 
@@ -392,8 +393,11 @@ export class ShopifyProductPushService {
       if (!p) throw new Refused('This product could not be read. Check it is active, then try again.');
       const rendered = renderProduct(p);
       if (rendered.refusal) throw new Refused(rendered.refusal);
+      // Found on Google (PLAN-seo.md, owner 30 Nov: "yes, Shopify too"): the same title and description as the shop's
+      // own page. Never stops a push: without it Shopify simply uses the product's name, as before.
+      const google = await this.googleWords(mirror.clientId, scope.ourLocationIds, p).catch(() => null);
 
-      await this.sendProduct(api, mirror, scope, rendered);
+      await this.sendProduct(api, mirror, scope, rendered, google);
       return 'SYNCED';
     } catch (error: any) {
       return this.failed(mirror.id, mirror.attempts + 1, error);
@@ -425,7 +429,19 @@ export class ShopifyProductPushService {
 
   /* ── the Shopify calls ──────────────────────────────────────────────────────────────────── */
 
-  private async sendProduct(api: ShopifyAdminApi, mirror: any, scope: Scope, r: Rendered) {
+  /** The Google title and description (seo.ts), named after the shop as its online shop is. */
+  private async googleWords(clientId: string, locationIds: string[], p: any): Promise<{ title: string; description: string } | null> {
+    const [shop, settings] = await Promise.all([
+      prisma.onlineShop.findUnique({ where: { clientId }, select: { displayName: true } }).catch(() => null),
+      prisma.clientSettings.findUnique({ where: { clientId }, select: { businessName: true, businessAddress: true } }).catch(() => null)
+    ]);
+    const name = String(shop?.displayName ?? settings?.businessName ?? p.brand ?? '').trim();
+    if (!name) return null;
+    const f = await seo.seoFactsFor(clientId, { name, locationIds, address: settings?.businessAddress ?? null }, p);
+    return { title: seo.seoTitle(f, 70), description: seo.seoDescription(f, 320) };
+  }
+
+  private async sendProduct(api: ShopifyAdminApi, mirror: any, scope: Scope, r: Rendered, google: { title: string; description: string } | null = null) {
     // Ours already? By id, then by tag -- the tag is what finds a create that timed out.
     let shopifyProductId: string | null = mirror.shopifyProductId;
     if (!shopifyProductId) {
@@ -451,6 +467,7 @@ export class ShopifyProductPushService {
     const input: any = {
       title: r.title,
       descriptionHtml: r.descriptionHtml,
+      ...(google ? { seo: { title: google.title, description: google.description } } : {}),
       vendor: r.vendor ?? undefined,
       productType: r.productType ?? undefined,
       tags: r.tags,

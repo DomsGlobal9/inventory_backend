@@ -201,6 +201,8 @@ export default function App() {
         <Route path="/" element={<Root />} />
         <Route path="/:slug" element={<Shop page="home" />} />
         <Route path="/:slug/p/:code" element={<Shop page="product" />} />
+        {/* The same product with its words after the code (PLAN-seo.md): /shop/p/PRD-000123/maroon-kanchi-silk-saree */}
+        <Route path="/:slug/p/:code/:words" element={<Shop page="product" />} />
         <Route path="/_look/:code" element={<LookRedirect />} />
         <Route path="/pay/:token" element={<PayLinkPage />} />
         <Route path="/:slug/look/:code" element={<Shop page="look" />} />

@@ -18,6 +18,7 @@ import Heart from '../components/Heart';
 import Banners, { placed } from '../components/Banners';
 import { sized, orWhole, THUMB } from '../photo';
 import { wishlistOn } from '../account';
+import { photoAlt } from '../seoWords';
 
 /**
  * One piece: its photographs, the colours and sizes it comes in, and the way to buy it.
@@ -181,7 +182,7 @@ function usePhoneWidth() {
   return phone;
 }
 
-function Gallery({ photos, title, actions = null }) {
+function Gallery({ photos, title, product = null, actions = null }) {
   const strip = useRef(null);
   const rail = useRef(null);
   const [at, setAt] = useState(0);
@@ -290,7 +291,7 @@ function Gallery({ photos, title, actions = null }) {
                   and a 960px copy at 72% went soft on a sharp phone -- a turned cloth photo most of all,
                   since its width becomes the frame's height. Small copies are for tiles and thumbnails. */}
               <img src={img.url}
-                alt={i === 0 ? title : ''} onLoad={measure(img.url)}
+                alt={product ? photoAlt(product, img, i) : (i === 0 ? title : '')} onLoad={measure(img.url)}
                 loading={i === 0 ? 'eager' : 'lazy'} fetchPriority={i === 0 ? 'high' : 'auto'} decoding="async" />
             </figure>
           ))}
@@ -546,7 +547,7 @@ export default function ProductPage({ slug, shop }) {
       <div className="piece">
         {/* The heart and Share, a row of equal buttons under the photographs (30 Oct, owner: "like
             Myntra"). Where a shopper's thumb already is after looking at the pictures. */}
-        <Gallery photos={photos} title={p.title} actions={<>
+        <Gallery photos={photos} title={p.title} product={p} actions={<>
           {wishlistOn(shop) ? <Heart slug={slug} productCode={p.productCode} variantCode={chosen?.variantCode} inRow /> : null}
           <ShareButton shopName={shop?.name ?? 'this shop'} product={p} bare />
         </>} />

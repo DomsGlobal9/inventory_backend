@@ -9,6 +9,7 @@ import Heart from '../components/Heart';
 import { canResize, sized, widths } from '../photo';
 import { shownPrice, perWord, lengthText } from '../units';
 import { Problem, Say } from '../components/States';
+import { productPath } from '../seoWords';
 
 /**
  * shop.scaleezy.com/<shop>/look/<code> -- the pieces from one of the shop's reels (PLAN-reel-links.md).
@@ -97,7 +98,7 @@ function describe(p, colour) {
 }
 
 const pieceUrl = (slug, p, colour) =>
-  `/${slug}/p/${encodeURIComponent(p.productCode)}${colour ? `?colour=${encodeURIComponent(colour)}` : ''}`;
+  productPath(slug, p, colour ? `?colour=${encodeURIComponent(colour)}` : '');
 
 /** "Tissue silk saree": what it is, as one would say it. */
 const kindOf = (p) => {

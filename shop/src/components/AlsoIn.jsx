@@ -3,6 +3,7 @@ import { shownPrice, perWord } from '../units';
 import { Link } from 'react-router-dom';
 import { getProducts, money } from '../api';
 import Shot from './Shot';
+import { productPath } from '../seoWords';
 
 /**
  * More of the shop, under the piece being looked at.
@@ -88,7 +89,7 @@ export default function AlsoIn({ slug, product, shop, onRows }) {
             const sellable = (p.variants ?? []).some(v => v.sellable);
             return (
               <Link key={p.productCode} className={`small${sellable ? '' : ' gone'}`}
-                to={`/${slug}/p/${encodeURIComponent(p.productCode)}`}>
+                to={productPath(slug, p)}>
                 {/* Shot: grey and breathing until the photograph is in, then it fades up. */}
                 <Shot src={photo?.url} alt={p.title}>
                   {!sellable ? <span className="tag out">Sold out</span> : null}

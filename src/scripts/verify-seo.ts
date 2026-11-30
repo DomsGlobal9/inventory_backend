@@ -1,0 +1,159 @@
+/**
+ * FOUND ON GOOGLE (PLAN-seo.md part 1, 30 Nov 2026), against the pure rules AND the real local shop pages
+ * (http://shop.localhost:4036/<shop>):
+ *
+ *   A  the rules: titles (colour first, details the name does not say, the shop and city, never over 70 letters),
+ *      descriptions (the shop's own when real; else from the details; never over 160), address words, the city from
+ *      an address, photo descriptions, Google's product information (one price / a range / sold out), escaping
+ *   B  a product page: title, description, canonical address with words, Google's product information (price, in
+ *      stock), price tags, the page's own words before the app; the address with words opens the same page; sold out
+ *      says so; a product taken off sale is "gone" (404, not listed); a title with markup cannot break the page
+ *   C  the shop's front page: what it sells and where, Google's "Store"; robots.txt; the sitemap index; the shop's
+ *      sitemap lists the product at exactly its canonical address; a closed shop has no sitemap
+ *   D  Shopify's shape of a product (stock under stock.sellable) reads as in stock
+ *
+ *   DATABASE_URL=<local> DIRECT_URL=<local> SHOP_URL=http://shop.localhost:4036 npx tsx src/scripts/verify-seo.ts
+ */
+import http from 'node:http';
+import { prisma } from '../lib/prisma';
+import { makeThrowawayShop, removeShop } from './lib/throwaway-shop';
+import * as seo from '../services/online-shop/seo';
+
+for (const k of ['DATABASE_URL', 'DIRECT_URL']) {
+  if (!/localhost:55433/.test(process.env[k] ?? '')) { console.error(`Refusing: ${k} is not the local database.`); process.exit(2); }
+}
+const SHOP = process.env.SHOP_URL || 'http://shop.localhost:4036';
+let bad = 0, good = 0;
+const check = (name: string, ok: boolean, detail: unknown = '') => {
+  ok ? good++ : bad++;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` :: ${typeof detail === 'string' ? detail : JSON.stringify(detail)?.slice(0, 500)}`}`);
+};
+// Node cannot look up *.localhost as a browser does: ask 127.0.0.1 and name the shop's host, as a browser would.
+const get = (path: string) => new Promise<{ status: number; text: string; type: string }>((resolve, reject) => {
+  const u = new URL(`${SHOP}${path}`);
+  const req = http.request({ host: '127.0.0.1', port: Number(u.port || 80), path: u.pathname + u.search, headers: { Host: u.host } }, res => {
+    let text = ''; res.setEncoding('utf8'); res.on('data', c => { text += c; });
+    res.on('end', () => resolve({ status: res.statusCode ?? 0, text, type: String(res.headers['content-type'] ?? '') }));
+  });
+  req.on('error', reject); req.end();
+});
+const tag = (html: string, re: RegExp) => html.match(re)?.[1] ?? null;
+const titleOf = (h: string) => tag(h, /<title>([^<]*)<\/title>/);
+const descOf = (h: string) => tag(h, /<meta name="description" content="([^"]*)"/);
+const canonOf = (h: string) => tag(h, /<link rel="canonical" href="([^"]*)"/);
+const ldOf = (h: string) => { const m = h.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/); try { return m ? JSON.parse(m[1]) : null; } catch { return 'BROKEN'; } };
+const unesc = (s: string | null) => (s ?? '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+
+const base: seo.SeoFacts = {
+  productCode: 'PRD-000123', title: 'Kanchi silk saree', description: null, dressType: 'Saree', fabric: 'Pure Silk', craft: 'Zari Work',
+  brand: null, occasions: ['Wedding', 'Festive'], weave: 'Kanchipuram', pattern: 'Temple motifs', border: 'Temple border', blouse: 'Blouse piece included',
+  colours: ['Maroon'], prices: [12500], inStock: true, images: [{ url: 'https://x.test/a.jpg' }], shopName: 'Lakshmi Silks', city: 'Hyderabad'
+};
+
+async function main() {
+  console.log('A. THE RULES');
+  const t = seo.seoTitle(base);
+  check(`title: "${t}"`, t.startsWith('Maroon kanchi silk saree') && /Pure Silk/.test(t) && t.endsWith('| Lakshmi Silks, Hyderabad') && t.length <= 70, t);
+  check('...does not repeat what the name says ("Kanchipuram" is in "Kanchi")', !/Kanchipuram/.test(t), t);
+  const long = seo.seoTitle({ ...base, title: 'Bridal Kanchipuram pure silk saree with heavy zari and contrast pallu for the wedding day' });
+  check(`a long name: cut at a word, never over 70 (${long.length})`, long.length <= 70 && !/\s\S{1,2}…$/.test(long), long);
+  const d = seo.seoDescription(base);
+  check(`description from the details: "${d}"`, /in pure silk with zari work/.test(d) && /blouse piece included/.test(d) && /For weddings and festivals/.test(d) && /₹12,500/.test(d) && /Lakshmi Silks, Hyderabad/.test(d) && d.length <= 160, d);
+  const roomy = seo.seoDescription({ ...base, occasions: [], blouse: null });
+  check(`...with room, the border is said too: "${roomy}"`, /and a temple border/.test(roomy) && roomy.length <= 160, roomy);
+  const own = 'A rich maroon Kanchipuram silk saree woven by hand in Kanchipuram, with a wide gold zari border and a temple pallu.';
+  check('the shop\'s own description (a real one) is used as written', seo.seoDescription({ ...base, description: own }) === own);
+  check('...a one-word description is not "a real one"', seo.seoDescription({ ...base, description: 'Nice' }) !== 'Nice');
+  check('several prices: "From ₹…"', /From ₹9,000/.test(seo.seoDescription({ ...base, prices: [9000, 12500] })));
+  check('sold out: said', /Sold out for now/.test(seo.seoDescription({ ...base, inStock: false })));
+  const many = { ...base, colours: ['Maroon', 'Green', 'Gold'], occasions: [], blouse: null };
+  check('several colours, with room: listed', /In maroon, green and gold/.test(seo.seoDescription(many)), seo.seoDescription(many));
+  const tight = seo.seoDescription({ ...base, colours: ['Maroon', 'Green', 'Gold'] });
+  check('...without room, the colour list goes first; what it is for, the price and the shop stay', !/In maroon/.test(tight) && /For weddings/.test(tight) && /₹12,500/.test(tight) && /Lakshmi Silks/.test(tight), tight);
+  check('never over 160 letters, however much there is', seo.seoDescription({ ...base, title: 'x'.repeat(40), colours: ['a', 'b', 'c', 'd', 'e'], occasions: ['Wedding', 'Bridal', 'Festive'] }).length <= 160);
+  check('address words: "maroon-kanchi-silk-saree"', seo.urlWords(base) === 'maroon-kanchi-silk-saree', seo.urlWords(base));
+  check('...letters and digits only, never over 70', /^[a-z0-9-]+$/.test(seo.urlWords({ title: 'Saree <script> & "quotes" — Rs.5,000/- '.repeat(5), colours: [] })) && seo.urlWords({ title: 'a b '.repeat(60), colours: [] }).length <= 70);
+  check('...a title with nothing usable: "product"', seo.urlWords({ title: '!!!', colours: [] }) === 'product');
+  for (const [addr, want] of [['12 MG Road, Banjara Hills, Hyderabad 500034', 'Hyderabad'], ['Shop 4, Main Bazar, Warangal, Telangana', 'Warangal'], ['Plot 9, 500001', null], ['', null], [null, null]] as const) {
+    check(`city from "${addr}": ${want}`, seo.cityFrom(addr as any) === want, seo.cityFrom(addr as any));
+  }
+  check('photo description: "Maroon kanchi silk saree", then ", photo 2"', seo.photoAlt(base, {}, 0) === 'Maroon kanchi silk saree' && seo.photoAlt(base, {}, 1) === 'Maroon kanchi silk saree, photo 2', [seo.photoAlt(base, {}, 0), seo.photoAlt(base, {}, 1)]);
+  const one = seo.productJsonLd(base, 'https://s/p', d) as any;
+  check('Google information: Product, one price ₹12,500.00 INR, in stock, colour, fabric, the shop as brand', one['@type'] === 'Product' && one.offers['@type'] === 'Offer' && one.offers.price === '12500.00' && one.offers.priceCurrency === 'INR' && /InStock/.test(one.offers.availability) && one.color === 'Maroon' && one.material === 'Pure Silk' && one.brand.name === 'Lakshmi Silks', one);
+  const range = seo.productJsonLd({ ...base, prices: [9000, 12500] }, 'u', d) as any;
+  check('...a range of prices: AggregateOffer low 9000, high 12500', range.offers['@type'] === 'AggregateOffer' && range.offers.lowPrice === '9000.00' && range.offers.highPrice === '12500.00', range.offers);
+  check('...sold out: OutOfStock', /OutOfStock/.test((seo.productJsonLd({ ...base, inStock: false }, 'u', d) as any).offers.availability));
+  const evil = seo.ldScript({ name: '</script><script>alert(1)</script>' });
+  check('a name with markup cannot close the script early', !/<\/script><script>/i.test(evil.slice(0, -9)) && JSON.parse(evil.replace(/^<script[^>]*>|<\/script>$/g, '')).name.includes('</script>'), evil);
+
+  console.log('\nB. A PRODUCT PAGE (the real server)');
+  const shop = await makeThrowawayShop('Seo');
+  const C = shop.clientId;
+  try {
+    const S = Date.now().toString(36);
+    const slug = `seo-${S}`;
+    await prisma.stockLocation.update({ where: { id: shop.locationId }, data: { address: '12 MG Road, Banjara Hills, Hyderabad 500034', phone: '9848012345' } as any });
+    await prisma.clientSettings.update({ where: { clientId: C }, data: { businessAddress: '12 MG Road, Banjara Hills, Hyderabad 500034' } as any }).catch(() => undefined);
+    await prisma.onlineShop.upsert({ where: { clientId: C }, create: { clientId: C, slug, locationIds: [shop.locationId], isLive: true, acceptsOrders: true, payOnDelivery: true, displayName: 'Lakshmi Silks', grievanceName: 'Owner', grievancePhone: '9848012345', grievanceEmail: 'o@example.invalid' } as any, update: { slug, isLive: true, acceptsOrders: true, displayName: 'Lakshmi Silks' } as any });
+    const code = `SEO-${S}`;
+    const p = await prisma.product.create({ data: { clientId: C, productCode: code, slug: code.toLowerCase(), title: 'Kanchi silk saree', category: 'WOMEN' as any, productType: 'READY_TO_WEAR' as any, dressType: 'Saree', fabric: 'Pure Silk', craft: 'Zari Work', basePrice: 12500, status: 'ACTIVE' as any, occasions: ['Wedding', 'Festive'], weave: 'Kanchipuram', border: 'Temple border', blouse: 'Blouse piece included' } as any });
+    const v = await prisma.productVariant.create({ data: { clientId: C, productId: p.id, colorName: 'Maroon', size: 'Free', variantCode: `SEOV-${S}`, sku: `SEOS-${S}`, sellingPrice: 12500 } as any });
+    await prisma.inventoryStock.create({ data: { clientId: C, variantId: v.id, locationId: shop.locationId, quantity: 3 } as any });
+    await prisma.productImage.create({ data: { productId: p.id, variantId: v.id, url: 'https://izrzvdejtfhpzrxzkasu.supabase.co/storage/v1/object/public/inventory-images/sphl/0d0e9231-1517-4ed2-8094-e5d82230cac4/1792656390633_front.jpg', imageType: 'GALLERY', isPrimary: true } as any });
+
+    const pg = await get(`/${slug}/p/${code}`);
+    const T = unesc(titleOf(pg.text)), D = unesc(descOf(pg.text)), canon = canonOf(pg.text), ld = ldOf(pg.text);
+    check(`title: "${T}"`, pg.status === 200 && T.startsWith('Maroon kanchi silk saree') && T.includes('Lakshmi Silks, Hyderabad'), T);
+    check(`description from the details: "${D}"`, /pure silk with zari work/.test(D) && /₹12,500/.test(D) && /For weddings and festivals/.test(D), D);
+    check('canonical: the address with words', canon === `${SHOP}/${slug}/p/${code}/maroon-kanchi-silk-saree`, canon);
+    check('Google information: ₹12,500, in stock, Maroon, Pure Silk, the photo', ld?.['@type'] === 'Product' && ld.offers?.price === '12500.00' && /InStock/.test(ld.offers?.availability) && ld.color === 'Maroon' && ld.material === 'Pure Silk' && ld.image?.length === 1, ld);
+    check('price tags for previews (product:price:amount 12500.00 INR)', /property="product:price:amount" content="12500.00"/.test(pg.text) && /property="product:price:currency" content="INR"/.test(pg.text));
+    check('the page\'s own words are in the HTML, before the app starts', /<div id="root"><main[^>]*><h1[^>]*>Maroon kanchi silk saree/.test(pg.text), pg.text.match(/<div id="root">.{0,120}/)?.[0]);
+    check('...and "index, follow"', /name="robots" content="index, follow"/.test(pg.text));
+    const withWords = await get(`/${slug}/p/${code}/maroon-kanchi-silk-saree`);
+    check('the address with words opens the same page (200, same canonical)', withWords.status === 200 && canonOf(withWords.text) === canon);
+    const oldWords = await get(`/${slug}/p/${code}/some-old-words`);
+    check('old or wrong words still open it, and point Google to the right address', oldWords.status === 200 && canonOf(oldWords.text) === canon);
+
+    await prisma.inventoryStock.updateMany({ where: { variantId: v.id }, data: { quantity: 0 } });
+    const sold = await get(`/${slug}/p/${code}`);
+    check('sold out: Google is told OutOfStock, the description says so', /OutOfStock/.test(JSON.stringify(ldOf(sold.text))) && /Sold out for now/.test(unesc(descOf(sold.text))) && /product:availability" content="out of stock"/.test(sold.text), unesc(descOf(sold.text)));
+    await prisma.inventoryStock.updateMany({ where: { variantId: v.id }, data: { quantity: 3 } });
+
+    await prisma.product.update({ where: { id: p.id }, data: { title: 'Saree </script><script>alert(1)</script> "x"' } });
+    const evilPage = await get(`/${slug}/p/${code}`);
+    check('a name with markup: the page is not broken (no live script, the information still reads)', !/<script>alert\(1\)<\/script>/i.test(evilPage.text) && ldOf(evilPage.text) !== 'BROKEN' && ldOf(evilPage.text) !== null);
+    await prisma.product.update({ where: { id: p.id }, data: { title: 'Kanchi silk saree' } });
+
+    const goneCode = `SEOX-${S}`;
+    const gone = await get(`/${slug}/p/${goneCode}`);
+    check('a product that is not there (deleted, off sale): 404 and "noindex", the app still loads', gone.status === 404 && /name="robots" content="noindex"/.test(gone.text) && /<div id="root">/.test(gone.text), gone.status);
+
+    console.log('\nC. THE SHOP, ROBOTS AND SITEMAPS');
+    const home = await get(`/${slug}`);
+    const HD = unesc(descOf(home.text)), hld = ldOf(home.text);
+    check(`front page description: "${HD}"`, /Shop sarees online from Lakshmi Silks, Hyderabad/.test(HD), HD);
+    check('...title "Lakshmi Silks, Hyderabad | Shop online", canonical the shop\'s address', unesc(titleOf(home.text)) === 'Lakshmi Silks, Hyderabad | Shop online' && canonOf(home.text) === `${SHOP}/${slug}`, [titleOf(home.text), canonOf(home.text)]);
+    check('...Google\'s "Store" with the address in Hyderabad', hld?.['@type'] === 'Store' && hld.address?.addressLocality === 'Hyderabad', hld);
+    const robots = await get('/robots.txt');
+    check('robots.txt: allows the shops, keeps out /_api/, names the sitemap', robots.status === 200 && /Disallow: \/_api\//.test(robots.text) && robots.text.includes(`Sitemap: ${SHOP}/sitemap.xml`), robots.text);
+    const index = await get('/sitemap.xml');
+    check('sitemap index: lists this shop\'s sitemap', index.status === 200 && /xml/.test(index.type) && index.text.includes(`${SHOP}/${slug}/sitemap.xml`), index.text.slice(0, 300));
+    const sm = await get(`/${slug}/sitemap.xml`);
+    check('the shop\'s sitemap: the front page and the product at exactly its canonical address, with a date', sm.status === 200 && sm.text.includes(`<loc>${SHOP}/${slug}</loc>`) && sm.text.includes(`<loc>${canon}</loc><lastmod>`), sm.text.slice(0, 600));
+    await prisma.onlineShop.update({ where: { clientId: C }, data: { isLive: false } as any });
+    const closed = await get(`/${slug}/sitemap.xml`);
+    check('a closed shop: no sitemap (404), and gone from the index', closed.status === 404 && !(await get('/sitemap.xml')).text.includes(`/${slug}/sitemap.xml`), closed.status);
+
+    console.log('\nD. SHOPIFY\'S SHAPE OF A PRODUCT');
+    const f = await seo.seoFactsFor(C, { name: 'Lakshmi Silks', locationIds: [shop.locationId] }, { productCode: code, title: 'Kanchi silk saree', fabric: 'Pure Silk', variants: [{ colour: 'Maroon', price: 12500, stock: { sellable: true } }] });
+    check('stock under stock.sellable reads as in stock, with the details from the database (Kanchipuram, occasions)', f.inStock === true && f.weave === 'Kanchipuram' && f.occasions.length === 2 && f.city === 'Hyderabad', f);
+    check('...its Shopify title and description', seo.seoTitle(f).includes('Lakshmi Silks') && seo.seoDescription(f, 320).length <= 320);
+  } finally {
+    await removeShop(C).catch(e => console.error('cleanup failed', e));
+  }
+  console.log(`\n${good} passed, ${bad} failed`);
+  await prisma.$disconnect();
+  process.exit(bad ? 1 : 0);
+}
+main().catch(async e => { console.error(e); await prisma.$disconnect(); process.exit(1); });
