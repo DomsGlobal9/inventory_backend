@@ -51,7 +51,7 @@ async function main() {
   const job: any = {
     id: `job-${Date.now()}`, clientId: T, productId: 'product-not-real', kind: 'VIEWS', status: 'RUNNING', colourName: 'Red', colourKey: 'red',
     colourHex: null, variantIds: [], sourceImageId: null, sourceImageUrl: 'https://example.com/flatlay.jpg', referenceUrls: null,
-    jobKey: 'views-Red', category: 'SAREE', modelId: 'saree1', viewsDone: 0, viewsTotal: 4, message: null, requestedBy: null,
+    jobKey: 'views-Red', category: 'SAREE', modelId: 'saree1', viewsDone: 0, viewsTotal: 3, message: null, requestedBy: null,
     cancelRequested: false, attempts: 1, heartbeatAt: null, startedAt: new Date(), finishedAt: null, seenAt: null, createdAt: new Date(), updatedAt: new Date()
   };
   await PhotoJobRunner.runJob(job);
@@ -68,7 +68,7 @@ async function main() {
   await settle();
   rows = await mine();
   const c = rows.find(r => r.jobId === `${job.id}-2`);
-  check('recorded with what happened at the far end (refused, or an error we could not get past)', !!c && ['STUDIO_REFUSED', 'EXCEPTION', 'STUDIO_ERROR'].includes(c.code ?? ''), c);
+  check('recorded with what happened at the far end (refused, or an error we could not get past)', !!c && ['STUDIO_REFUSED', 'EXCEPTION', 'STUDIO_ERROR', 'STUDIO_WAIT'].includes(c.code ?? ''), c);
   check('...with the attempt number', c?.attempt === 2, c?.attempt);
   check('...and the shop was told a friendly sentence, not the far end\'s words', !!c?.shownMessage && c.shownMessage !== c.error, { shown: c?.shownMessage, error: c?.error });
 

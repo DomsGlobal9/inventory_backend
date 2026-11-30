@@ -229,13 +229,24 @@ async function main() {
   check('a stranded job goes back on the queue rather than sitting on RUNNING forever',
     (await prisma.photoJob.findUnique({ where: { id: winner.id } }))?.status === 'QUEUED');
 
+  // 30 Nov 2026 (owner: "nothing should stop"): cut off before its FIRST photo, a job goes back on the queue however
+  // many times a redeploy hits it -- it cost nothing. One that had made photos is still given up past the limit, so
+  // what it made is kept and nothing is made (and charged) twice.
   await prisma.photoJob.update({
     where: { id: winner.id },
-    data: { status: 'RUNNING', attempts: MAX_ATTEMPTS, heartbeatAt: stale }
+    data: { status: 'RUNNING', attempts: MAX_ATTEMPTS, heartbeatAt: stale, viewsDone: 0, shotsDone: 0 }
+  });
+  await PhotoJobRunner.recoverStranded();
+  check('cut off before its first photo, even past the limit: back on the queue, its tries reset',
+    (await prisma.photoJob.findUnique({ where: { id: winner.id } }))?.status === 'QUEUED');
+  await prisma.photoJob.update({
+    where: { id: winner.id },
+    data: { status: 'RUNNING', attempts: MAX_ATTEMPTS, heartbeatAt: stale, viewsDone: 2 }
   });
   await PhotoJobRunner.recoverStranded();
   const givenUp = await prisma.photoJob.findUnique({ where: { id: winner.id } });
-  check('but it is not retried forever -- past the limit it fails', givenUp?.status === 'FAILED');
+  await prisma.photoJob.update({ where: { id: winner.id }, data: { viewsDone: 0 } });
+  check('but one that had made photos is not retried forever -- past the limit it ends, what it made kept', givenUp?.status === 'FAILED');
   check('and says so in words, not a code',
     !!givenUp?.message && !/error|exception|undefined/i.test(givenUp.message), givenUp?.message ?? '');
 

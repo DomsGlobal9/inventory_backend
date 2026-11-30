@@ -267,7 +267,39 @@ export function refusalKind(status: number, body: string): { kind: 'WAIT'; waitM
   if (status === 429 && /per hour|hourly/i.test(text)) return { kind: 'WAIT', waitMs: sec(20 * 60), why: 'The hourly limit for making photos is reached.' };
   if (status === 429) return { kind: 'WAIT', waitMs: sec(5 * 60), why: 'The photo studio asked us to slow down.' };
   if (status === 503 || code === 'SERVICE_BUSY' || code === 'SERVICE_UNAVAILABLE') return { kind: 'WAIT', waitMs: sec(2 * 60), why: 'The photo studio is busy just now.' };
+  // A gateway that is down or too slow to answer (30 Nov 2026): nothing was made, so wait and try again too.
+  if (status === 502 || status === 504) return { kind: 'WAIT', waitMs: sec(3 * 60), why: 'The photo studio could not be reached just now.' };
   return { kind: 'OTHER' };
+}
+
+/**
+ * An ERROR the studio sends DURING a job (30 Nov 2026, owner: "when it is busy, nothing should be manual -- when the
+ * queue is free or the API works it needs to make the photos automatically"). Busy, a rate or burst limit, a time-out,
+ * "try again": the job waits and tries again by itself. Only what a person must change (the month's limit, a photo the
+ * studio cannot use) ends it.
+ */
+export function streamErrorKind(data: { code?: unknown; error?: unknown; retryAfterSec?: unknown }): { kind: 'WAIT'; waitMs: number; why: string } | { kind: 'OTHER' } {
+  const code = String(data.code ?? '');
+  const text = typeof data.error === 'string' ? data.error : JSON.stringify(data.error ?? '');
+  const after = Number(data.retryAfterSec);
+  const sec = (fallback: number) => (Number.isFinite(after) && after > 0 ? Math.min(after, 6 * 3600) : fallback) * 1000;
+  if (code === 'MONTHLY_LIMIT_REACHED' || /month'?s limit|monthly limit/i.test(text)) return { kind: 'OTHER' };
+  if (/daily/i.test(text) && /limit/i.test(text)) return { kind: 'WAIT', waitMs: sec(60 * 60), why: "Today's limit for making photos is reached." };
+  if (['AI_LIMIT_REACHED', 'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'RATE_LIMITED', 'TOO_MANY_REQUESTS', 'TIMEOUT', 'UPSTREAM_TIMEOUT', 'OVERLOADED'].includes(code)
+    || /busy|capacity|overload|rate.?limit|too many|try again|temporar|unavailable|timed? ?out|limit reached|quota|resource.?exhausted/i.test(text)) {
+    return { kind: 'WAIT', waitMs: sec(3 * 60), why: 'The photo studio is busy just now.' };
+  }
+  return { kind: 'OTHER' };
+}
+
+/** How long a waiting job keeps trying by itself before a person is asked (from when it was asked for): 7 days -- a studio
+ *  that is down for a long weekend still gets the photos made when it is back (owner: "nothing should stop"). */
+export const KEEP_TRYING_FOR_MS = 7 * 24 * 60 * 60_000;
+/** Waits grow with the job's age, so a long outage is not asked every few minutes all day. */
+export function nextWaitMs(createdAt: Date, suggested: number, now = Date.now()) {
+  const age = now - new Date(createdAt).getTime();
+  const floor = age < 30 * 60_000 ? 0 : age < 2 * 3600_000 ? 10 * 60_000 : 30 * 60_000;
+  return Math.max(suggested, floor);
 }
 
 /**
@@ -377,6 +409,28 @@ export class PhotoJobRunner {
     if (job.kind !== 'SHOTS' && job.viewsTotal !== VIEW_ORDER.length) {
       job = await prisma.photoJob.update({ where: { id: job.id }, data: { viewsTotal: VIEW_ORDER.length } });
     }
+
+    /*
+     * Not now, nothing made: back in the queue to try again by itself (30 Nov 2026). The wait is not an attempt, so a
+     * job that waits often is never given up as if it had broken. False when it has been trying for a day: then a
+     * person is told.
+     */
+    const waitAgain = async (why: string, suggestedMs: number, raw: unknown) => {
+      if (Date.now() - new Date(job.createdAt).getTime() >= KEEP_TRYING_FOR_MS) return false;
+      const at = new Date(Date.now() + nextWaitMs(job.createdAt, suggestedMs));
+      // The console still sees it (an outage shows as many of these); the shop is only told it is waiting.
+      recordTryOnFailure({
+        clientId: job.clientId, service: 'CATALOG_TRYON', place: 'PHOTO_JOB', code: 'STUDIO_WAIT', error: raw,
+        shownMessage: `${why} Tries again by itself.`, productId: job.productId, jobId: job.id, attempt: job.attempts
+      });
+      await prisma.photoJob.update({
+        where: { id: job.id },
+        data: { status: 'QUEUED', notBefore: at, startedAt: null, heartbeatAt: null, finishedAt: null, cancelRequested: false, attempts: Math.max(0, job.attempts - 1),
+          message: `${why} Nothing was made or charged. It tries again by itself at ${at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.` }
+      }).catch(() => undefined);
+      console.warn(`[photo-jobs] ${job.id}: wait and try again at ${at.toISOString()}:`, String(typeof raw === 'string' ? raw : JSON.stringify(raw ?? '')).slice(0, 300));
+      return true;
+    };
 
     // Every FAILED ending: what the shop is told, and the far end's own words for the console.
     const fail = async (shown: string, error: unknown, more: { httpStatus?: number; code?: string } = {}) => {
@@ -490,20 +544,7 @@ export class PhotoJobRunner {
         const text = await upstream.text().catch(() => '');
         const verdict = refusalKind(upstream.status, text);
         // Busy, or a daily / short-burst limit: not a failure. The job waits and tries again by itself.
-        if (verdict.kind === 'WAIT') {
-          const waited = Date.now() - new Date(job.createdAt).getTime();
-          if (waited < 24 * 60 * 60_000) {
-            const at = new Date(Date.now() + verdict.waitMs);
-            await prisma.photoJob.update({
-              where: { id: job.id },
-              // The wait is not an attempt: a job that waits twice must not be given up as if it had broken twice.
-              data: { status: 'QUEUED', notBefore: at, startedAt: null, heartbeatAt: null, attempts: Math.max(0, job.attempts - 1),
-                message: `${verdict.why} It tries again by itself at ${at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.` }
-            }).catch(() => undefined);
-            console.warn(`[photo-jobs] ${job.id}: studio said wait (${upstream.status}); again at ${at.toISOString()}`);
-            return;
-          }
-        }
+        if (verdict.kind === 'WAIT' && await waitAgain(verdict.why, verdict.waitMs, `HTTP ${upstream.status}: ${text}`)) return;
         // Nothing was made: a refusal is never counted against the shop's allowance.
         if (verdict.kind !== 'REFUSED') void usage.record(job.clientId, { started: true, failed: true, colour: isColour });
         // Kept where we can read it; the shop is told the one thing they can act on. The far
@@ -531,6 +572,7 @@ export class PhotoJobRunner {
       let buffer = '';
       let upstreamError: string | null = null;
       let upstreamRaw: string | null = null;   // the far end's own words, for the console
+      let upstreamWait: ReturnType<typeof streamErrorKind> | null = null;   // "not now" (busy, a limit) or a real failure
 
       // The same three traps the browser reader had to get right: keepalive comment lines that
       // are not events, a frame split across two network chunks, and views arriving one at a
@@ -593,6 +635,7 @@ export class PhotoJobRunner {
               // every other message before it can reach a shop owner's screen.
               upstreamError = studioWords(data);
               upstreamRaw = typeof data.error === 'string' ? data.error : JSON.stringify(data);
+              upstreamWait = streamErrorKind(data);
               break reading;
             } else if (data.type === 'COMPLETE') {
               break reading;
@@ -606,6 +649,11 @@ export class PhotoJobRunner {
         await finish(job.id, 'CANCELLED', stoppedMessage(viewsSaved, shotsSaved));
         return;
       }
+
+      // Nothing made yet and only "not now": no failure for anyone to retry by hand (30 Nov 2026).
+      const nothingMade = viewsSaved === 0 && shotsSaved === 0;
+      if (stalled && nothingMade && await waitAgain('The photo studio stopped answering.', 3 * 60_000, 'stalled before the first photo')) return;
+      if (upstreamError && nothingMade && upstreamWait?.kind === 'WAIT' && await waitAgain(upstreamWait.why, upstreamWait.waitMs, upstreamRaw)) return;
 
       if (stalled) {
         void usage.record(job.clientId, { failed: true, colour: isColour });
@@ -658,6 +706,9 @@ export class PhotoJobRunner {
         await finish(job.id, 'CANCELLED', stoppedMessage(viewsSaved, shotsSaved));
         return;
       }
+      // The connection dropped or the studio could not be reached, before anything was made: try again by itself.
+      if (viewsSaved === 0 && shotsSaved === 0 && /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket|network|terminated|aborted|timed? ?out/i.test(String(err?.message ?? err))
+        && await waitAgain('The photo studio could not be reached just now.', 2 * 60_000, err?.message ?? err)) return;
       console.error(`[photo-jobs] ${job.id} failed:`, err?.message);
       void usage.record(job.clientId, { failed: true, viewsGenerated: viewsSaved, colour: isColour });
       await fail(safeMessage(
@@ -683,6 +734,21 @@ export class PhotoJobRunner {
    */
   static async recoverStranded(): Promise<number> {
     const deadline = new Date(Date.now() - STALL_AFTER_MS);
+
+    /*
+     * Cut off with NOTHING made (30 Nov 2026, owner: "even if the service stopped, when it is back it should restart by
+     * itself, nothing should break"): our own server restarting, or the studio dropping, before the first photo is
+     * not the job's fault and cost nothing. Back in the queue, as many times as it takes within KEEP_TRYING_FOR_MS,
+     * with its attempts reset -- instead of being given up after two.
+     */
+    const cutOff = await prisma.photoJob.updateMany({
+      where: {
+        status: 'RUNNING', viewsDone: 0, shotsDone: 0, createdAt: { gte: new Date(Date.now() - KEEP_TRYING_FOR_MS) },
+        OR: [{ heartbeatAt: { lt: deadline } }, { heartbeatAt: null, startedAt: { lt: deadline } }]
+      },
+      data: { status: 'QUEUED', heartbeatAt: null, startedAt: null, attempts: 0, notBefore: null }
+    });
+    if (cutOff.count) console.log(`[photo-jobs] ${cutOff.count} job(s) cut off before their first photo are back in the queue`);
 
     // Beyond a second go. Failed rather than retried: whatever is wrong is not being fixed by
     // trying again, and a shop's allowance should not pay to find that out repeatedly.
@@ -728,7 +794,72 @@ export class PhotoJobRunner {
     if (exhausted.count || requeued.count) {
       console.log(`[photo-jobs] recovered ${requeued.count} stranded job(s), gave up on ${exhausted.count}`);
     }
-    return requeued.count + exhausted.count;
+    const retried = await PhotoJobRunner.retryBusyEndings();
+    return requeued.count + exhausted.count + retried;
+  }
+
+  /**
+   * Jobs that ENDED only because the studio was busy or could not be reached, with nothing made -- before 30 Nov 2026
+   * that was a failure the shop had to retry by hand ("The Light Pink photographs did not finish: the photo studio is
+   * busy"), or was cut off by a restart. Put back in the queue by themselves, unless the shop has asked for that
+   * product's photos again since (no second set). Within KEEP_TRYING_FOR_MS of being asked for; never one that had made
+   * some photos (those are kept, said).
+   */
+  static async retryBusyEndings(now = new Date()): Promise<number> {
+    const keep = new Date(now.getTime() - KEEP_TRYING_FOR_MS);
+    const BUSY = ['The photo studio is busy', 'could not be reached just now', 'stopped responding', 'took too long to answer', 'limit for making photos is', 'was interrupted and did not finish'];
+    /*
+     * Ended because SCALEEZY had to act -- the month's limit used up, the shop's photo key off or not set up (30 Nov 2026,
+     * owner: "nothing should be manual"). Once ScaleEzy raises the limit or switches the key on, the shop should not have
+     * to press anything: looked at again every 6 hours for KEEP_TRYING_FOR_MS. A shop still over its own monthly limit
+     * is skipped without a call; a key still off is simply refused again by the studio and waits another 6 hours.
+     */
+    const SCALEEZY = ["month's photo limit", 'used its', 'Making photos is paused', 'photo key has expired', 'Making photos is not set up'];
+    const pick = { id: true, clientId: true, kind: true, productId: true, colourKey: true, createdAt: true } as const;
+    const [busy, blocked] = await Promise.all([
+      prisma.photoJob.findMany({
+        where: {
+          status: 'FAILED', createdAt: { gte: keep }, viewsDone: 0, shotsDone: 0,   // nothing made: read from the counts, never the wording
+          OR: BUSY.map(t => ({ message: { contains: t } })),
+          NOT: SCALEEZY.map(t => ({ message: { contains: t } }))
+        },
+        select: pick, take: 100
+      }),
+      prisma.photoJob.findMany({
+        where: {
+          status: 'FAILED', createdAt: { gte: keep }, viewsDone: 0, shotsDone: 0, finishedAt: { lte: new Date(now.getTime() - 6 * 3600_000) },
+          OR: SCALEEZY.map(t => ({ message: { contains: t } }))
+        },
+        select: pick, take: 200
+      })
+    ]);
+    // The shop's own monthly allowance, asked once per shop: product photos only (SHOTS) are never counted against it.
+    const allowed = new Map<string, boolean>();
+    for (const c of new Set(blocked.filter(j => j.kind !== 'SHOTS').map(j => j.clientId))) {
+      allowed.set(c, await tryOnUsageService.assertWithinLimit(c).then(() => true, () => false));
+    }
+    const todo = [
+      ...busy.map(j => ({ j, why: 'The photo studio was busy.' })),
+      ...blocked.filter(j => j.kind === 'SHOTS' || allowed.get(j.clientId)).map(j => ({ j, why: 'Making photos was stopped for this shop.' }))
+    ];
+    let n = 0;
+    for (const { j, why } of todo) {
+      // The same colour of the same product asked for again since: that one is the shop's answer (another colour is not).
+      const newer = await prisma.photoJob.count({ where: { productId: j.productId, kind: j.kind, colourKey: j.colourKey, createdAt: { gt: j.createdAt }, status: { not: 'CANCELLED' } } });
+      if (newer) continue;
+      const at = new Date(now.getTime() + 60_000);
+      try {
+        // Guarded: if the shop starts the same colour at this very moment, theirs wins and this one stays as it was.
+        const r = await prisma.photoJob.updateMany({
+          where: { id: j.id, status: 'FAILED' },
+          data: { status: 'QUEUED', notBefore: at, attempts: 0, startedAt: null, heartbeatAt: null, finishedAt: null, cancelRequested: false,
+            message: `${why} Nothing was made or charged. It tries again by itself at ${at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.` }
+        });
+        n += r.count;
+      } catch (err: any) { if (err?.code !== 'P2002') throw err; }
+    }
+    if (n) console.log(`[photo-jobs] ${n} job(s) that had ended (busy studio, or a limit since lifted) are trying again by themselves`);
+    return n;
   }
 
   /** One pass: fill the free slots with whatever is waiting. */

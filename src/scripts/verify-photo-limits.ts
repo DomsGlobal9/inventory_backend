@@ -124,7 +124,7 @@ async function main() {
     const waiting = jobs[0];
     const mins = waiting.notBefore ? Math.round((waiting.notBefore.getTime() - Date.now()) / 60000) : null;
     ok('429 daily limit: the job WAITS (queued again), about an hour, not failed', waiting.status === 'QUEUED' && mins !== null && mins >= 55 && mins <= 61, { status: waiting.status, mins });
-    ok("...says so: \"Today's limit ... tries again by itself at <time>\"", /Today's limit for making photos is reached\. It tries again by itself at/.test(waiting.message ?? ''), waiting.message);
+    ok("...says so: \"Today's limit ... tries again by itself at <time>\"", /Today's limit for making photos is reached\. Nothing was made or charged\. It tries again by itself at/.test(waiting.message ?? ''), waiting.message);
     ok('...the wait is not counted as an attempt', waiting.attempts === 0, waiting.attempts);
     ok('...the other waiting job is left in line (a daily limit passes)', jobs[1].status === 'QUEUED');
     const claimed = await PhotoJobRunner.claimNext();
