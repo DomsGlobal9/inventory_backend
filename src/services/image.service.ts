@@ -4,6 +4,7 @@ import { productRepository } from '../repositories/product.repository';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { supabase } from '../lib/supabase';
+import { MAX_PIXELS } from '../lib/imagePrep';
 
 export class ImageService {
 
@@ -210,6 +211,75 @@ export class ImageService {
     }
     await markProductForShopify(productId);
     return outcome.row;
+  }
+
+  /**
+   * Turn the shop's own photograph a quarter (or two, or three) to the right (30 Nov 2026, owner: "own uploaded pics
+   * have no rotate option; if we rotate, it should turn here and in the shop").
+   *
+   * The FILE is turned, not just the picture on one screen: the online shop, Shopify, the till and the photo studio all
+   * read the same file. Turned upright by the camera's own note first (what the browser showed the owner), then by
+   * the turns asked for, and stored under a NEW name -- so no shop page, phone or CDN keeps showing a cached sideways
+   * copy. Every row sharing the file (one photo of the red saree is on red/S, red/M, red/L) moves together.
+   *
+   * The old file is KEPT: a photo job waiting in the queue holds its address (photo_jobs.sourceImageUrl), and
+   * deleting it would end that job. An unused file costs a little storage; a job that cannot read its photo costs a
+   * shoot.
+   *
+   * fileName and fileSize are kept as they were: they are how a second upload of the same camera file is recognised
+   * as this photo (addImage), and after turning it still is this photo.
+   *
+   * Only the shop's own photographs: the studio's views are made upright.
+   */
+  async rotateImage(id: string, clientId: string, turns: number) {
+    if (!Number.isInteger(turns) || turns < 1 || turns > 3) throw { statusCode: 400, message: 'Turn by 1, 2 or 3 quarter turns.' };
+    const image = await imageRepository.findById(id, clientId);
+    if (!image) throw { statusCode: 404, message: 'Image not found' };
+    if (image.generated) throw { statusCode: 400, message: 'Only your own photos can be turned. The studio’s photos are already upright.' };
+    if (!image.storagePath || !image.productId || !image.storagePath.startsWith(`${clientId}/`)) {
+      throw { statusCode: 400, message: 'This photo cannot be turned here. Delete it and upload it again the right way up.' };
+    }
+
+    const { data: blob, error: readError } = await supabase.storage.from('inventory-images').download(image.storagePath);
+    if (readError || !blob) {
+      console.error('[images] rotate: could not read the photo:', readError?.message || 'no data');
+      throw { statusCode: 502, message: 'The photo could not be turned just now. Please try again in a minute.' };
+    }
+    const input = Buffer.from(await blob.arrayBuffer());
+
+    let output: Buffer, ext: string, contentType: string;
+    try {
+      const sharp = (await import('sharp')).default;
+      const meta = await sharp(input, { limitInputPixels: MAX_PIXELS }).metadata();
+      const upright = await sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error', pages: 1 }).rotate().toBuffer();
+      const turned = sharp(upright, { limitInputPixels: MAX_PIXELS }).rotate(90 * turns);
+      if (meta.format === 'png') { output = await turned.png({ compressionLevel: 9 }).toBuffer(); ext = 'png'; contentType = 'image/png'; }
+      else if (meta.format === 'webp') { output = await turned.webp({ quality: 90 }).toBuffer(); ext = 'webp'; contentType = 'image/webp'; }
+      else { output = await turned.jpeg({ quality: 90, mozjpeg: true }).toBuffer(); ext = 'jpg'; contentType = 'image/jpeg'; }
+    } catch {
+      throw { statusCode: 400, message: 'This photo could not be read to turn it. Delete it and upload it again.' };
+    }
+
+    const base = String(image.fileName || 'photo').replace(/\.[a-z0-9]+$/i, '').slice(0, 80);
+    const storagePath = this.storagePathFor(clientId, image.productId, `${base}-turned.${ext}`);
+    const { error: writeError } = await supabase.storage.from('inventory-images').upload(storagePath, output, { contentType, upsert: false });
+    if (writeError) {
+      console.error('[images] rotate: could not store the turned photo:', writeError.message);
+      throw { statusCode: 502, message: 'The photo could not be turned just now. Please try again in a minute.' };
+    }
+    const url = supabase.storage.from('inventory-images').getPublicUrl(storagePath).data.publicUrl;
+
+    // Only if the photo is still the one that was read: two turns pressed on two screens at once must not lose one.
+    const moved = await prisma.productImage.updateMany({
+      where: { storagePath: image.storagePath, url: image.url, product: { clientId } },
+      data: { url, storagePath }
+    });
+    if (moved.count === 0) {
+      await supabase.storage.from('inventory-images').remove([storagePath]).catch(() => undefined);
+      throw { statusCode: 409, message: 'This photo was just changed. Please look at it again and turn it if it still needs it.' };
+    }
+    await markProductForShopify(image.productId);
+    return prisma.productImage.findUnique({ where: { id } });
   }
 
   async getImages(productId: string, clientId: string) {

@@ -59,6 +59,17 @@ export class ImageController {
     }
   }
 
+  /** Turn the shop's own photo a quarter to the right, 1-3 times (30 Nov 2026). Body: { turns }. */
+  async rotate(req: Request, res: Response, next: NextFunction) {
+    try {
+      const clientId = (req as any).clientId as string;
+      const image = await imageService.rotateImage(req.params.id as string, clientId, Number(req.body?.turns));
+      res.status(200).json({ success: true, data: image });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async delete(req: Request, res: Response, next: NextFunction) {
     try {
       const clientId = (req as any).clientId as string;
