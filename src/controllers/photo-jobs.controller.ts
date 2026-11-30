@@ -67,6 +67,7 @@ export class PhotoJobsController {
         select: { id: true, title: true, dressType: true, variants: { select: { colorName: true } } }
       });
       const results: { productId: string; title: string | null; made: number; refused: { colour: string; why: string }[] }[] = [];
+      let waiting: string | null = null;
       for (const id of ids) {
         const p = products.find(x => x.id === id);
         if (!p) { results.push({ productId: id, title: null, made: 0, refused: [{ colour: '', why: 'That product is not in your shop, or it is in the bin.' }] }); continue; }
@@ -75,6 +76,8 @@ export class PhotoJobsController {
         try {
           const r = await photoJobQueue.enqueue({ clientId, productId: id, kind: 'SHOTS', colours, requestedBy: userId ?? null });
           results.push({ productId: id, title: p.title, made: r.made.length, refused: r.refused });
+          // A limit reached no longer stops the press (30 Nov 2026): they are queued and wait; said once.
+          if (r.waiting) waiting = r.waiting;
         } catch (e: any) {
           // A limit stops the whole press, said once: every further saree would get the same answer.
           if (e?.statusCode === 402 || e?.statusCode === 429) {
@@ -84,7 +87,7 @@ export class PhotoJobsController {
           results.push({ productId: id, title: p.title, made: 0, refused: [{ colour: '', why: e?.statusCode && e.statusCode < 500 ? safeMessage(e?.message, 'It could not be started.') : 'It could not be started just now. Please try again.' }] });
         }
       }
-      res.status(200).json({ success: true, data: { made: results.reduce((t, r) => t + r.made, 0), results } });
+      res.status(200).json({ success: true, data: { made: results.reduce((t, r) => t + r.made, 0), results, waiting } });
     } catch (error) {
       next(error);
     }

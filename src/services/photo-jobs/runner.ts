@@ -286,7 +286,7 @@ export function streamErrorKind(data: { code?: unknown; error?: unknown; retryAf
   const text = typeof data.error === 'string' ? data.error : JSON.stringify(data.error ?? '');
   const after = Number(data.retryAfterSec);
   const sec = (fallback: number) => (Number.isFinite(after) && after > 0 ? Math.min(after, 6 * 3600) : fallback) * 1000;
-  if (code === 'MONTHLY_LIMIT_REACHED' || /month'?s limit|monthly limit/i.test(text)) return { kind: 'OTHER' };
+  if (code === 'MONTHLY_LIMIT_REACHED' || /month'?s limit|monthly limit/i.test(text)) return { kind: 'WAIT', waitMs: sec(60 * 60), why: "This month's photo limit is reached. It is made by itself once ScaleEzy raises it." };
   // The AI provider's own SPENDING CAP (30 Nov 2026: Swathy's jobs said "busy" all morning; the real words were "the AI
   // provider has reached its spending limit... until the limit is raised"). Only ScaleEzy can raise it; the job waits
   // and asks every 30 minutes, so it is made by itself the moment the cap is raised.
@@ -425,12 +425,12 @@ export class PhotoJobRunner {
      * job that waits often is never given up as if it had broken. False when it has been trying for a day: then a
      * person is told.
      */
-    const waitAgain = async (why: string, suggestedMs: number, raw: unknown) => {
+    const waitAgain = async (why: string, suggestedMs: number, raw: unknown, code = 'STUDIO_WAIT') => {
       if (Date.now() - new Date(job.createdAt).getTime() >= KEEP_TRYING_FOR_MS) return false;
       const at = new Date(Date.now() + nextWaitMs(job.createdAt, suggestedMs));
       // The console still sees it (an outage shows as many of these); the shop is only told it is waiting.
       recordTryOnFailure({
-        clientId: job.clientId, service: 'CATALOG_TRYON', place: 'PHOTO_JOB', code: 'STUDIO_WAIT', error: raw,
+        clientId: job.clientId, service: 'CATALOG_TRYON', place: 'PHOTO_JOB', code, error: raw,
         shownMessage: `${why} Tries again by itself.`, productId: job.productId, jobId: job.id, attempt: job.attempts
       });
       await prisma.photoJob.update({
@@ -460,6 +460,8 @@ export class PhotoJobRunner {
     try {
       if (!shotsOnly) await tryOnUsageService.assertWithinLimit(job.clientId);
     } catch (err: any) {
+      // 30 Nov 2026: the allowance used up is waited out (looked at every hour), never an ending the shop must retry.
+      if (await waitAgain("This month's photo allowance for your shop is used up. It is made by itself once ScaleEzy raises it.", 60 * 60_000, err?.message ?? err, 'LIMIT')) return;
       await fail(safeMessage(err?.message, 'This shop has used its picture generations for the month.'), err?.message ?? err,
         { code: 'LIMIT', httpStatus: err?.statusCode });
       return;
@@ -555,6 +557,13 @@ export class PhotoJobRunner {
         const verdict = refusalKind(upstream.status, text);
         // Busy, or a daily / short-burst limit: not a failure. The job waits and tries again by itself.
         if (verdict.kind === 'WAIT' && await waitAgain(verdict.why, verdict.waitMs, `HTTP ${upstream.status}: ${text}`)) return;
+        // 30 Nov 2026: the month's limit, or the shop's photo key switched off, is waited out too: looked at every hour
+        // and made by itself once ScaleEzy fixes it -- never an ending somebody has to retry by hand.
+        if (verdict.kind === 'REFUSED') {
+          if (upstream.status === 402) forgetCatalogLimit();
+          const said = studioRefusal(upstream.status, text).replace(/ ?(Ask ScaleEzy[^.]*\.|Nothing was made or charged\.)/g, '').trim();
+          if (await waitAgain(`${said} It is made by itself once ScaleEzy fixes it.`, 60 * 60_000, `HTTP ${upstream.status}: ${text}`, upstream.status === 402 ? 'STUDIO_LIMIT' : 'STUDIO_REFUSED')) return;
+        }
         // Nothing was made: a refusal is never counted against the shop's allowance.
         if (verdict.kind !== 'REFUSED') void usage.record(job.clientId, { started: true, failed: true, colour: isColour });
         // Kept where we can read it; the shop is told the one thing they can act on. The far

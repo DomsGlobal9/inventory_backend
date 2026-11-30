@@ -81,8 +81,9 @@ async function main() {
   const shopper = await listTryOnFailures({ clientId: T, service: 'SHOPPER_TRYON', days: 1 });
   check('the service filter keeps only Customer try-on', shopper.rows.length >= 6 && shopper.rows.every(r => r.service === 'SHOPPER_TRYON'), shopper.rows.length);
   check('five-plus failures in the last hour raise the outage warning', !!list.outage && list.outage.failures >= 5, list.outage);
-  const top = list.lastDay.topReasons[0];
-  check('the same reason with different request numbers groups as one top reason', !!top && /429/.test(top.reason) && top.count >= 5, list.lastDay.topReasons);
+  // Among the top reasons (the local copy is shared by every suite, so another reason can tie it for first place).
+  const top = list.lastDay.topReasons.find(r => /429 .*spending cap/.test(r.reason));
+  check('the same reason with different request numbers groups as one top reason', !!top && top.count >= 5, list.lastDay.topReasons);
 
   console.log('\nD2. COLOUR PHOTOS ARE NAMED AS SUCH, AND THE MENU CAN ASK FOR ONE ROW');
   // A real job row so the list can look its kind up. FAILED, so no worker anywhere will claim it.

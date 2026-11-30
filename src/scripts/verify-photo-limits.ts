@@ -70,11 +70,12 @@ async function main() {
     console.log('AT THE PRESS');
     usageAnswer = { status: 200, body: { monthlyLimit: { reached: true, limit: { rupees: '5000.00' }, used: { rupees: '5012.00' }, remaining: { rupees: '0.00' } } } };
     forgetCatalogLimit();
-    const e1 = await errOf(() => photoJobQueue.enqueue({ clientId, productId: product.id, kind: 'VIEWS', colours: ['Red'] }));
-    ok("monthly limit reached: refused at the press, 402, in plain words", e1?.statusCode === 402 && /This month's photo limit is used up/.test(e1?.message) && plain(e1?.message), e1);
-    ok('...nothing queued, the gateway never asked to generate', (await jobsNow()).length === 0 && generateCalls === 0);
-    const e1s = await errOf(() => photoJobQueue.enqueue({ clientId, productId: product.id, kind: 'SHOTS', colours: ['Red'] }));
-    ok('...product photos only are refused too (the gateway refuses them at the same address)', e1s?.statusCode === 402);
+    const w1 = await photoJobQueue.enqueue({ clientId, productId: product.id, kind: 'VIEWS', colours: ['Red'] });
+    const j1 = (await jobsNow())[0];
+    ok("monthly limit reached: the job is STILL made and waits (an hour), the shop is told in plain words", w1.made.length === 1 && j1?.status === 'QUEUED' && !!j1.notBefore
+      && /photo limit is reached/.test(w1.waiting ?? '') && plain(w1.waiting) && /made by themselves/.test(j1.message ?? ''), { w1, j1 });
+    ok('...the gateway was not asked to generate (it waits for its time)', generateCalls === 0);
+    await clear();
 
     usageAnswer = { status: 500, body: { error: { code: 'INTERNAL_ERROR' } } };
     forgetCatalogLimit();
@@ -88,8 +89,9 @@ async function main() {
     // Inventory's own allowance (its console's limit for this shop): a three-view run is refused at the press,
     // product photos only are not counted, so they still start.
     await prisma.clientServiceLimit.upsert({ where: { uq_client_service_limit: { clientId, service: 'CATALOG_TRYON' } } as any, create: { clientId, service: 'CATALOG_TRYON', monthlyLimit: 0, updatedByAdmin: 'verify-photo-limits' } as any, update: { monthlyLimit: 0 } });
-    const e2 = await errOf(() => photoJobQueue.enqueue({ clientId, productId: product.id, kind: 'VIEWS', colours: ['Red'] }));
-    ok("Inventory's own allowance used up: refused at the press, in plain words", e2?.statusCode === 429 && /used its|allowance/i.test(e2?.message) && plain(e2?.message), e2);
+    const w2 = await photoJobQueue.enqueue({ clientId, productId: product.id, kind: 'VIEWS', colours: ['Red'] });
+    ok("Inventory's own allowance used up: made and waiting, in plain words", w2.made.length === 1 && /allowance/i.test(w2.waiting ?? '') && plain(w2.waiting), w2);
+    await clear();
     const s2 = await photoJobQueue.enqueue({ clientId, productId: product.id, kind: 'SHOTS', colours: ['Red'] });
     ok('...product photos only still start (they are not counted)', s2.made.length === 1, s2);
     await prisma.clientServiceLimit.deleteMany({ where: { clientId } });
@@ -109,16 +111,17 @@ async function main() {
     const usageBefore = await prisma.tryOnUsage.aggregate({ where: { clientId }, _sum: { started: true, failed: true } }).catch(() => null);
 
     let jobs = await run({ status: 402, body: { error: { code: 'MONTHLY_LIMIT_REACHED', message: "This month's limit is reached. Ask ScaleEzy to raise it." } } }, colours);
-    ok('402 monthly limit: the job FAILED, in plain words', jobs[0].status === 'FAILED' && /This month's photo limit is used up/.test(jobs[0].message ?? '') && plain(jobs[0].message), jobs[0].message);
-    ok("...the shop's 3 other waiting jobs stopped with the same sentence (one notice, not one per job)",
-      jobs.slice(1).every(j => j.status === 'FAILED' && j.message === `Not started. ${jobs[0].message}`), jobs.map(j => [j.status, j.message]));
+    const m402 = jobs[0].notBefore ? Math.round((jobs[0].notBefore.getTime() - Date.now()) / 60000) : null;
+    ok('402 monthly limit: the job WAITS (about an hour), in plain words, made by itself once raised', jobs[0].status === 'QUEUED' && m402 !== null && m402 >= 55 && m402 <= 61
+      && /photo limit is used up/.test(jobs[0].message ?? '') && /once ScaleEzy fixes it/.test(jobs[0].message ?? '') && plain(jobs[0].message), { m: jobs[0].message, m402 });
+    ok("...the shop's 3 other waiting jobs are left in line (each waits its own turn)", jobs.slice(1).every(j => j.status === 'QUEUED'), jobs.map(j => [j.status, j.message]));
     const usageAfter = await prisma.tryOnUsage.aggregate({ where: { clientId }, _sum: { started: true, failed: true } }).catch(() => null);
     ok('...nothing counted against the shop (a refusal made nothing)', JSON.stringify(usageAfter?._sum) === JSON.stringify(usageBefore?._sum), [usageBefore?._sum, usageAfter?._sum]);
 
     jobs = await run({ status: 403, body: { error: { code: 'ACCESS_DENIED', message: 'Client account is suspended or disabled' } } }, ['Red', 'Blue']);
-    ok('403 suspended: "paused for this shop", the rest stopped', /paused for this shop/.test(jobs[0].message ?? '') && jobs[1].status === 'FAILED', jobs.map(j => j.message));
+    ok('403 suspended: "paused for this shop", waiting, the rest left in line', /paused for this shop/.test(jobs[0].message ?? '') && jobs[0].status === 'QUEUED' && jobs[1].status === 'QUEUED', jobs.map(j => j.message));
     jobs = await run({ status: 401, body: { error: { code: 'UNAUTHORIZED_API_KEY', message: 'API Key has expired' } } }, ['Red']);
-    ok("401 expired key: \"this shop's photo key has expired\"", /photo key has expired/.test(jobs[0].message ?? '') && plain(jobs[0].message), jobs[0].message);
+    ok("401 expired key: \"this shop's photo key has expired\", waiting", /photo key has expired/.test(jobs[0].message ?? '') && jobs[0].status === 'QUEUED' && plain(jobs[0].message), jobs[0].message);
 
     jobs = await run({ status: 429, body: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Daily request limit of 50 exceeded for cat' }, retryAfterSec: 3600 } }, ['Red', 'Blue']);
     const waiting = jobs[0];
@@ -154,8 +157,8 @@ async function main() {
       const res: any = { status(c: number) { this.code = c; return this; }, json(b: any) { resolve({ status: this.code ?? 200, body: b }); } };
       void photoJobsController.productShots({ clientId, user: { id: null }, body: { productIds: [product.id, product.id + 'x'] } } as any, res, (e: any) => resolve({ status: 500, body: String(e?.message ?? e) }));
     });
-    ok('bulk with the limit reached: one message, the press stops, nothing queued',
-      bulk.status === 200 && /This month's photo limit is used up/.test(bulk.body?.data?.stopped ?? '') && (await jobsNow()).length === 0, bulk.body);
+    ok('bulk with the limit reached: queued and waiting, one message for the press',
+      bulk.status === 200 && /photo limit is reached/.test(bulk.body?.data?.waiting ?? '') && (await jobsNow()).length >= 1, bulk.body);
   } finally {
     await prisma.photoJob.deleteMany({ where: { clientId } }).catch(() => undefined);
     await t.remove();

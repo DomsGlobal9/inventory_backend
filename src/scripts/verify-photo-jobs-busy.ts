@@ -16,7 +16,7 @@
  *   DATABASE_URL=<local> DIRECT_URL=<local> npx tsx src/scripts/verify-photo-jobs-busy.ts
  */
 import { prisma } from '../lib/prisma';
-import { PhotoJobRunner } from '../services/photo-jobs';
+import { PhotoJobRunner, photoJobQueue } from '../services/photo-jobs';
 import { catalogTryOnService } from '../services/tryon';
 import { makeThrowawayShop, removeShop } from './lib/throwaway-shop';
 
@@ -89,13 +89,30 @@ async function main() {
     r = await runWith(async () => sse({ type: 'ERROR', code: 'AI_LIMIT_REACHED', error: 'limit' }), { createdAt: new Date(Date.now() - 8 * 24 * 3600_000) });
     check('after a week of trying: ended, so a person sees it', r.status === 'FAILED' && /busy/i.test(r.message ?? ''), r);
 
-    console.log('\nB. WHAT A PERSON MUST CHANGE STILL ENDS IT, IN WORDS');
+    console.log('\nB. LIMITS ARE WAITED OUT (an hour at a time); ONLY A BAD PHOTO ENDS IT');
     r = await runWith(async () => sse({ type: 'ERROR', code: 'MONTHLY_LIMIT_REACHED', error: "This month's limit is used up" }));
-    check('the month\'s photo limit used up: ended, says ask ScaleEzy', r.status === 'FAILED' && /month's photo limit/.test(r.message ?? ''), r);
-    r = await runWith(async () => sse({ type: 'ERROR', error: 'The saree image could not be downloaded' }));
-    check('a photo the studio cannot open: ended, says choose another photo', r.status === 'FAILED' && /could not be opened/.test(r.message ?? ''), r);
+    check('the month\'s photo limit reached during a job: waiting (an hour), made by itself once raised', waiting(r, 60, 60) && /made by itself once ScaleEzy raises it/.test(r.message ?? ''), r);
     r = await runWith(async () => new Response(JSON.stringify({ code: 'MONTHLY_LIMIT_REACHED' }), { status: 402 }));
-    check('402 (the monthly limit) before starting: ended', r.status === 'FAILED', r);
+    check('402 (the month\'s limit) before starting: waiting an hour, not ended', waiting(r, 60, 60), r);
+    r = await runWith(async () => new Response(JSON.stringify({ error: 'Invalid API Key', code: 'UNAUTHORIZED_API_KEY' }), { status: 401 }));
+    check('the shop\'s photo key switched off (401): waiting an hour, made by itself once ScaleEzy fixes it', waiting(r, 60, 60) && /once ScaleEzy fixes it/.test(r.message ?? ''), r);
+    r = await runWith(async () => sse({ type: 'ERROR', error: 'The saree image could not be downloaded' }));
+    check('a photo the studio cannot open: ended, says choose another photo (a person must act)', r.status === 'FAILED' && /could not be opened/.test(r.message ?? ''), r);
+
+    console.log('\nB2. ASKING FOR PHOTOS WHEN A LIMIT IS ALREADY REACHED (Swathy, 30 Nov: no job was made, nothing could start)');
+    await prisma.clientServiceLimit.create({ data: { clientId: C, service: 'CATALOG_TRYON', monthlyLimit: 0, updatedByAdmin: 'verify-photo-jobs-busy' } as any });
+    await prisma.product.update({ where: { id: v.productId }, data: { dressType: 'Saree' } as any });
+    await prisma.productVariant.update({ where: { id: v.id }, data: { colorName: 'Salmon' } });
+    await prisma.productImage.create({ data: { productId: v.productId, variantId: v.id, url: 'https://example.invalid/salmon-saree.jpg', imageType: 'GALLERY', isPrimary: true } as any });
+    const asked = await photoJobQueue.enqueue({ clientId: C, productId: v.productId, kind: 'VIEWS', colours: ['Salmon'] }).catch((e: any) => ({ error: e?.message ?? e }));
+    const made: any = (asked as any).made?.[0];
+    check('the shop\'s allowance used up: the job is STILL made, waiting, and the shop is told it waits', !!made && made.status === 'QUEUED' && !!made.notBefore
+      && /made by themselves once ScaleEzy raises it/.test(made.message ?? '') && /waiting|made by themselves/.test((asked as any).waiting ?? ''), asked);
+    answer = async () => sse({ type: 'COMPLETE' });
+    await PhotoJobRunner.runJob({ ...made, status: 'RUNNING', attempts: 1 } as any);
+    const still = await prisma.photoJob.findUniqueOrThrow({ where: { id: made.id } });
+    check('...when its turn comes and the allowance is still used up: waiting again (an hour), recorded as LIMIT for the console', waiting(still, 60, 60), still);
+    await prisma.clientServiceLimit.deleteMany({ where: { clientId: C } });
 
     console.log('\nC. OUR OWN SERVER RESTARTED IN THE MIDDLE (a redeploy)');
     const old = new Date(Date.now() - 10 * 60_000);

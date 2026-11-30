@@ -211,7 +211,7 @@ export class PhotoJobQueue {
    * deleted its sizes a minute ago is better than refusing all four and making them work out
    * which one was the problem.
    */
-  async enqueue(req: EnqueueRequest): Promise<{ made: any[]; refused: Refusal[] }> {
+  async enqueue(req: EnqueueRequest): Promise<{ made: any[]; refused: Refusal[]; waiting: string | null }> {
     const product = await prisma.product.findFirst({
       where: { id: req.productId, clientId: req.clientId },
       select: { id: true, dressType: true, trashedAt: true }
@@ -239,14 +239,20 @@ export class PhotoJobQueue {
      * counted), and the monthly limit ScaleEzy set for this shop's key in the Platform Console (the gateway refuses
      * every generation past it, product photos only included, as they go to the same address).
      */
+    /*
+     * 30 Nov 2026 (owner: "nothing should stop; after adding products it did not start -- this is a gap"): a limit that
+     * is reached no longer REFUSES the press -- that left no job behind, so nothing could start by itself once the
+     * limit was raised (Swathy's PRD-000077..085). The jobs are made and WAIT, and the shop is told they are waiting.
+     */
+    let paused: string | null = null;
     if (req.kind !== 'SHOTS') {
-      await tryOnUsageService.assertWithinLimit(req.clientId).catch((e: any) => {
-        throw { statusCode: 429, message: safeMessage(e?.message, 'This shop has used its photo allowance for the month. Ask ScaleEzy to raise it.') };
+      await tryOnUsageService.assertWithinLimit(req.clientId).catch(() => {
+        paused = "This month's photo allowance for your shop is used up.";
       });
     }
-    const limit = await catalogMonthlyLimit(req.clientId);
-    if (limit?.reached) {
-      throw { statusCode: 402, code: 'MONTHLY_LIMIT_REACHED', message: "This month's photo limit is used up, so nothing was started. Ask ScaleEzy to raise the limit, then try again." };
+    if (!paused) {
+      const limit = await catalogMonthlyLimit(req.clientId);
+      if (limit?.reached) paused = "This month's photo limit is reached.";
     }
 
     if (req.kind === 'SHOTS' && !makesProductShots(category)) {
@@ -363,7 +369,9 @@ export class PhotoJobQueue {
             // A saree's three views also make the 3 product photos with no model, every time (owner, 26 Nov
             // 2026: "while the three views are made, this should also be done"). A colour copy never does.
             productShots: (req.kind === 'VIEWS' || req.kind === 'SHOTS') && makesProductShots(category),
-            requestedBy: req.requestedBy ?? null
+            requestedBy: req.requestedBy ?? null,
+            // A limit reached: waiting from the start, looked at again in an hour (and every hour after, by the runner).
+            ...(paused ? { notBefore: new Date(Date.now() + 60 * 60_000), message: `${paused} Nothing was made or charged. Your photos are made by themselves once ScaleEzy raises it.` } : {})
           }
         });
         made.push(job);
@@ -379,7 +387,7 @@ export class PhotoJobQueue {
       }
     }
 
-    return { made, refused };
+    return { made, refused, waiting: paused ? `${paused} Your photos are made by themselves once ScaleEzy raises it.` : null };
   }
 
   /** Everything still to happen or happening now, for one shop. */
