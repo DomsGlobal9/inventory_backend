@@ -263,6 +263,9 @@ export function refusalKind(status: number, body: string): { kind: 'WAIT'; waitM
   const sec = (fallback: number) => (Number.isFinite(after) && after > 0 ? Math.min(after, 6 * 3600) : fallback) * 1000;
   if (status === 402 || code === 'MONTHLY_LIMIT_REACHED') return { kind: 'REFUSED' };
   if (status === 401 || status === 403 || code === 'UNAUTHORIZED_API_KEY' || code === 'ACCESS_DENIED') return { kind: 'REFUSED' };
+  if (/spending (limit|cap)|spend cap|exceeded its monthly spending/i.test(text) || code === 'PROVIDER_LIMIT_REACHED') {
+    return { kind: 'WAIT', waitMs: sec(30 * 60), why: "Making photos is paused: the photo service's spending limit is reached. ScaleEzy is raising it, and your photos are made by themselves once it is." };
+  }
   if (status === 429 && /daily/i.test(text)) return { kind: 'WAIT', waitMs: sec(60 * 60), why: "Today's limit for making photos is reached." };
   if (status === 429 && /per hour|hourly/i.test(text)) return { kind: 'WAIT', waitMs: sec(20 * 60), why: 'The hourly limit for making photos is reached.' };
   if (status === 429) return { kind: 'WAIT', waitMs: sec(5 * 60), why: 'The photo studio asked us to slow down.' };
@@ -284,6 +287,12 @@ export function streamErrorKind(data: { code?: unknown; error?: unknown; retryAf
   const after = Number(data.retryAfterSec);
   const sec = (fallback: number) => (Number.isFinite(after) && after > 0 ? Math.min(after, 6 * 3600) : fallback) * 1000;
   if (code === 'MONTHLY_LIMIT_REACHED' || /month'?s limit|monthly limit/i.test(text)) return { kind: 'OTHER' };
+  // The AI provider's own SPENDING CAP (30 Nov 2026: Swathy's jobs said "busy" all morning; the real words were "the AI
+  // provider has reached its spending limit... until the limit is raised"). Only ScaleEzy can raise it; the job waits
+  // and asks every 30 minutes, so it is made by itself the moment the cap is raised.
+  if (code === 'PROVIDER_LIMIT_REACHED' || /spending (limit|cap)|spend cap|exceeded its monthly spending/i.test(text)) {
+    return { kind: 'WAIT', waitMs: sec(30 * 60), why: "Making photos is paused: the photo service's spending limit is reached. ScaleEzy is raising it, and your photos are made by themselves once it is." };
+  }
   if (/daily/i.test(text) && /limit/i.test(text)) return { kind: 'WAIT', waitMs: sec(60 * 60), why: "Today's limit for making photos is reached." };
   if (['AI_LIMIT_REACHED', 'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'RATE_LIMITED', 'TOO_MANY_REQUESTS', 'TIMEOUT', 'UPSTREAM_TIMEOUT', 'OVERLOADED'].includes(code)
     || /busy|capacity|overload|rate.?limit|too many|try again|temporar|unavailable|timed? ?out|limit reached|quota|resource.?exhausted/i.test(text)) {
@@ -322,6 +331,7 @@ export function studioWords(data: { code?: unknown; error?: unknown; details?: a
     return 'The main photo could not be opened by the photo studio. Choose another photo of this saree, or add it again, and try again.';
   }
   if (code === 'MONTHLY_LIMIT_REACHED' || /month'?s limit|monthly limit/i.test(text)) return "This month's photo limit is used up. Ask ScaleEzy to raise the limit, then try again.";
+  if (code === 'PROVIDER_LIMIT_REACHED' || /spending (limit|cap)|spend cap|exceeded its monthly spending/i.test(text)) return "Making photos is paused: the photo service's spending limit is reached. Ask ScaleEzy to raise it.";
   if (code === 'AI_LIMIT_REACHED' || /limit|quota|too many|rate/i.test(text)) return 'The photo studio is busy just now. Please try again in a few minutes.';
   if (code === 'CANCELLED') return 'Stopped.';
   const technical = /\([a-z][A-Za-z]*\)|HTTP \d|\b[A-Z]{2,}_[A-Z_]+\b|\b(?:api|endpoint|stream|pipeline|json|token|payload|undefined|null)\b/i;

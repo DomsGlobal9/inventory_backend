@@ -66,6 +66,10 @@ async function main() {
     check('...the wait is not counted as an attempt', r.attempts === 0, r.attempts);
     r = await runWith(async () => sse({ type: 'ERROR', error: 'The service is at capacity, please retry shortly' }));
     check('"at capacity, retry shortly" with no code: waiting', waiting(r, 3, 3), r);
+    r = await runWith(async () => sse({ type: 'ERROR', error: 'The AI provider has reached its spending limit for this service, so generation is unavailable until the limit is raised. Retrying will not help.' }));
+    check('the AI provider\'s SPENDING CAP (Swathy, 30 Nov): waiting, asked every 30 min, says what it is (not "busy")', waiting(r, 30, 30) && /spending limit is reached/.test(r.message ?? '') && !/busy/.test(r.message ?? ''), r);
+    r = await runWith(async () => new Response(JSON.stringify({ error: { message: 'Your project has exceeded its monthly spending cap' } }), { status: 429 }));
+    check('...the same cap as a 429 before the job starts: waiting 30 min, said as the spending limit', waiting(r, 30, 30) && /spending limit/.test(r.message ?? ''), r);
     r = await runWith(async () => sse({ type: 'ERROR', code: 'SERVICE_BUSY', error: 'busy', retryAfterSec: 600 }));
     check('the studio asks for 10 minutes: waits 10', waiting(r, 10, 10), r);
     r = await runWith(async () => new Response(JSON.stringify({ error: 'Service at capacity.' }), { status: 503 }));
