@@ -584,6 +584,13 @@ model Product {
   fabric      String?
   craft       String?
   brand       String?
+  /// More about it (30 Nov 2026), each from the shop's own catalogue list in Settings -> Catalogue (types OCCASION,
+  /// WEAVE, PATTERN, BORDER, BLOUSE). Optional. A product can suit several occasions (a wedding and a festival).
+  occasions   String[]        @default([])
+  weave       String?
+  pattern     String?
+  border      String?
+  blouse      String?
 
   // Pricing & Status
   basePrice Decimal @map("base_price") @db.Decimal(10, 2)

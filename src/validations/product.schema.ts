@@ -25,6 +25,12 @@ export const createProductSchema = z.object({
   fabric: blankIsNone,
   craft: blankIsNone,
   brand: blankIsNone,
+  // More about it (30 Nov 2026): occasions (several), weave, pattern, border, blouse -- from the shop's catalogue lists.
+  occasions: z.array(z.string().trim().min(1).max(60)).max(12, 'Choose at most 12 occasions.').optional(),
+  weave: blankIsNone,
+  pattern: blankIsNone,
+  border: blankIsNone,
+  blouse: blankIsNone,
 
   /*
    * GST. Optional everywhere, because a DRAFT is a save-point for something unfinished and a shop

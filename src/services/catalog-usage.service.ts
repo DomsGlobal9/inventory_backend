@@ -29,7 +29,11 @@ const PRODUCT_FIELDS = {
   PRODUCT_TYPE: 'productType',
   DRESS_TYPE: 'dressType',
   MATERIAL: 'fabric',
-  DESIGN_TYPE: 'craft'
+  DESIGN_TYPE: 'craft',
+  WEAVE: 'weave',
+  PATTERN: 'pattern',
+  BORDER: 'border',
+  BLOUSE: 'blouse'
 } as const;
 
 const VARIANT_FIELDS = {
@@ -82,6 +86,12 @@ export async function usageCountsForClient(clientId: string): Promise<CatalogUsa
     )
   ]);
 
+  // Occasions are a list on each product (30 Nov 2026): every one a product carries counts once for it.
+  const occasionRows = await prisma.$queryRaw<{ occasion: string; n: bigint }[]>`
+    SELECT o AS occasion, count(*) AS n FROM inventory_products p, unnest(p.occasions) AS o WHERE p.client_id = ${clientId} GROUP BY o`
+    .catch(() => [] as { occasion: string; n: bigint }[]);
+  groups.push({ type: 'OCCASION', field: 'occasion', rows: occasionRows.map(r => ({ occasion: r.occasion, _count: { _all: Number(r.n) } })) } as any);
+
   // Keyed on what is STORED, lower-cased, so a lookup by either the label or the value finds
   // it however the product form happened to write it.
   const counts = new Map<string, number>();
@@ -115,6 +125,16 @@ export async function usageCountsForClient(clientId: string): Promise<CatalogUsa
  * loaded -- someone else may have used the colour in the meantime.
  */
 export async function usageCountFor(clientId: string, entry: CatalogEntry): Promise<number> {
+  // Occasions are a list on each product (30 Nov 2026): a product counts once if any of its occasions is this one,
+  // by label or value, ignoring case -- the same match as usageCountsForClient.
+  if (entry.type === 'OCCASION') {
+    const terms = Array.from(new Set([entry.value, entry.label].filter(Boolean).map(t => String(t).toLowerCase())));
+    if (!terms.length) return 0;
+    const [row] = await prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*) AS n FROM inventory_products p
+      WHERE p.client_id = ${clientId} AND EXISTS (SELECT 1 FROM unnest(p.occasions) AS o WHERE lower(o) = ANY(${terms}::text[]))`;
+    return Number(row?.n ?? 0);
+  }
   const target = fieldFor(entry.type);
   if (!target) return 0;
 

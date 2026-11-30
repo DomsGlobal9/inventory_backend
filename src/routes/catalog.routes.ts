@@ -102,6 +102,14 @@ router.post('/items', requirePermission('admin:catalog'), async (req: Request, r
     // passing metadata through: only COLOR has a shape anything depends on.
     const storedMetadata = type === 'COLOR' ? resolveColorMetadata(metadata, null) : metadata;
 
+    // A new entry goes at the END of its list (30 Nov 2026): with 0 it jumped in front of the shop's set order,
+    // so "Sangeet" added in Settings showed before "Wedding" on Add product.
+    let order = Number(sortOrder) || 0;
+    if (!order) {
+      const last = await prisma.clientCatalogItem.aggregate({ where: { clientId, type }, _max: { sortOrder: true } });
+      order = (last._max.sortOrder ?? 0) + 10;
+    }
+
     const item = await prisma.clientCatalogItem.create({
       data: {
         clientId,
@@ -110,7 +118,7 @@ router.post('/items', requirePermission('admin:catalog'), async (req: Request, r
         label: cleanLabel,
         category,
         metadata: storedMetadata,
-        sortOrder: sortOrder || 0,
+        sortOrder: order,
         isSystem: false,
         isActive: true,
       }

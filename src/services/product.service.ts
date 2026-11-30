@@ -69,6 +69,12 @@ export class ProductService {
       fabric: data.fabric,
       craft: data.craft,
       brand: data.brand,
+      // More about it (30 Nov 2026): one of each name, in the order chosen.
+      occasions: Array.isArray(data.occasions) ? [...new Set<string>(data.occasions.map((o: string) => o.trim()).filter(Boolean))] : [],
+      weave: data.weave ?? null,
+      pattern: data.pattern ?? null,
+      border: data.border ?? null,
+      blouse: data.blouse ?? null,
       basePrice: data.basePrice,
       status: data.status,
       // An empty HSN box means "not set", not an empty string -- null is what buildBill looks for
@@ -150,6 +156,10 @@ export class ProductService {
     // unit once there is stock or sales).
     for (const k of ['soldBy', 'kind', 'minCut', 'widthCm', 'rollSize', 'cutReturnable']) delete (updateData as any)[k];
     Object.assign(updateData, await unitFieldsFor(clientId, id, data));
+    // More about it (30 Nov 2026): one of each occasion, as on create; null means none.
+    if (data.occasions !== undefined) {
+      updateData.occasions = Array.isArray(data.occasions) ? [...new Set<string>(data.occasions.map((o: string) => String(o).trim()).filter(Boolean))] : [];
+    }
 
     // Clearing the HSN box means "not set", which is null. An empty string would look like a code
     // to every query that asks whether one exists.
