@@ -156,6 +156,11 @@ export class ProductService {
     // unit once there is stock or sales).
     for (const k of ['soldBy', 'kind', 'minCut', 'widthCm', 'rollSize', 'cutReturnable']) delete (updateData as any)[k];
     Object.assign(updateData, await unitFieldsFor(clientId, id, data));
+    // On Google (30 Nov 2026): one of each search word, any letter case.
+    if (data.searchWords !== undefined) {
+      const seen = new Set<string>();
+      updateData.searchWords = (Array.isArray(data.searchWords) ? data.searchWords : []).map((w: string) => String(w).trim().replace(/\s+/g, ' ')).filter((w: string) => w && !seen.has(w.toLowerCase()) && seen.add(w.toLowerCase()));
+    }
     // More about it (30 Nov 2026): one of each occasion, as on create; null means none.
     if (data.occasions !== undefined) {
       updateData.occasions = Array.isArray(data.occasions) ? [...new Set<string>(data.occasions.map((o: string) => String(o).trim()).filter(Boolean))] : [];

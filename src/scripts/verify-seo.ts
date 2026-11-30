@@ -163,6 +163,46 @@ async function main() {
     const f = await seo.seoFactsFor(C, { name: 'Lakshmi Silks', locationIds: [shop.locationId] }, { productCode: code, title: 'Kanchi silk saree', fabric: 'Pure Silk', variants: [{ colour: 'Maroon', price: 12500, stock: { sellable: true } }] });
     check('stock under stock.sellable reads as in stock, with the details from the database (Kanchipuram, occasions)', f.inStock === true && f.weave === 'Kanchipuram' && f.occasions.length === 2 && f.city === 'Hyderabad', f);
     check('...its Shopify title and description', seo.seoTitle(f).includes('Lakshmi Silks') && seo.seoDescription(f, 320).length <= 320);
+
+    console.log('\nE. THE OWNER\'S OWN WORDS (part 2, the app\'s API)');
+    await prisma.onlineShop.update({ where: { clientId: C }, data: { isLive: true } as any });
+    const API = process.env.VERIFY_API_URL || 'http://localhost:4036/api/v1';
+    const call = async (method: string, path: string, body?: unknown, token = shop.tokens.SUPER_ADMIN) => {
+      const r = await fetch(`${API}${path}`, { method, headers: { Authorization: `Bearer ${token}`, 'x-location-id': shop.locationId, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      const j: any = await r.json().catch(() => null);
+      return { status: r.status, data: j?.data, message: j?.message as string | undefined };
+    };
+    const g0 = await call('GET', `/products/${p.id}/google`);
+    check('GET /products/{id}/google: the title and description made from the details, the address, ₹12,500, in stock, nothing of the owner\'s', g0.status === 200 && g0.data?.title === g0.data?.auto.title && g0.data?.title.startsWith('Maroon Kanchi silk saree') && g0.data?.address?.endsWith(`/p/${code}/maroon-kanchi-silk-saree`) && g0.data?.price === 12500 && g0.data?.inStock === true && g0.data?.own.title === null, g0);
+    const tooLong = await call('PATCH', `/products/${p.id}`, { seoTitle: 'x'.repeat(71) });
+    check('a Google title over 70 letters: refused in words', tooLong.status === 400 && /70 letters/.test(JSON.stringify(tooLong)), tooLong);
+    const tooMany = await call('PATCH', `/products/${p.id}`, { searchWords: Array.from({ length: 11 }, (_, i) => `word ${i}`) });
+    check('11 search words: refused in words', tooMany.status === 400 && /Up to 10/.test(JSON.stringify(tooMany)), tooMany);
+    const own = await call('PATCH', `/products/${p.id}`, { seoTitle: 'Bridal Kanchipuram Pattu Saree | Lakshmi Silks', seoDescription: 'Handwoven bridal pattu saree from Kanchipuram with a gold zari border. Order online from Lakshmi Silks, Hyderabad.', searchWords: ['pattu saree', 'Pattu Saree', 'bridal saree Hyderabad'] });
+    const ownRow = await prisma.product.findUnique({ where: { id: p.id }, select: { seoTitle: true, seoDescription: true, searchWords: true } as any }) as any;
+    check('the owner\'s title, description and search words saved; the same word twice kept once', own.status === 200 && ownRow.seoTitle === 'Bridal Kanchipuram Pattu Saree | Lakshmi Silks' && JSON.stringify(ownRow.searchWords) === '["pattu saree","bridal saree Hyderabad"]', ownRow);
+    const ownPage = await get(`/${slug}/p/${code}`);
+    check('the shop page uses them: title, description, and the search words in Google\'s information', unesc(titleOf(ownPage.text)) === 'Bridal Kanchipuram Pattu Saree | Lakshmi Silks' && /Handwoven bridal pattu saree/.test(unesc(descOf(ownPage.text))) && ldOf(ownPage.text)?.keywords === 'pattu saree, bridal saree Hyderabad', [titleOf(ownPage.text), ldOf(ownPage.text)?.keywords]);
+    const g1 = await call('GET', `/products/${p.id}/google`);
+    check('...the preview says so, and still offers the version from the details (for "Fill it for me")', g1.data?.own.title === 'Bridal Kanchipuram Pattu Saree | Lakshmi Silks' && g1.data?.auto.title.startsWith('Maroon Kanchi silk saree') && g1.data?.title === g1.data?.own.title, g1.data);
+    // Room for them: no occasions or blouse on it for this check.
+    await prisma.product.update({ where: { id: p.id }, data: { occasions: [], blouse: null } as any });
+    const wordsOnly = await call('PATCH', `/products/${p.id}`, { seoTitle: null, seoDescription: null });
+    const g2 = await call('GET', `/products/${p.id}/google`);
+    check('with only search words kept, the made description says them: "Also: pattu saree, bridal saree Hyderabad."', wordsOnly.status === 200 && /Also: pattu saree, bridal saree Hyderabad\./.test(g2.data?.description ?? '') && (g2.data?.description ?? '').length <= 160, g2.data?.description);
+    await prisma.product.update({ where: { id: p.id }, data: { occasions: ['Wedding', 'Festive'], blouse: 'Blouse piece included' } as any });
+    const reset = await call('PATCH', `/products/${p.id}`, { seoTitle: null, seoDescription: null, searchWords: [] });
+    const g3 = await call('GET', `/products/${p.id}/google`);
+    check('"Fill it for me": everything back to the words made from the details', reset.status === 200 && g3.data?.title === g3.data?.auto.title && g3.data?.own.searchWords.length === 0, g3.data);
+    // Another product with the same name, no photo on it: the warnings say so, in words.
+    const twin = await prisma.product.create({ data: { clientId: C, productCode: `SEOT-${S}`, slug: `seot-${S}`, title: 'Kanchi silk saree', category: 'WOMEN' as any, productType: 'READY_TO_WEAR' as any, dressType: 'Saree', basePrice: 9000, status: 'ACTIVE' as any } as any });
+    const gt = await call('GET', `/products/${twin.id}/google`);
+    check('warnings, in words: the same name as another product, no photo, a short description', gt.data?.ready === false && gt.data?.warnings.some((w: string) => /same name/.test(w)) && gt.data?.warnings.some((w: string) => /No photo/.test(w)) && gt.data?.warnings.some((w: string) => /short/.test(w)), gt.data?.warnings);
+    const other = await makeThrowawayShop('SeoOther');
+    try {
+      const foreign = await call('GET', `/products/${p.id}/google`, undefined, other.tokens.SUPER_ADMIN);
+      check('another shop cannot read it (404)', foreign.status === 404, foreign.status);
+    } finally { await removeShop(other.clientId).catch(() => undefined); }
   } finally {
     await removeShop(C).catch(e => console.error('cleanup failed', e));
   }

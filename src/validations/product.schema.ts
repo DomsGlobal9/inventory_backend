@@ -27,6 +27,10 @@ export const createProductSchema = z.object({
   brand: blankIsNone,
   // More about it (30 Nov 2026): occasions (several), weave, pattern, border, blouse -- from the shop's catalogue lists.
   occasions: z.array(z.string().trim().min(1).max(60)).max(12, 'Choose at most 12 occasions.').optional(),
+  // On Google (30 Nov 2026): optional; empty = made from the details. Search words: what people type.
+  seoTitle: z.union([z.string().trim().max(70, 'Keep the Google title to 70 letters: Google cuts the rest.'), z.null()]).optional().transform(v => (v ? v : v === '' ? null : v)),
+  seoDescription: z.union([z.string().trim().max(160, 'Keep the Google description to 160 letters: Google cuts the rest.'), z.null()]).optional().transform(v => (v ? v : v === '' ? null : v)),
+  searchWords: z.array(z.string().trim().min(2, 'A search word needs at least 2 letters.').max(40, 'Keep each search word under 40 letters.')).max(10, 'Up to 10 search words.').optional(),
   weave: blankIsNone,
   pattern: blankIsNone,
   border: blankIsNone,

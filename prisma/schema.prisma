@@ -587,6 +587,10 @@ model Product {
   /// More about it (30 Nov 2026), each from the shop's own catalogue list in Settings -> Catalogue (types OCCASION,
   /// WEAVE, PATTERN, BORDER, BLOUSE). Optional. A product can suit several occasions (a wedding and a festival).
   occasions   String[]        @default([])
+  /// On Google (30 Nov 2026), the owner's own words; empty = made from the details (services/online-shop/seo.ts).
+  seoTitle       String?  @map("seo_title")
+  seoDescription String?  @map("seo_description")
+  searchWords    String[] @default([]) @map("search_words")
   weave       String?
   pattern     String?
   border      String?

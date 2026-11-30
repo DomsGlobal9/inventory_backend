@@ -49,6 +49,15 @@ router.patch('/:productId/variants/:variantId/locations/:locationId', requirePer
 
 // Nested Image Routes
 // Must be declared before the generic images route so it is not shadowed.
+// On Google (PLAN-seo.md part 2): the product's Google title, description and what to fix.
+router.get('/:productId/google', requirePermission('product:view'), async (req, res, next) => {
+  try {
+    const { googlePreview } = await import('../services/online-shop/seo');
+    const out = await googlePreview((req as any).clientId, String(req.params.productId));
+    if (!out) return res.status(404).json({ success: false, message: 'Product not found' });
+    res.json({ success: true, data: out });
+  } catch (e) { next(e); }
+});
 router.post('/:productId/images/upload-url', requirePermission('product:update'), imageController.createUploadUrl.bind(imageController));
 router.post('/:productId/images', requirePermission('product:update'), imageController.create);
 router.get('/:productId/images', requirePermission('product:view'), imageController.getByProduct);

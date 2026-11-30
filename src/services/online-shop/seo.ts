@@ -36,6 +36,10 @@ export type SeoFacts = {
   images: { url: string; colour?: string | null; kind?: string | null }[];
   shopName: string;
   city: string | null;
+  /** The owner's own words (part 2, "On Google" on the product page). Empty: made from the details. */
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+  searchWords?: string[];
 };
 
 const clean = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -67,6 +71,7 @@ const shopLine = (f: SeoFacts) => (f.city ? `${f.shopName}, ${f.city}` : f.shopN
  *   "Maroon Kanchi silk saree – Pure Silk, Zari Work | Lakshmi Silks, Hyderabad"
  */
 export function seoTitle(f: SeoFacts, max = 70): string {
+  if (clean(f.seoTitle)) return fit(clean(f.seoTitle), max);
   const name = clean(f.title) || clean(f.dressType) || 'Product';
   const colour = f.colours.length === 1 && !has(name, f.colours[0]) ? `${cap(clean(f.colours[0]))} ` : '';
   const head = `${colour}${cap(name)}`;
@@ -90,6 +95,7 @@ export function seoTitle(f: SeoFacts, max = 70): string {
  *    Order online from Lakshmi Silks, Hyderabad."
  */
 export function seoDescription(f: SeoFacts, max = 160): string {
+  if (clean(f.seoDescription)) return fit(clean(f.seoDescription), max);
   const own = clean(f.description);
   if (own.length >= 60) return fit(own, max);
   const name = clean(f.title) || clean(f.dressType) || 'This piece';
@@ -109,13 +115,17 @@ export function seoDescription(f: SeoFacts, max = 160): string {
   const stock = f.inStock === false ? 'Sold out for now.' : '';
   // Everything, then the least important left out one at a time until it fits (owner: price, what it is, what it is
   // for and whose shop always stay; sold out is never left out).
-  const say = (o: { colours: boolean; border: boolean; blouse: boolean; city: boolean; occ: boolean; order: boolean }) => [
+  // Left out only when the WHOLE phrase is already said ("pattu saree" is not said by "silk saree").
+  const words = (f.searchWords ?? []).map(clean).filter(w => w && !what.toLowerCase().includes(w.toLowerCase()));
+  const also = words.length ? `Also: ${words.slice(0, 4).join(', ')}.` : '';
+  const say = (o: { colours: boolean; border: boolean; blouse: boolean; city: boolean; occ: boolean; order: boolean; also: boolean }) => [
     `${what}${[fabric, craft, o.border ? border : ''].filter(Boolean).map(x => ` ${x}`).join('')}${o.blouse ? blouse : ''}.`,
-    o.colours ? colours : '', o.occ ? occ : '', price ? `${price}.` : '', stock,
+    o.colours ? colours : '', o.occ ? occ : '', price ? `${price}.` : '', stock, o.also ? also : '',
     `${o.order ? 'Order online from' : 'From'} ${o.city ? shopLine(f) : f.shopName}.`
   ].filter(Boolean).join(' ');
-  const all = { colours: true, border: true, blouse: true, city: true, occ: true, order: true };
-  const drops: (keyof typeof all)[] = ['colours', 'border', 'order', 'blouse', 'city', 'occ'];
+  const all = { colours: true, border: true, blouse: true, city: true, occ: true, order: true, also: true };
+  // The owner's own search words outrank the made-up extras (colour list, border, "Order online"): they chose them.
+  const drops: (keyof typeof all)[] = ['colours', 'border', 'order', 'also', 'blouse', 'city', 'occ'];
   let o = { ...all };
   let out = say(o);
   for (const d of drops) {
@@ -205,6 +215,7 @@ export function productJsonLd(f: SeoFacts, url: string, description: string) {
     ...(f.colours.length === 1 ? { color: clean(f.colours[0]) } : f.colours.length > 1 ? { color: f.colours.slice(0, 6).map(clean).join(', ') } : {}),
     ...(f.fabric ? { material: clean(f.fabric) } : {}),
     ...(f.dressType ? { category: clean(f.dressType) } : {}),
+    ...((f.searchWords ?? []).length ? { keywords: (f.searchWords ?? []).map(clean).filter(Boolean).join(', ') } : {}),
     ...(offers ? { offers } : {})
   };
   return ld;
@@ -240,7 +251,7 @@ export async function seoFactsFor(
   product: { productCode: string; title: string; description?: string | null; dressType?: string | null; fabric?: string | null; craft?: string | null; brand?: string | null; soldBy?: string | null; images?: any[]; variants?: any[] }
 ): Promise<SeoFacts> {
   const [row, store] = await Promise.all([
-    prisma.product.findFirst({ where: { clientId, productCode: product.productCode }, select: { occasions: true, weave: true, pattern: true, border: true, blouse: true } }).catch(() => null),
+    prisma.product.findFirst({ where: { clientId, productCode: product.productCode }, select: { occasions: true, weave: true, pattern: true, border: true, blouse: true, seoTitle: true, seoDescription: true, searchWords: true } }).catch(() => null),
     shop.locationIds?.length ? prisma.stockLocation.findFirst({ where: { clientId, id: { in: shop.locationIds } }, select: { address: true } }).catch(() => null) : Promise.resolve(null)
   ]);
   const variants = product.variants ?? [];
@@ -270,6 +281,62 @@ export async function seoFactsFor(
     images: (product.images ?? []).map((i: any) => ({ url: i.url, colour: variants.find((v: any) => v.variantCode && v.variantCode === i.variantCode)?.colour ?? null, kind: i.kind ?? null })),
     shopName: shop.name,
     // The shop's own seller address first (what it prints on bills), else the store's.
-    city: cityFrom(shop.address) ?? cityFrom(store?.address)
+    city: cityFrom(shop.address) ?? cityFrom(store?.address),
+    seoTitle: (row as any)?.seoTitle ?? null,
+    seoDescription: (row as any)?.seoDescription ?? null,
+    searchWords: (row as any)?.searchWords ?? []
   };
 }
+
+/**
+ * "On Google" on the product page (part 2): how the product looks on Google now, what would be made from its details
+ * (for "Fill it for me"), and what to fix. Read from the database, whether or not the shop has an online shop yet.
+ */
+export async function googlePreview(clientId: string, productId: string) {
+  const p = await prisma.product.findFirst({
+    where: { clientId, id: productId },
+    select: {
+      productCode: true, title: true, description: true, dressType: true, fabric: true, craft: true, brand: true, soldBy: true,
+      variants: { select: { id: true, colorName: true, sellingPrice: true, variantCode: true } },
+      images: { select: { url: true, imageType: true } }
+    }
+  } as any) as any;
+  if (!p) return null;
+  const [shop, settings, stock, variantPhotos] = await Promise.all([
+    prisma.onlineShop.findUnique({ where: { clientId }, select: { slug: true, displayName: true, locationIds: true } }).catch(() => null),
+    prisma.clientSettings.findUnique({ where: { clientId }, select: { businessName: true, businessAddress: true } }).catch(() => null),
+    prisma.inventoryStock.groupBy({ by: ['variantId'], where: { clientId, variantId: { in: p.variants.map((v: any) => v.id) } }, _sum: { quantity: true } }).catch(() => [] as any[]),
+    prisma.productImage.count({ where: { variant: { productId } } }).catch(() => 0)
+  ]);
+  const qty = new Map((stock as any[]).map(r => [r.variantId, Number(r._sum.quantity ?? 0)]));
+  const variants = p.variants.map((v: any) => ({ colour: v.colorName, price: Number(v.sellingPrice), variantCode: v.variantCode, sellable: (qty.get(v.id) ?? 0) > 0 }));
+  const name = String(shop?.displayName ?? settings?.businessName ?? '').trim() || 'Your shop';
+  const f = await seoFactsFor(clientId, { name, locationIds: shop?.locationIds ?? [], address: settings?.businessAddress ?? null },
+    { ...p, images: p.images.filter((i: any) => i.imageType !== 'RAW_UPLOAD'), variants });
+  const auto: SeoFacts = { ...f, seoTitle: null, seoDescription: null };
+  const base = process.env.SHOP_BASE_URL ? String(process.env.SHOP_BASE_URL).replace(/\/+$/, '') : '';
+  const address = shop?.slug && base ? `${base}/${shop.slug}/p/${encodeURIComponent(p.productCode)}/${urlWords(f)}` : null;
+
+  // What to fix, in the shop's words.
+  const warnings: string[] = [];
+  const title = seoTitle(f);
+  const description = seoDescription(f);
+  if (!shop) warnings.push('Your shop has no online shop yet, so Google cannot find this product. Set it up in Settings → Online shop.');
+  if (!p.images.length && !variantPhotos) warnings.push('No photo: Google shows products with a photo first. Add one.');
+  if (description.length < 70) warnings.push('The description is short. Fill in the fabric, work and occasion, or write your own.');
+  const same = await prisma.product.findMany({ where: { clientId, id: { not: productId }, status: 'ACTIVE' as any, title: { equals: p.title, mode: 'insensitive' } }, select: { productCode: true, seoTitle: true }, take: 3 }).catch(() => [] as any[]);
+  if (!clean(f.seoTitle) && same.some((s: any) => !clean(s.seoTitle))) {
+    warnings.push(`Another product has the same name ("${clean(p.title)}"). Google may show only one: give this one its own title, or add what makes it different.`);
+  }
+  return {
+    title, description, address,
+    price: f.prices.length ? Math.min(...f.prices) : null,
+    perMetre: f.soldBy === 'METRE',
+    inStock: f.inStock,
+    own: { title: f.seoTitle ?? null, description: f.seoDescription ?? null, searchWords: f.searchWords ?? [] },
+    auto: { title: seoTitle(auto), description: seoDescription(auto) },
+    warnings,
+    ready: warnings.length === 0
+  };
+}
+
