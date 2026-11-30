@@ -34,6 +34,6 @@ export function photoAlt(p, img, i) {
   const name = clean(p?.title) || 'Product';
   const colour = clean((p?.variants ?? []).find(v => v.variantCode && v.variantCode === img?.variantCode)?.colour)
     || (coloursOf(p).length === 1 ? coloursOf(p)[0] : '');
-  const base = colour && !has(name, colour) ? `${colour.charAt(0).toUpperCase()}${colour.slice(1)} ${name.charAt(0).toLowerCase()}${name.slice(1)}` : name;
+  const base = colour && !has(name, colour) ? `${colour.charAt(0).toUpperCase()}${colour.slice(1)} ${name}` : name;
   return i > 0 ? `${base}, photo ${i + 1}` : base;
 }

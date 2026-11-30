@@ -53,7 +53,7 @@ const base: seo.SeoFacts = {
 async function main() {
   console.log('A. THE RULES');
   const t = seo.seoTitle(base);
-  check(`title: "${t}"`, t.startsWith('Maroon kanchi silk saree') && /Pure Silk/.test(t) && t.endsWith('| Lakshmi Silks, Hyderabad') && t.length <= 70, t);
+  check(`title: "${t}"`, t.startsWith('Maroon Kanchi silk saree') && /Pure Silk/.test(t) && t.endsWith('| Lakshmi Silks, Hyderabad') && t.length <= 70, t);
   check('...does not repeat what the name says ("Kanchipuram" is in "Kanchi")', !/Kanchipuram/.test(t), t);
   const long = seo.seoTitle({ ...base, title: 'Bridal Kanchipuram pure silk saree with heavy zari and contrast pallu for the wedding day' });
   check(`a long name: cut at a word, never over 70 (${long.length})`, long.length <= 70 && !/\s\S{1,2}…$/.test(long), long);
@@ -61,6 +61,11 @@ async function main() {
   check(`description from the details: "${d}"`, /in pure silk with zari work/.test(d) && /blouse piece included/.test(d) && /For weddings and festivals/.test(d) && /₹12,500/.test(d) && /Lakshmi Silks, Hyderabad/.test(d) && d.length <= 160, d);
   const roomy = seo.seoDescription({ ...base, occasions: [], blouse: null });
   check(`...with room, the border is said too: "${roomy}"`, /and a temple border/.test(roomy) && roomy.length <= 160, roomy);
+  const emb = seo.seoDescription({ ...base, title: 'Anarkali kurti', colours: ['Black'], fabric: 'Georgette', craft: 'Embroidered', weave: null, border: null, blouse: null, occasions: ['Party wear'] });
+  check(`a craft that describes goes before the name: "${emb}"`, emb.startsWith('Black embroidered Anarkali kurti in georgette.') && !/with embroidered/.test(emb), emb);
+  const metre = seo.seoDescription({ ...base, title: 'Mangalagiri cotton fabric', colours: ['Off white'], fabric: 'Cotton', craft: null, weave: null, border: null, blouse: null, occasions: [], prices: [280], soldBy: 'METRE' });
+  check(`cloth by the metre: "₹280 a metre": "${metre}"`, /₹280 a metre\./.test(metre), metre);
+  check('a name keeps its capitals after the colour ("Maroon Kanchi...")', seo.seoTitle(base).startsWith('Maroon Kanchi silk saree'));
   const own = 'A rich maroon Kanchipuram silk saree woven by hand in Kanchipuram, with a wide gold zari border and a temple pallu.';
   check('the shop\'s own description (a real one) is used as written', seo.seoDescription({ ...base, description: own }) === own);
   check('...a one-word description is not "a real one"', seo.seoDescription({ ...base, description: 'Nice' }) !== 'Nice');
@@ -77,7 +82,7 @@ async function main() {
   for (const [addr, want] of [['12 MG Road, Banjara Hills, Hyderabad 500034', 'Hyderabad'], ['Shop 4, Main Bazar, Warangal, Telangana', 'Warangal'], ['Plot 9, 500001', null], ['', null], [null, null]] as const) {
     check(`city from "${addr}": ${want}`, seo.cityFrom(addr as any) === want, seo.cityFrom(addr as any));
   }
-  check('photo description: "Maroon kanchi silk saree", then ", photo 2"', seo.photoAlt(base, {}, 0) === 'Maroon kanchi silk saree' && seo.photoAlt(base, {}, 1) === 'Maroon kanchi silk saree, photo 2', [seo.photoAlt(base, {}, 0), seo.photoAlt(base, {}, 1)]);
+  check('photo description: "Maroon Kanchi silk saree", then ", photo 2"', seo.photoAlt(base, {}, 0) === 'Maroon Kanchi silk saree' && seo.photoAlt(base, {}, 1) === 'Maroon Kanchi silk saree, photo 2', [seo.photoAlt(base, {}, 0), seo.photoAlt(base, {}, 1)]);
   const one = seo.productJsonLd(base, 'https://s/p', d) as any;
   check('Google information: Product, one price ₹12,500.00 INR, in stock, colour, fabric, the shop as brand', one['@type'] === 'Product' && one.offers['@type'] === 'Offer' && one.offers.price === '12500.00' && one.offers.priceCurrency === 'INR' && /InStock/.test(one.offers.availability) && one.color === 'Maroon' && one.material === 'Pure Silk' && one.brand.name === 'Lakshmi Silks', one);
   const range = seo.productJsonLd({ ...base, prices: [9000, 12500] }, 'u', d) as any;
@@ -103,12 +108,12 @@ async function main() {
 
     const pg = await get(`/${slug}/p/${code}`);
     const T = unesc(titleOf(pg.text)), D = unesc(descOf(pg.text)), canon = canonOf(pg.text), ld = ldOf(pg.text);
-    check(`title: "${T}"`, pg.status === 200 && T.startsWith('Maroon kanchi silk saree') && T.includes('Lakshmi Silks, Hyderabad'), T);
+    check(`title: "${T}"`, pg.status === 200 && T.startsWith('Maroon Kanchi silk saree') && T.includes('Lakshmi Silks, Hyderabad'), T);
     check(`description from the details: "${D}"`, /pure silk with zari work/.test(D) && /₹12,500/.test(D) && /For weddings and festivals/.test(D), D);
     check('canonical: the address with words', canon === `${SHOP}/${slug}/p/${code}/maroon-kanchi-silk-saree`, canon);
     check('Google information: ₹12,500, in stock, Maroon, Pure Silk, the photo', ld?.['@type'] === 'Product' && ld.offers?.price === '12500.00' && /InStock/.test(ld.offers?.availability) && ld.color === 'Maroon' && ld.material === 'Pure Silk' && ld.image?.length === 1, ld);
     check('price tags for previews (product:price:amount 12500.00 INR)', /property="product:price:amount" content="12500.00"/.test(pg.text) && /property="product:price:currency" content="INR"/.test(pg.text));
-    check('the page\'s own words are in the HTML, before the app starts', /<div id="root"><main[^>]*><h1[^>]*>Maroon kanchi silk saree/.test(pg.text), pg.text.match(/<div id="root">.{0,120}/)?.[0]);
+    check('the page\'s own words are in the HTML, before the app starts', /<div id="root"><main[^>]*><h1[^>]*>Maroon Kanchi silk saree/.test(pg.text), pg.text.match(/<div id="root">.{0,120}/)?.[0]);
     check('...and "index, follow"', /name="robots" content="index, follow"/.test(pg.text));
     const withWords = await get(`/${slug}/p/${code}/maroon-kanchi-silk-saree`);
     check('the address with words opens the same page (200, same canonical)', withWords.status === 200 && canonOf(withWords.text) === canon);
@@ -125,6 +130,15 @@ async function main() {
     check('a name with markup: the page is not broken (no live script, the information still reads)', !/<script>alert\(1\)<\/script>/i.test(evilPage.text) && ldOf(evilPage.text) !== 'BROKEN' && ldOf(evilPage.text) !== null);
     await prisma.product.update({ where: { id: p.id }, data: { title: 'Kanchi silk saree' } });
 
+    // Cloth by the metre: stored per centimetre (₹2.80), read and told as ₹280 a metre.
+    const mcode = `SEOM-${S}`;
+    const mp = await prisma.product.create({ data: { clientId: C, productCode: mcode, slug: mcode.toLowerCase(), title: 'Mangalagiri cotton fabric', category: 'WOMEN' as any, productType: 'READY_TO_WEAR' as any, dressType: 'Fabric', fabric: 'Cotton', basePrice: 2.8, status: 'ACTIVE' as any, soldBy: 'METRE' } as any });
+    const mv = await prisma.productVariant.create({ data: { clientId: C, productId: mp.id, colorName: 'Off white', size: 'Free', variantCode: `SEOMV-${S}`, sku: `SEOMS-${S}`, sellingPrice: 2.8 } as any });
+    await prisma.inventoryStock.create({ data: { clientId: C, variantId: mv.id, locationId: shop.locationId, quantity: 4000 } as any });
+    const mpage = await get(`/${slug}/p/${mcode}`);
+    const mld = ldOf(mpage.text);
+    check(`cloth by the metre: "₹280 a metre" (stored ₹2.80 a cm), Google told ₹280.00 for 1 MTR`, /₹280 a metre/.test(unesc(descOf(mpage.text))) && mld?.offers?.price === '280.00' && mld?.offers?.priceSpecification?.referenceQuantity?.unitCode === 'MTR', [unesc(descOf(mpage.text)), mld?.offers]);
+
     const goneCode = `SEOX-${S}`;
     const gone = await get(`/${slug}/p/${goneCode}`);
     check('a product that is not there (deleted, off sale): 404 and "noindex", the app still loads', gone.status === 404 && /name="robots" content="noindex"/.test(gone.text) && /<div id="root">/.test(gone.text), gone.status);
@@ -132,7 +146,7 @@ async function main() {
     console.log('\nC. THE SHOP, ROBOTS AND SITEMAPS');
     const home = await get(`/${slug}`);
     const HD = unesc(descOf(home.text)), hld = ldOf(home.text);
-    check(`front page description: "${HD}"`, /Shop sarees online from Lakshmi Silks, Hyderabad/.test(HD), HD);
+    check(`front page description: "${HD}"`, /Shop fabrics and sarees online from Lakshmi Silks, Hyderabad/.test(HD), HD);
     check('...title "Lakshmi Silks, Hyderabad | Shop online", canonical the shop\'s address', unesc(titleOf(home.text)) === 'Lakshmi Silks, Hyderabad | Shop online' && canonOf(home.text) === `${SHOP}/${slug}`, [titleOf(home.text), canonOf(home.text)]);
     check('...Google\'s "Store" with the address in Hyderabad', hld?.['@type'] === 'Store' && hld.address?.addressLocality === 'Hyderabad', hld);
     const robots = await get('/robots.txt');

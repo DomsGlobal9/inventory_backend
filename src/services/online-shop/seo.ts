@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma';
+import { factorOf } from '../../lib/units';
 
 /**
  * Found on Google (PLAN-seo.md part 1, 30 Nov 2026; owner: "clients add products, they go to the online shop -- these
@@ -68,7 +69,7 @@ const shopLine = (f: SeoFacts) => (f.city ? `${f.shopName}, ${f.city}` : f.shopN
 export function seoTitle(f: SeoFacts, max = 70): string {
   const name = clean(f.title) || clean(f.dressType) || 'Product';
   const colour = f.colours.length === 1 && !has(name, f.colours[0]) ? `${cap(clean(f.colours[0]))} ` : '';
-  const head = `${colour}${colour ? name.charAt(0).toLowerCase() + name.slice(1) : cap(name)}`;
+  const head = `${colour}${cap(name)}`;
   const tail = ` | ${shopLine(f)}`;
   const extras = [f.weave, f.fabric, f.craft, f.border].map(clean).filter(Boolean).filter((x, i, a) => !has(head, x) && a.indexOf(x) === i);
   let out = head;
@@ -93,14 +94,18 @@ export function seoDescription(f: SeoFacts, max = 160): string {
   if (own.length >= 60) return fit(own, max);
   const name = clean(f.title) || clean(f.dressType) || 'This piece';
   const colourWord = f.colours.length === 1 && !has(name, f.colours[0]) ? `${cap(clean(f.colours[0]))} ` : '';
-  const what = `${colourWord}${colourWord ? name.charAt(0).toLowerCase() + name.slice(1) : cap(name)}`;
+  // A craft that DESCRIBES ("Embroidered", "Block Printed", "Woven") goes before the name; a thing ("Zari Work",
+  // "Ikat") comes after it with "with" -- "with embroidered" is not English (30 Nov 2026, seen on a demo shop).
+  const craftWord = clean(f.craft);
+  const describes = !!craftWord && isDescribing(craftWord) && !has(name, craftWord);
+  const what = `${colourWord}${describes ? `${colourWord ? craftWord.toLowerCase() : cap(craftWord.toLowerCase())} ` : ''}${cap(name)}`;
   const fabric = f.fabric && !has(what, f.fabric) ? `in ${clean(f.fabric).toLowerCase()}` : '';
-  const craft = f.craft && !has(what, f.craft) ? `with ${clean(f.craft).toLowerCase()}` : '';
+  const craft = f.craft && !describes && !has(what, f.craft) ? `with ${clean(f.craft).toLowerCase()}` : '';
   const border = f.border && !/^no /i.test(clean(f.border)) ? `${craft ? 'and' : 'with'} a ${clean(f.border).toLowerCase()}` : '';
   const blouse = f.blouse && !/^no /i.test(clean(f.blouse)) ? `, ${clean(f.blouse).toLowerCase()}` : '';
   const colours = f.colours.length > 1 ? `In ${listOf(f.colours.slice(0, 4).map(c => clean(c).toLowerCase()))}${f.colours.length > 4 ? ' and more' : ''}.` : '';
   const occ = f.occasions.length ? `For ${listOf(f.occasions.slice(0, 3).map(o => occasionWord(o)))}.` : '';
-  const price = priceWords(f.prices);
+  const price = priceWords(f.prices, f.soldBy);
   const stock = f.inStock === false ? 'Sold out for now.' : '';
   // Everything, then the least important left out one at a time until it fits (owner: price, what it is, what it is
   // for and whose shop always stay; sold out is never left out).
@@ -128,18 +133,26 @@ function occasionWord(o: string): string {
   const said: Record<string, string> = { wedding: 'weddings', bridal: 'brides', festive: 'festivals', 'party wear': 'parties', 'daily wear': 'daily wear', 'office wear': 'the office', casual: 'casual wear' };
   return said[w] ?? w;
 }
-function priceWords(prices: number[]): string {
+function priceWords(prices: number[], soldBy?: string | null): string {
   const ok = prices.filter(p => Number.isFinite(p) && p > 0);
   if (!ok.length) return '';
   const lo = Math.min(...ok), hi = Math.max(...ok);
-  return lo === hi ? inr(lo) : `From ${inr(lo)}`;
+  // Cloth by the metre: the price is a metre's, never the piece's.
+  const per = soldBy === 'METRE' ? ' a metre' : soldBy && soldBy !== 'PIECE' ? ` a ${String(soldBy).toLowerCase()}` : '';
+  return lo === hi ? `${inr(lo)}${per}` : `From ${inr(lo)}${per}`;
+}
+
+/** "Embroidered", "Block Printed", "Woven", "Plain", "Sequined": words that describe, so they go before the name. */
+function isDescribing(craft: string): boolean {
+  const last = craft.trim().split(/\s+/).pop()!.toLowerCase();
+  return /ed$/.test(last) || ['plain', 'woven', 'handloom', 'handwoven', 'printed', 'embroidered'].includes(last);
 }
 
 /** What a photo shows, for Google Images and for people who cannot see it: "Maroon Kanchi silk saree, front view". */
 export function photoAlt(f: SeoFacts, img: { colour?: string | null; kind?: string | null; view?: string | null }, n: number): string {
   const name = clean(f.title) || clean(f.dressType) || 'Product';
   const colour = clean(img.colour) || (f.colours.length === 1 ? clean(f.colours[0]) : '');
-  const base = colour && !has(name, colour) ? `${cap(colour)} ${name.charAt(0).toLowerCase() + name.slice(1)}` : cap(name);
+  const base = colour && !has(name, colour) ? `${cap(colour)} ${name}` : cap(name);
   const view = clean(img.view);
   return `${base}${view ? `, ${view} view` : n > 0 ? `, photo ${n + 1}` : ''}`;
 }
@@ -174,10 +187,12 @@ export function cityFrom(address: string | null | undefined): string | null {
 export function productJsonLd(f: SeoFacts, url: string, description: string) {
   const prices = f.prices.filter(p => Number.isFinite(p) && p > 0);
   const availability = f.inStock === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock';
+  // Cloth by the metre: the price is for ONE metre, and Google is told so.
+  const perMetre = f.soldBy === 'METRE' ? (price: number) => ({ priceSpecification: { '@type': 'UnitPriceSpecification', price: price.toFixed(2), priceCurrency: 'INR', referenceQuantity: { '@type': 'QuantitativeValue', value: 1, unitCode: 'MTR' } } }) : () => ({});
   const seller = { '@type': 'Organization', name: f.shopName };
   const offers = !prices.length ? undefined
     : prices.length === 1 || Math.min(...prices) === Math.max(...prices)
-      ? { '@type': 'Offer', url, priceCurrency: 'INR', price: Math.min(...prices).toFixed(2), availability, itemCondition: 'https://schema.org/NewCondition', seller }
+      ? { '@type': 'Offer', url, priceCurrency: 'INR', price: Math.min(...prices).toFixed(2), availability, itemCondition: 'https://schema.org/NewCondition', seller, ...perMetre(Math.min(...prices)) }
       : { '@type': 'AggregateOffer', url, priceCurrency: 'INR', lowPrice: Math.min(...prices).toFixed(2), highPrice: Math.max(...prices).toFixed(2), offerCount: prices.length, availability, seller };
   const ld: Record<string, unknown> = {
     '@context': 'https://schema.org',
@@ -247,7 +262,9 @@ export async function seoFactsFor(
     border: (row as any)?.border ?? null,
     blouse: (row as any)?.blouse ?? null,
     colours,
-    prices: (sellable.length ? sellable : variants).map((v: any) => Number(v.price ?? v.sellingPrice)).filter((n: number) => Number.isFinite(n)),
+    // Cloth is priced per centimetre in ScaleEzy: the price a shopper reads (and Google is told) is a metre's (x100),
+    // as the shop app shows it (shop/src/units.js shownPrice). A piece is x1.
+    prices: (sellable.length ? sellable : variants).map((v: any) => Math.round(Number(v.price ?? v.sellingPrice) * factorOf(product.soldBy) * 100) / 100).filter((n: number) => Number.isFinite(n)),
     inStock: variants.length ? variants.some((v: any) => canSell(v) === true) : null,
     soldBy: product.soldBy ?? null,
     images: (product.images ?? []).map((i: any) => ({ url: i.url, colour: variants.find((v: any) => v.variantCode && v.variantCode === i.variantCode)?.colour ?? null, kind: i.kind ?? null })),
