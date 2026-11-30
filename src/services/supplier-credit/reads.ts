@@ -217,19 +217,27 @@ export async function supplierCredit(a: Actor, supplierId: string) {
   const owedAgg = ids.length ? await prisma.consignmentEvent.aggregate({ where: { consignmentId: { in: ids } }, _sum: { amountPaise: true } }) : { _sum: { amountPaise: 0 } };
   const owed = owedAgg._sum.amountPaise ?? 0, paid = cs.reduce((n, c) => n + c.payments.reduce((m, p) => m + p.amountPaise, 0), 0);
   const items = await itemsFor([...new Set(cs.flatMap(c => c.lines.map(l => l.variantId)))]);
-  let piecesIn = 0, sold = 0, back = 0, left = 0, valueLeft = 0;
+  let piecesIn = 0, sold = 0, back = 0, left = 0, valueLeft = 0, valueIn = 0, valueSold = 0;
+  // Pieces and metres apart (30 Nov 2026): "14 with you" made of 10 sarees and 4 m of cloth told the owner nothing.
+  const split = { withUs: { pieces: 0, metres: 0 }, sold: { pieces: 0, metres: 0 } };
   for (const c of cs) for (const l of c.lines) {
     const soldBy = (items.get(l.variantId) as any)?.product.soldBy ?? 'PIECE';
     piecesIn += shown(l.qtyIn, soldBy); sold += shown(l.qtySold, soldBy); back += shown(l.qtyBack, soldBy);
     const lf = PIECES_LEFT_STATES.includes(c.status) ? Math.max(0, leftOf(l)) : 0;
     left += shown(lf, soldBy); valueLeft += owedFor(lf, l.agreedPricePaise, soldBy);
+    valueIn += owedFor(l.qtyIn, l.agreedPricePaise, soldBy); valueSold += owedFor(l.qtySold, l.agreedPricePaise, soldBy);
+    const k = soldBy === 'PIECE' ? 'pieces' : 'metres';
+    split.withUs[k] += shown(lf, soldBy); split.sold[k] += shown(l.qtySold, soldBy);
   }
   const next = cs.filter(c => PIECES_LEFT_STATES.includes(c.status)).sort((x, y) => x.dueAt.getTime() - y.dueAt.getTime())[0];
   return {
     supplier: { id: s.id, name: s.name }, buyingTerms: s.buyingTerms, buyingTermsWords: TERMS_WORDS[s.buyingTerms] ?? s.buyingTerms, creditDays: s.creditDays,
     deliveries: { open: cs.filter(c => c.status === 'OPEN').length, due: cs.filter(c => c.status === 'DUE').length, toPay: cs.filter(c => c.status === 'TO_PAY').length, settled: cs.filter(c => c.status === 'SETTLED').length },
     withUs: round2(left), sold: round2(sold), givenBack: round2(back), received: round2(piecesIn),
-    sellThroughPercent: piecesIn ? Math.round((sold / piecesIn) * 100) : null,
+    withUsSplit: { pieces: round2(split.withUs.pieces), metres: round2(split.withUs.metres) },
+    soldSplit: { pieces: round2(split.sold.pieces), metres: round2(split.sold.metres) },
+    // By value at the agreed price, so pieces and metres can be one percentage (the same as by count when one kind).
+    sellThroughPercent: valueIn ? Math.round((valueSold / valueIn) * 100) : (piecesIn ? Math.round((sold / piecesIn) * 100) : null),
     money: { owed: rupees(owed), paid: rupees(paid), balance: rupees(owed - paid), valueWithUsAtAgreedPrice: rupees(valueLeft) },
     nextDue: next ? { id: next.id, number: next.number, dueAt: next.dueAt, daysLeft: daysLeft(next.dueAt) } : null
   };
