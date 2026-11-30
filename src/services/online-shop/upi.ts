@@ -160,6 +160,7 @@ export async function iHavePaid(clientId: string, rawToken: unknown, rawUtr: unk
   // customer's order confirmation and the shop's "new order to pack" wait for Payment received (received()).
   void first;
   void refreshShopAlert(clientId);
+  void tellTheBoutique(clientId, claim.id, 'upi.to_check');
   return forShopper(clientId, token);
 }
 
@@ -194,10 +195,14 @@ export async function received(clientId: string, by: { id: string | null; name: 
   }, { timeout: 30000, maxWait: 15000 });
   if (won) {
     // NOW the order is confirmed: the customer's order confirmation (WhatsApp and email, as "paid"), and the shop's
-    // usual "new online order" to pack. Once, by whoever won the press.
-    void sendOrderPlacedNotice(clientId, claim.orderToken);
-    void emailOrderPlaced(clientId, claim.orderToken);
+    // usual "new online order" to pack. Once, by whoever won the press. An order placed in a partner app (the
+    // Boutique app) is the app's to tell its shopper about (30 Nov 2026): ScaleEzy sends them nothing, the app is told.
+    if (!(await placedInApp(claim.salesOrderId))) {
+      void sendOrderPlacedNotice(clientId, claim.orderToken);
+      void emailOrderPlaced(clientId, claim.orderToken);
+    }
     void tellTheShop(clientId, claim.salesOrderId);
+    void tellTheBoutique(clientId, claim.id, 'upi.received');
   }
   void refreshShopAlert(clientId);
   return toCheck(clientId, claim.salesOrderId);
@@ -212,7 +217,10 @@ export async function notReceived(clientId: string, by: { id: string | null; nam
     where: { id: claim.id, status: { in: ['AWAITING', 'TO_CHECK'] } },
     data: { status: 'NOT_RECEIVED', decidedAt: new Date(), decidedBy: by.name ?? by.id, expiresAt: new Date(Date.now() + NOT_RECEIVED_MS) }
   });
-  if (won.count) void tellCustomer(clientId, claim.orderToken, 'NOT_RECEIVED', claim);
+  if (won.count) {
+    if (!(await placedInApp(claim.salesOrderId))) void tellCustomer(clientId, claim.orderToken, 'NOT_RECEIVED', claim);
+    void tellTheBoutique(clientId, claim.id, 'upi.not_received');
+  }
   void refreshShopAlert(clientId);
   return toCheck(clientId, claim.salesOrderId);
 }
@@ -250,7 +258,8 @@ export async function sweep(now = new Date(), onlyClients?: string[]) {
     const order = await prisma.salesOrder.findUnique({ where: { id: c.salesOrderId }, select: { status: true } });
     if (order && order.status !== 'CANCELLED' && (order.status === 'CONFIRMED' || order.status === 'DRAFT')) {
       await salesOrderService.cancelOrder(c.clientId, c.salesOrderId).catch((e: any) => console.error('[upi] could not cancel', c.salesOrderId, e?.message));
-      void orderCancelled(c.clientId, c.salesOrderId, to === 'EXPIRED' ? 'UPI_TIMED_OUT' : 'UPI_NOT_PAID');
+      if (!(await placedInApp(c.salesOrderId))) void orderCancelled(c.clientId, c.salesOrderId, to === 'EXPIRED' ? 'UPI_TIMED_OUT' : 'UPI_NOT_PAID');
+      void tellTheBoutique(c.clientId, c.id, 'upi.cancelled', { reason: to === 'EXPIRED' ? 'NO_REFERENCE_IN_30_MINUTES' : 'NOT_RECEIVED_FOR_A_DAY' });
       cancelled++;
     }
     void refreshShopAlert(c.clientId);
@@ -333,3 +342,35 @@ async function tellCustomer(clientId: string, orderToken: string, what: 'RECEIVE
     console.warn('[upi] could not message the customer:', e?.message);
   }
 }
+
+// ── A boutique's shop (30 Nov 2026) ───────────────────────────────────────────────────────────
+
+/** The partner app an order was placed in (the Boutique app), or null for ScaleEzy's own shop page. */
+async function placedInApp(salesOrderId: string): Promise<string | null> {
+  const o = await prisma.salesOrder.findUnique({ where: { id: salesOrderId }, select: { originApp: true } }).catch(() => null);
+  return o?.originApp ?? null;
+}
+
+/**
+ * Every step of a UPI payment in a boutique's shop goes to the boutique's server on its signed feed (module "boutique",
+ * the same outbox as order.placed): upi.to_check (the shopper gave a reference), upi.received, upi.not_received,
+ * upi.cancelled. The app tells its shopper in its own name; ScaleEzy messages only shoppers of its own shop page.
+ * Never throws: the payment step has happened whatever happens here.
+ */
+async function tellTheBoutique(clientId: string, claimId: string, kind: 'upi.to_check' | 'upi.received' | 'upi.not_received' | 'upi.cancelled', extra: Record<string, unknown> = {}) {
+  try {
+    const link = await prisma.boutiqueLink.findUnique({ where: { clientId }, select: { tenant: true, unlinkedAt: true } });
+    if (!link || link.unlinkedAt) return;
+    const c = await prisma.upiClaim.findUnique({ where: { id: claimId } });
+    if (!c) return;
+    const order = await prisma.salesOrder.findUnique({ where: { id: c.salesOrderId }, select: { orderNumber: true, originApp: true } });
+    await prisma.moduleEvent.create({ data: {
+      clientId, module: 'boutique', kind, sourceTable: 'upi_claims', rowId: c.id,
+      payload: {
+        tenant: link.tenant, paymentId: c.id, orderNumber: order?.orderNumber ?? null, orderToken: c.orderToken,
+        app: order?.originApp ?? null, amount: c.amountPaise / 100, upiRefNo: c.utr, state: c.status, ...extra
+      } as any
+    } });
+  } catch (e: any) { console.error('[upi] could not tell the boutique', claimId, kind, e?.message); }
+}
+

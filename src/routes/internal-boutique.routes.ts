@@ -20,6 +20,7 @@ import { priceCheck } from '../services/boutique/price-check';
 import * as boutiqueOffers from '../services/boutique/offers';
 import * as shopSettings from '../services/boutique/settings';
 import * as boutiqueOrders from '../services/boutique/orders';
+import * as boutiqueUpi from '../services/boutique/upi';
 import * as buyMore from '../services/boutique/buying-more';
 import * as retailMore from '../services/boutique/retail-more';
 import * as btqPay from '../services/boutique/payments';
@@ -391,6 +392,12 @@ router.put('/settings/returns', viaLedger((a, req) => shopSettings.saveReturns(a
 router.put('/settings/payments', viaLedger((a, req) => shopSettings.savePayments(a, req.body ?? {}, apiBase(req))));
 router.post('/settings/payments/check', viaLedger((a, req) => shopSettings.checkPayments(a, apiBase(req))));
 router.delete('/settings/payments', viaLedger((a, req) => shopSettings.removePayments(a, apiBase(req))));
+// Pay by UPI in the boutique's online shop (30 Nov 2026): the same code as Inventory's Payments settings and Orders panel.
+router.get('/settings/upi', read(req => boutiqueUpi.settings(actorOf(req))));
+router.put('/settings/upi', viaLedger((a, req) => boutiqueUpi.saveSettings(a, req.body ?? {})));
+router.get('/upi-payments', read(req => boutiqueUpi.list(actorOf(req), req.query as any)));
+router.post('/upi-payments/:id/received', viaLedger((a, req) => boutiqueUpi.received(a, String(req.params.id))));
+router.post('/upi-payments/:id/not-received', viaLedger((a, req) => boutiqueUpi.notReceived(a, String(req.params.id))));
 // ── the online shop and its orders (20 Nov 2026, PLAN-shop-api.md): the app's shop runs on Shop API v1 ──────
 router.get('/online-shop', read(req => boutiqueOrders.whichShop(actorOf(req))));
 router.get('/orders', read(req => boutiqueOrders.list(actorOf(req), req.query as any)));
