@@ -303,10 +303,11 @@ console.log('\nO. A mixed basket');
     lines: [SAREE_LINE('saree', rupees(5000)), LEHENGA_EX('lehenga', rupees(2600))]
   });
   eq('the saree is 5%', bill.lines[0].rateBpsCharged, 500);
-  eq('the lehenga is charged what the shop typed, not what we worked out',
-    bill.lines[1].rateBpsCharged, 500);
-  check('but a stitched piece over Rs 2,500 at 5% is WARNED about',
-    bill.warnings.some(w => /usually 18%/.test(w)), bill.warnings.join(' | '));
+  // 30 Nov 2026: the piece rule decides, not the rate the shop typed (it typed 5%).
+  eq('the stitched lehenga at Rs 2,600 before GST is charged 18%, worked out from the piece',
+    bill.lines[1].rateBpsCharged, 1800);
+  check('...and there is nothing to warn about: it is charged right',
+    !bill.warnings.some(w => /usually 18%/.test(w)), bill.warnings.join(' | '));
   check('and the sale is not blocked by it', bill.issuable, bill.problems.join(' | '));
 }
 {
@@ -446,7 +447,7 @@ const P1 = (unit: number, qty = 1) =>
 }
 {
   const f = freezeTaxForLine(STANDING_LEHENGA, P1(rupees(2600)), true, false);
-  eq('the rate frozen is the one the shop set, not one we chose', f.taxRateBps, 500);
+  eq('the rate frozen for a stitched piece at Rs 2,600 is 18% (the piece rule), whatever 5% was typed', f.taxRateBps, 1800);
 }
 {
   const f = freezeTaxForLine(STANDING_LEHENGA, P1(rupees(2000), 3), true, false);
@@ -466,8 +467,8 @@ const P1 = (unit: number, qty = 1) =>
 {
   const was: ProductTaxStanding = { ...STANDING_LEHENGA, priceIsExclusive: false };
   const f = freezeTaxForLine(was, P1(rupees(2800)), true, false);
-  check('a tax-inclusive stitched piece now freezes normally -- no contradiction left to dodge',
-    f.taxRateBps === 500 && f.taxableValue !== null, String(f.taxRateBps));
+  check('a stitched piece at Rs 2,800 INCLUDING GST (the awkward band) freezes at 18%, the safe side',
+    f.taxRateBps === 1800 && f.taxableValue !== null, String(f.taxRateBps));
 }
 {
   const here = freezeTaxForLine(STANDING_SAREE, P1(rupees(5000)), true, false);

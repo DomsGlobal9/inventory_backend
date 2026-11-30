@@ -22,6 +22,7 @@
  * Rs 2,950 was above the Rs 2,500 threshold at 5% and below it at 18%.
  */
 
+import { pieceRate, LOW_PIECE_RATE, HIGH_PIECE_RATE, PIECE_THRESHOLD_MINOR } from '../pricing/tax';
 import { prisma } from '../../lib/prisma';
 import { storefrontCatalogueService, type CatalogueScope } from '../storefront-catalogue.service';
 import { toMinor } from '../pricing/money';
@@ -106,8 +107,11 @@ export async function listForPos(
           pricePerUnitPaise: toMinor(v.price) * factorOf(p.soldBy)
         } : {}),
         hsn: t.hsn,
-        taxRateBps: t.taxRateBps,
+        // A stitched garment (30 Nov 2026): the rate for one piece at this price -- 5% up to Rs 2,500 before GST, 18%
+        // above. A discount that takes a piece under the line changes it: taxRule says how to work it out again.
+        taxRateBps: t.taxSlabbed ? pieceRate(toMinor(v.price), t.priceIsExclusive) : t.taxRateBps,
         taxSlabbed: t.taxSlabbed,
+        ...(t.taxSlabbed ? { taxRule: { perPiece: true, lowRateBps: LOW_PIECE_RATE, highRateBps: HIGH_PIECE_RATE, thresholdPaise: PIECE_THRESHOLD_MINOR, onValueBeforeGst: true } } : {}),
         priceIsExclusive: t.priceIsExclusive,
         /*
          * Can a till sell this right now? A product that left the catalogue since the last sync

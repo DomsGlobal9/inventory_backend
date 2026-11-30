@@ -28,6 +28,18 @@ function notifyStorefronts(clientId: string, productId: string, type: keyof type
   });
 }
 
+/**
+ * GST "5% or 18% by the piece" is for stitched garments and footwear only (30 Nov 2026). A saree or any fabric is 5% at
+ * every price, so a product that is one cannot be set to it -- the bill would charge a ₹4,000 saree 18%.
+ */
+function refusePieceGstFor(p: { taxSlabbed?: unknown; soldBy?: unknown; dressType?: unknown; productType?: unknown }) {
+  if (p.taxSlabbed !== true) return;
+  const fabricLike = (p.soldBy && p.soldBy !== 'PIECE') || /^saree$/i.test(String(p.dressType ?? '').trim()) || /unstitched/i.test(String(p.productType ?? ''));
+  if (fabricLike) {
+    throw Object.assign(new Error('A saree or fabric is 5% GST at any price, so "5% or 18% by the piece" does not apply to it. Choose "Saree or fabric" for its GST.'), { statusCode: 400 });
+  }
+}
+
 export class ProductService {
   
   private generateSlug(title: string): string {
@@ -35,6 +47,7 @@ export class ProductService {
   }
 
   async createProduct(clientId: string, data: any) {
+    refusePieceGstFor({ soldBy: 'PIECE', ...data });
     // Generate sequential product code
     const productCode = await generateSequentialCode(clientId, 'PRD', 'PRODUCT');
 
@@ -125,6 +138,10 @@ export class ProductService {
   async updateProduct(id: string, clientId: string, data: any) {
     // A change to an item the boutique app knows is noted for it (27 Nov 2026: both sides may change it).
     await guardProductPrice(clientId, id, data ?? {});
+    if (data?.taxSlabbed === true || data?.dressType !== undefined || data?.soldBy !== undefined) {
+      const now = await prisma.product.findFirst({ where: { id, clientId }, select: { taxSlabbed: true, soldBy: true, dressType: true, productType: true } });
+      if (now) refusePieceGstFor({ ...now, ...Object.fromEntries(Object.entries(data ?? {}).filter(([, v]) => v !== undefined)) });
+    }
     // Re-generate slug if title changes, suffixed with the product's own (already
     // unique) productCode for the same reason as createProduct above.
     let updateData = { ...data };

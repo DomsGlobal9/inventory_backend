@@ -25,7 +25,7 @@
 
 import { freezeTaxForLine } from '../pricing/freezeTax';
 import {
-  taxableFromInclusive, taxForLine, slabWarning, mayChargeTax, documentKindFor,
+  taxableFromInclusive, taxForLine, slabWarning, pieceRateNote, mayChargeTax, documentKindFor,
   type GstRegistration, type DocumentKind
 } from '../pricing/tax';
 import { gstStateCodeOf } from '../pricing/gstState';
@@ -104,7 +104,7 @@ export function gstForShopifyOrder(order: MappedOrder, standings: LineStanding[]
   const lines: LineGst[] = order.lines.map((l, i) => {
     const st = standings[i];
     if (!chargesTax || !st) return { ...NONE };
-    if (!st.hsnCode || st.taxRateBps == null) {
+    if (!st.hsnCode || (st.taxRateBps == null && !st.taxSlabbed)) {
       warnings.push(`${st.label} has no HSN code or GST rate set, so no GST was worked out on it. Set them on the product.`);
       return { ...NONE };
     }
@@ -115,10 +115,10 @@ export function gstForShopifyOrder(order: MappedOrder, standings: LineStanding[]
       interState
     );
 
-    // The slab rule ADVISES, as on the till: the shop's rate is charged, a likely under-charge is said.
-    const perPiece = taxableFromInclusive(netUnitPrice(paidFor[i], l.quantity), st.taxRateBps).taxableValueMinor;
-    const warn = slabWarning(st.label, { hsnCode: st.hsnCode, slabbed: st.taxSlabbed, baseRateBps: st.taxRateBps }, perPiece, st.taxRateBps);
-    if (warn) warnings.push(warn);
+    // A stitched garment is charged 5% or 18% by what one piece sold for (freezeTaxForLine, 30 Nov 2026); the bill
+    // only says so when the piece sat in the band where 18% had to be chosen.
+    const note = st.taxSlabbed ? pieceRateNote(st.label, netUnitPrice(paidFor[i], l.quantity), false) : null;
+    if (note) warnings.push(note);
 
     return {
       hsnCode: frozen.hsnCode,

@@ -184,6 +184,47 @@ export function rateFor(rule: RateRule, perPieceTaxableMinor: number): RateBps {
 }
 
 /**
+ * THE RATE ONE PIECE IS CHARGED (30 Nov 2026, owner: "fix all scenarios").
+ *
+ * A stitched garment or footwear (the product's "5% or 18% by the piece" choice, stored as taxSlabbed) is charged by
+ * what ONE piece sells for after its discounts: 5% when that is ₹2,500 or less before GST, 18% above. Everything else
+ * is charged the rate the shop chose (a saree or fabric: 5% at any price).
+ *
+ * This replaces "the rate is what the shop typed, the slab only warns" -- a ₹4,000 lehenga set to 5% was then billed
+ * at 5% with a warning nobody acts on at a counter.
+ *
+ * A price that INCLUDES GST has one awkward band: from about ₹2,625 to ₹2,950 a piece is above ₹2,500 before GST at
+ * 5%, and below it at 18%, so neither rate is consistent with itself. The rule: take the value before GST at 5%; at
+ * ₹2,500 or less it is 5%, otherwise 18%. In the band that charges 18% -- the side that never leaves the shop owing GST
+ * and a penalty -- and `pieceRateNote` says so on the bill.
+ */
+export const LOW_PIECE_RATE: RateBps = APPAREL_RULE.baseRateBps;
+export const HIGH_PIECE_RATE: RateBps = APPAREL_RULE.highRateBps;
+export const PIECE_THRESHOLD_MINOR = APPAREL_RULE.thresholdMinor;
+
+export function pieceRate(netUnitMinor: number, priceIsExclusive: boolean): RateBps {
+  const valueAtLow = priceIsExclusive ? Math.abs(netUnitMinor) : Math.abs(taxableFromInclusive(Math.round(netUnitMinor), LOW_PIECE_RATE).taxableValueMinor);
+  return valueAtLow <= PIECE_THRESHOLD_MINOR ? LOW_PIECE_RATE : HIGH_PIECE_RATE;
+}
+
+/** What a line is charged: by the piece for a stitched garment, otherwise the shop's rate (null = not set). */
+export function rateCharged(standing: { taxRateBps: RateBps | null; taxSlabbed: boolean; priceIsExclusive: boolean }, netUnitMinor: number): RateBps | null {
+  if (standing.taxSlabbed) return pieceRate(netUnitMinor, standing.priceIsExclusive);
+  return standing.taxRateBps;
+}
+
+/** For the bill: a piece in the band where 18% was charged because 5% did not fit (see above). Null otherwise. */
+export function pieceRateNote(label: string, netUnitMinor: number, priceIsExclusive: boolean): string | null {
+  if (priceIsExclusive) return null;
+  const atLow = taxableFromInclusive(Math.round(netUnitMinor), LOW_PIECE_RATE).taxableValueMinor;
+  const atHigh = taxableFromInclusive(Math.round(netUnitMinor), HIGH_PIECE_RATE).taxableValueMinor;
+  if (atLow > PIECE_THRESHOLD_MINOR && atHigh <= PIECE_THRESHOLD_MINOR) {
+    return `${label}: priced between ₹2,625 and ₹2,950 including GST, so 18% was charged (at 5% it would be above ₹2,500 before GST).`;
+  }
+  return null;
+}
+
+/**
  * "This looks under-taxed" -- one plain sentence, or nothing.
  *
  * A warning rather than a correction, on purpose. Changing a shop's rate behind its back is how

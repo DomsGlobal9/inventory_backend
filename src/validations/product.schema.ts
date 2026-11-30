@@ -37,7 +37,8 @@ export const createProductSchema = z.object({
    */
   hsnCode: z.string().trim().regex(/^\d{4}$|^\d{6}$|^\d{8}$/, 'An HSN code is 4, 6 or 8 digits.').optional().or(z.literal('')),
   /** Basis points: 500 = 5%, 1800 = 18%, 0 = exempt. */
-  taxRateBps: z.number().int().min(0, 'A tax rate cannot be negative.').max(10000, 'A tax rate cannot be more than 100%.').optional(),
+  // null clears it ("Not set" on the edit screen, 30 Nov 2026).
+  taxRateBps: z.number().int().min(0, 'A tax rate cannot be negative.').max(10000, 'A tax rate cannot be more than 100%.').nullable().optional(),
   /** True for stitched apparel, where the rate depends on what one piece sells for. */
   taxSlabbed: z.boolean().optional(),
   isService: z.boolean().optional(),

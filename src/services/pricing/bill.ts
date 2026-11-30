@@ -17,7 +17,7 @@
  */
 
 import {
-  taxForLine, taxableFromInclusive, slabWarning, roundOff,
+  taxForLine, taxableFromInclusive, slabWarning, roundOff, rateCharged, pieceRateNote,
   mayChargeTax, documentKindFor,
   type GstRegistration, type DocumentKind, type RateBps
 } from './tax';
@@ -121,7 +121,7 @@ export function buildBill(input: BillInput): Bill {
       continue;
     }
 
-    if (!line.hsnCode || line.taxRateBps == null) {
+    if (!line.hsnCode || (line.taxRateBps == null && !line.taxSlabbed)) {
       problems.push(`${line.label} has no HSN code or tax rate set. Set it on the product before billing it.`);
     }
 
@@ -134,7 +134,10 @@ export function buildBill(input: BillInput): Bill {
      * Taking the rate as given removes the contradiction rather than handling it, and removes the
      * refusal with it.
      */
-    const rateBpsCharged = line.taxRateBps ?? 0;
+    // 30 Nov 2026: a stitched garment's rate comes from what one piece sells for (5% or 18%); see tax.ts pieceRate.
+    const rateBpsCharged = rateCharged(line, line.netUnitPriceMinor) ?? 0;
+    const bandNote = line.taxSlabbed ? pieceRateNote(line.label, line.netUnitPriceMinor, line.priceIsExclusive) : null;
+    if (bandNote) warnings.push(bandNote);
 
     /*
      * Still worth NOTICING when a figure looks under-taxed, though never worth changing.

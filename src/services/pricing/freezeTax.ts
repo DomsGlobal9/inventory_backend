@@ -11,7 +11,7 @@
  * has noticed yet.
  */
 
-import { taxForLine, taxableFromInclusive } from './tax';
+import { taxForLine, taxableFromInclusive, rateCharged } from './tax';
 import { Prisma } from '@prisma/client';
 import { fromMinor } from './money';
 
@@ -58,7 +58,8 @@ export function freezeTaxForLine(
 ): FrozenTax {
   // A composition or unregistered shop owes nothing, so there is nothing to freeze.
   if (!shopChargesTax) return NOTHING;
-  if (!standing.hsnCode || standing.taxRateBps == null) return NOTHING;
+  // A stitched garment needs only its HSN: its rate comes from the piece's price (pricing/tax.ts, pieceRate).
+  if (!standing.hsnCode || (standing.taxRateBps == null && !standing.taxSlabbed)) return NOTHING;
 
   /*
    * THE RATE IS WHAT THE SHOP TYPED. Nothing is worked out from the price.
@@ -73,7 +74,9 @@ export function freezeTaxForLine(
    * shop's rate is its own declaration, and software that quietly overrides it ends up
    * disagreeing with the shopkeeper's accountant.
    */
-  const rateBps = standing.taxRateBps;
+  // One piece's price after its discounts decides a stitched garment's rate (30 Nov 2026); otherwise the shop's rate.
+  const perPiece = priced.quantity > 0 ? Math.round(priced.totalPriceMinor / priced.quantity) : priced.unitPriceMinor;
+  const rateBps = rateCharged(standing, perPiece) ?? 0;
 
   const taxable = standing.priceIsExclusive
     ? priced.totalPriceMinor
