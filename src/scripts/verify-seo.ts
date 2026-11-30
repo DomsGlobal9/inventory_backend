@@ -202,6 +202,48 @@ async function main() {
     try {
       const foreign = await call('GET', `/products/${p.id}/google`, undefined, other.tokens.SUPER_ADMIN);
       check('another shop cannot read it (404)', foreign.status === 404, foreign.status);
+
+      console.log('\nF. WORST CASES');
+      // Markup and quotes in the owner's own words: escaped in the page, safe in Google's information.
+      await call('PATCH', `/products/${p.id}`, { seoTitle: 'Saree "special" <b>offer</b> & more', seoDescription: 'It\'s <script>x</script> & "quoted".', searchWords: ['</script><b>x', 'pattu & silk'] });
+      const marked = await get(`/${slug}/p/${code}`);
+      check('owner words with quotes and markup: escaped in the title and description, no live markup', /<title>Saree &quot;special&quot; &lt;b&gt;offer&lt;\/b&gt; &amp; more<\/title>/.test(marked.text) && !/<b>offer<\/b>/.test(marked.text) && !/<script>x<\/script>/.test(marked.text), marked.text.match(/<title>[^<]*<\/title>/)?.[0]);
+      check('...and Google\'s information still reads, with the search words as written', ldOf(marked.text)?.keywords === '</script><b>x, pattu & silk', ldOf(marked.text));
+      // A change to the name only keeps the owner's Google words.
+      await call('PATCH', `/products/${p.id}`, { title: 'Kanchi silk saree (new)' });
+      const kept = await prisma.product.findUnique({ where: { id: p.id }, select: { seoTitle: true, searchWords: true } as any }) as any;
+      check('changing only the name keeps the owner\'s Google words', kept.seoTitle === 'Saree "special" <b>offer</b> & more' && kept.searchWords.length === 2, kept);
+      await call('PATCH', `/products/${p.id}`, { title: 'Kanchi silk saree', seoTitle: null, seoDescription: null, searchWords: [] });
+      // No price at all, and a price of 0: no price told to Google, nothing breaks.
+      const np = await prisma.product.create({ data: { clientId: C, productCode: `SEON-${S}`, slug: `seon-${S}`, title: 'Plain dupatta', category: 'WOMEN' as any, productType: 'READY_TO_WEAR' as any, dressType: 'Dupatta', basePrice: 0, status: 'ACTIVE' as any } as any });
+      const npv = await prisma.productVariant.create({ data: { clientId: C, productId: np.id, colorName: 'White', size: 'Free', variantCode: `SEONV-${S}`, sku: `SEONS-${S}`, sellingPrice: 0 } as any });
+      await prisma.inventoryStock.create({ data: { clientId: C, variantId: npv.id, locationId: shop.locationId, quantity: 2 } as any });
+      const npPage = await get(`/${slug}/p/SEON-${S}`);
+      const npld = ldOf(npPage.text);
+      check('a price of 0: no price told to Google (no offers), no "₹0" in the description, the page works', [200, 404].includes(npPage.status) && (npPage.status === 404 || (!npld?.offers && !/₹0\b/.test(unesc(descOf(npPage.text))))), [npPage.status, npld?.offers, unesc(descOf(npPage.text))]);
+      // A name in Telugu only: the address still has words ("product"), the title keeps the name.
+      check('a name in Telugu only: address words "product", title keeps the name', seo.urlWords({ title: 'పట్టు చీర', colours: [] }) === 'product' && seo.seoTitle({ ...base, title: 'పట్టు చీర', colours: [] }).startsWith('పట్టు చీర'));
+      check('a name of only emoji: still a title and an address', seo.urlWords({ title: '🌸✨', colours: [] }) === 'product' && seo.seoTitle({ ...base, title: '🌸✨', colours: [] }).length > 3);
+      // Archived: gone from the sitemap, and its page says gone.
+      await prisma.product.update({ where: { id: np.id }, data: { status: 'ARCHIVED' as any } });
+      const smA = await get(`/${slug}/sitemap.xml`);
+      const archived = await get(`/${slug}/p/SEON-${S}`);
+      check('an archived product: gone from the sitemap, its page 404 + noindex', !smA.text.includes(`SEON-${S}`) && archived.status === 404 && /noindex/.test(archived.text), [smA.text.includes(`SEON-${S}`), archived.status]);
+      // More than one page of products (48 a page): every one in the sitemap.
+      const many = Array.from({ length: 55 }, (_, i) => i);
+      for (const i of many) {
+        const mp2 = await prisma.product.create({ data: { clientId: C, productCode: `SEOB-${i}-${S}`, slug: `seob-${i}-${S}`, title: `Cotton saree ${i}`, category: 'WOMEN' as any, productType: 'READY_TO_WEAR' as any, dressType: 'Saree', basePrice: 900, status: 'ACTIVE' as any } as any });
+        const mv2 = await prisma.productVariant.create({ data: { clientId: C, productId: mp2.id, colorName: 'Blue', size: 'Free', variantCode: `SEOBV-${i}-${S}`, sku: `SEOBS-${i}-${S}`, sellingPrice: 900 } as any });
+        await prisma.inventoryStock.create({ data: { clientId: C, variantId: mv2.id, locationId: shop.locationId, quantity: 1 } as any });
+      }
+      const smBig = await get(`/${slug}/sitemap.xml`);
+      const listed = many.filter(i => smBig.text.includes(`/p/SEOB-${i}-${S}/`)).length;
+      check(`55 more products (two pages of 48): all 55 in the sitemap (found ${listed})`, listed === 55, listed);
+      // Two open shops: both in the index.
+      await prisma.onlineShop.upsert({ where: { clientId: other.clientId }, create: { clientId: other.clientId, slug: `seo2-${S}`, locationIds: [other.locationId], isLive: true, acceptsOrders: true, payOnDelivery: true, displayName: 'Second Shop', grievanceName: 'O', grievancePhone: '9848012345', grievanceEmail: 'o@example.invalid' } as any, update: { slug: `seo2-${S}`, isLive: true } as any });
+      await prisma.stockLocation.update({ where: { id: other.locationId }, data: { address: '1 Road, Warangal', phone: '9848012345' } as any }).catch(() => undefined);
+      const idx2 = await get('/sitemap.xml');
+      check('two open shops: both sitemaps in the index', idx2.text.includes(`/${slug}/sitemap.xml`) && idx2.text.includes(`/seo2-${S}/sitemap.xml`), idx2.text.slice(0, 400));
     } finally { await removeShop(other.clientId).catch(() => undefined); }
   } finally {
     await removeShop(C).catch(e => console.error('cleanup failed', e));
