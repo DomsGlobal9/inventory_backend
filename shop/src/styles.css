@@ -2823,11 +2823,20 @@ a.shot { display: block; }
   .gallery[data-many='true'] .swipe > figure { flex: 0 0 calc((100% - 12px) / 2); scroll-snap-align: start; border-radius: var(--r); box-shadow: var(--lift); }
   .gallery[data-many='false'] { max-width: var(--ph); width: var(--ph); }
 
-  /* Doubled classes: the pages' own caps come later in this file and would otherwise win the tie. */
   .account.apage, .orderpage.orderpage, .account.orders-page, .account.wish-page, .account.profile-page, .account.book-page { max-width: none; }
   .awish { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 @media (min-width: 1720px) { .awish { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+/* The photographs' previous / next (1 Dec): on a mouse, on hover or when tabbed to; never on a phone, where a
+   swipe does it. Fades in rather than popping. */
+@media (hover: hover) and (pointer: fine) {
+  .gallery .arrow { display: grid; opacity: 0; transition: opacity 150ms ease-out; }
+  .gallery:hover .arrow, .gallery .arrow:focus-visible { opacity: 1; }
+  .gallery .arrow.back { left: 14px; }
+  .gallery .arrow.on { right: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .gallery .arrow { transition: none; } }
 .promo img[data-fits], .grid .promo.inline img[data-fits] { max-height: none; aspect-ratio: auto; }
 
 /* ── Footer Email Link (opens Gmail compose in a new tab) ─────────────────── */

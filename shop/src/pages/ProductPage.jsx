@@ -229,6 +229,89 @@ function Gallery({ photos, title, product = null, actions = null }) {
     }
   }, [at]);
 
+  // One photograph per step. A step is the strip's width on a phone, but half of it on a wide screen, where
+  // two photographs sit side by side (1 Dec) -- so it is measured from the photographs, not assumed.
+  const step = (el) => {
+    const [a, b] = el.children;
+    return a && b ? b.offsetLeft - a.offsetLeft : el.clientWidth;
+  };
+  /*
+   * Previous / next, one photograph a press, going round at the ends (owner, 1 Dec: "with the keyboard arrows
+   * the pictures should change ... check which pic changes"). On a wide screen two photographs show at once, so
+   * the last PAIR is the end: one more -> goes back to the first.
+   *
+   * Quick presses: a glide takes ~300ms, and starting a second glide while one is moving made the browser drop a
+   * press or stop between two photographs. So there is only ever ONE glide: a press during it just moves the
+   * target, and when the glide ends it carries on to wherever the presses asked for. (A timer covers browsers
+   * without the scrollend event.)
+   */
+  const heading = useRef({ i: 0, t: 0, gliding: false });
+  const lastIndex = (el) => {
+    const s = step(el);
+    return s ? Math.round((el.scrollWidth - el.clientWidth) / s) : photos.length - 1;
+  };
+  const glide = (el) => {
+    const s = step(el);
+    const want = Math.min(heading.current.i * s, el.scrollWidth - el.clientWidth);
+    if (Math.abs(el.scrollLeft - want) <= 2) { heading.current.gliding = false; return; }
+    heading.current.gliding = true;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({ left: want, behavior: still ? 'auto' : 'smooth' });
+    clearTimeout(heading.current.timer);
+    heading.current.timer = setTimeout(() => arrived(el), 700);
+  };
+  const arrived = (el) => {
+    clearTimeout(heading.current.timer);
+    if (!heading.current.gliding) return;
+    heading.current.gliding = false;
+    if (performance.now() - heading.current.t < 2000) glide(el);   // short of the target: carry on
+  };
+  const show = (i) => {
+    const el = strip.current;
+    if (!el) return;
+    heading.current.i = Math.max(0, Math.min(i, lastIndex(el)));
+    heading.current.t = performance.now();
+    if (!heading.current.gliding) glide(el);
+  };
+  const atNow = useRef(0);
+  atNow.current = at;
+  const go = (d) => {
+    const el = strip.current;
+    if (!el || photos.length < 2) return;
+    const from = heading.current.gliding || performance.now() - heading.current.t < 150 ? heading.current.i : atNow.current;
+    const last = lastIndex(el);
+    if (d > 0 && from >= last) return show(0);
+    if (d < 0 && from <= 0) return show(last);
+    show(from + d);
+  };
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return undefined;
+    const done = () => arrived(el);
+    el.addEventListener('scrollend', done);
+    return () => { el.removeEventListener('scrollend', done); clearTimeout(heading.current.timer); };
+  }, [photos.length]);
+  const goRef = useRef(go);
+  goRef.current = go;
+  // <- and -> anywhere on the page. Not while typing, not inside a control that uses the arrows itself
+  // (colours, the length picker), not while a pop-up is open (it has its own arrows), never with a
+  // modifier held (Alt+<- is the browser's Back).
+  useEffect(() => {
+    if (photos.length < 2) return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (t?.closest?.('[role="radiogroup"], [role="slider"], [role="listbox"], [role="menu"]')) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      goRef.current(e.key === 'ArrowRight' ? 1 : -1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [photos.length]);
+
   if (!photos.length) {
     return (
       <div className="gallery" data-empty="true">
@@ -246,17 +329,6 @@ function Gallery({ photos, title, product = null, actions = null }) {
     );
   }
 
-  // One photograph per step. A step is the strip's width on a phone, but half of it on a wide screen, where
-  // two photographs sit side by side (1 Dec) -- so it is measured from the photographs, not assumed.
-  const step = (el) => {
-    const [a, b] = el.children;
-    return a && b ? b.offsetLeft - a.offsetLeft : el.clientWidth;
-  };
-  const show = (i) => {
-    const el = strip.current;
-    if (!el) return;
-    el.scrollTo({ left: i * step(el), behavior: 'smooth' });
-  };
 
   /*
    * Zoom on a laptop: point at the zari and it comes up close.
@@ -315,6 +387,21 @@ function Gallery({ photos, title, product = null, actions = null }) {
         */}
         {photos.length > 1 && (
           <div className="photonum" aria-hidden="true">{at + 1} / {photos.length}</div>
+        )}
+        {/* With a mouse: previous / next on the photographs, shown on hover (the keys do the same). */}
+        {photos.length > 1 && (
+          <>
+            <button type="button" className="arrow back" aria-label="Previous photo" title="Previous photo (←)" onClick={() => go(-1)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="m14.5 5-7 7 7 7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <button type="button" className="arrow on" aria-label="Next photo" title="Next photo (→)" onClick={() => go(1)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="m9.5 5 7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </>
         )}
         {onPhoto}
       </div>
