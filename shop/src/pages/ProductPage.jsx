@@ -246,10 +246,16 @@ function Gallery({ photos, title, product = null, actions = null }) {
     );
   }
 
+  // One photograph per step. A step is the strip's width on a phone, but half of it on a wide screen, where
+  // two photographs sit side by side (1 Dec) -- so it is measured from the photographs, not assumed.
+  const step = (el) => {
+    const [a, b] = el.children;
+    return a && b ? b.offsetLeft - a.offsetLeft : el.clientWidth;
+  };
   const show = (i) => {
     const el = strip.current;
     if (!el) return;
-    el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' });
+    el.scrollTo({ left: i * step(el), behavior: 'smooth' });
   };
 
   /*
@@ -281,7 +287,7 @@ function Gallery({ photos, title, product = null, actions = null }) {
     <div className="gallery" data-many={photos.length > 1}>
       <div className="frame">
         <div className="swipe" ref={strip}
-          onScroll={e => setAt(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
+          onScroll={e => setAt(Math.round(e.currentTarget.scrollLeft / step(e.currentTarget)))}>
           {photos.map((img, i) => (
             <figure key={img.url} onPointerMove={zoomFollow} onPointerLeave={zoomOut} data-wide={wide[img.url] ? 'true' : undefined}>
               {/* The big photograph is the original file, never a smaller copy (owner, 29 Oct): the
