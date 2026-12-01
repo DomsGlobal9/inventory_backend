@@ -136,10 +136,13 @@ export default function Banners({ slug, banners, inline = false, label }) {
           const tappable = Boolean(b.link);
           const Inner = (
             <>
+              {/* The sides: a soft, blurred copy of the same banner, so a banner of another shape still
+                  fills the full-width strip without cutting off the words the shop drew on it (1 Dec). */}
+              <span className="fill" aria-hidden="true" style={{ backgroundImage: `url("${sized(b.imageUrl, 480)}")` }} />
               <img
                 src={sized(b.imageUrl, 1080)}
                 srcSet={widths(b.imageUrl, BANNER, 85)}
-                sizes="(min-width: 1200px) 1152px, 100vw"
+                sizes="100vw"
                 onError={orWhole(b.imageUrl)}
                 onLoad={markFits}
                 alt={b.heading || ''}

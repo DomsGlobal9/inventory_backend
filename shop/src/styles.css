@@ -1083,6 +1083,8 @@ a.announce:hover { text-decoration: none; }
  */
 @media (min-width: 720px) {
   .banners {
+    /* width:100% -- with no cap the auto margins shrank the strip to the picture (1 Dec). */
+    width: 100%;
     max-width: var(--max);
     margin: 20px auto 0;
     padding: 0 var(--gutter);
@@ -2792,6 +2794,14 @@ a.shot { display: block; }
  * marked data-fits (photo.js markFits) takes its whole width at its own shape; only an older upload
  * of another shape keeps the caps above. */
 .banners .slide img[data-fits] { max-height: none; }
+
+/* Full width (1 Dec, owner: "the shop stretched, the banner is not"): the strip is the whole page wide now,
+   so a banner that is not 3:1 leaves room either side. That room shows the same banner, blurred and dimmed
+   a little, instead of grey; the banner itself stays whole and sharp in the middle. */
+.banners .slide { position: relative; overflow: hidden; }
+.banners .slide .fill { position: absolute; inset: -40px; background-size: cover; background-position: center;
+  filter: blur(32px) saturate(1.15) brightness(.92); transform: scale(1.1); pointer-events: none; }
+.banners .slide img { position: relative; background: transparent; }
 .promo img[data-fits], .grid .promo.inline img[data-fits] { max-height: none; aspect-ratio: auto; }
 
 /* ── Footer Email Link (opens Gmail compose in a new tab) ─────────────────── */
