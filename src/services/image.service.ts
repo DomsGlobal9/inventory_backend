@@ -6,6 +6,18 @@ import { prisma } from '../lib/prisma';
 import { supabase } from '../lib/supabase';
 import { MAX_PIXELS } from '../lib/imagePrep';
 
+/** A turned photo's longest side at most (see rotateImage): about three times the largest the shop shows. */
+export const TURN_MAX = 3000;
+/** One photo turn at a time in this process: each holds a decoded picture, and two at once doubled the memory. */
+let turnQueue: Promise<void> = Promise.resolve();
+function turnSlot(): Promise<() => void> {
+  let release!: () => void;
+  const mine = new Promise<void>(r => { release = r; });
+  const ready = turnQueue.then(() => release);
+  turnQueue = turnQueue.then(() => mine);
+  return ready;
+}
+
 export class ImageService {
 
   /**
@@ -247,17 +259,31 @@ export class ImageService {
     }
     const input = Buffer.from(await blob.arrayBuffer());
 
+    /*
+     * Memory (1 Dec, live server crashed three times as a photo was turned and retried): decoding a 24-megapixel
+     * original whole, twice, with mozjpeg, took ~290MB on top of the app -- more than the server has. Now the
+     * photo is first brought down to TURN_MAX px on its longest side while it is read (JPEG shrinks on load, so
+     * the full-size picture is never held), then turned: ~60MB. TURN_MAX is still about three times the largest
+     * the shop shows. And one turn at a time in this process, so two presses cannot double it.
+     */
     let output: Buffer, ext: string, contentType: string;
+    const release = await turnSlot();
     try {
       const sharp = (await import('sharp')).default;
       const meta = await sharp(input, { limitInputPixels: MAX_PIXELS }).metadata();
-      const upright = await sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error', pages: 1 }).rotate().toBuffer();
+      const upright = await sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error', pages: 1 })
+        .autoOrient()
+        .resize({ width: TURN_MAX, height: TURN_MAX, fit: 'inside', withoutEnlargement: true })
+        .png({ compressionLevel: 1 })   // lossless hand-over to the turn: no second JPEG loss
+        .toBuffer();
       const turned = sharp(upright, { limitInputPixels: MAX_PIXELS }).rotate(90 * turns);
       if (meta.format === 'png') { output = await turned.png({ compressionLevel: 9 }).toBuffer(); ext = 'png'; contentType = 'image/png'; }
       else if (meta.format === 'webp') { output = await turned.webp({ quality: 90 }).toBuffer(); ext = 'webp'; contentType = 'image/webp'; }
-      else { output = await turned.jpeg({ quality: 90, mozjpeg: true }).toBuffer(); ext = 'jpg'; contentType = 'image/jpeg'; }
+      else { output = await turned.jpeg({ quality: 90 }).toBuffer(); ext = 'jpg'; contentType = 'image/jpeg'; }
     } catch {
       throw { statusCode: 400, message: 'This photo could not be read to turn it. Delete it and upload it again.' };
+    } finally {
+      release();
     }
 
     const base = String(image.fileName || 'photo').replace(/\.[a-z0-9]+$/i, '').slice(0, 80);

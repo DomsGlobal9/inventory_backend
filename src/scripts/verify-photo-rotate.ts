@@ -157,6 +157,28 @@ async function main() {
     check('both saved one after the other, or one says "just changed": nothing lost or doubled', oks + clashes === 2 && oks >= 1 && finalLook.corner === want, { oks, clashes, finalLook, msg: both.map(r => r.data?.message) });
     if (clashes) check('...the one that clashed says so in words', both.some(r => r.status === 409 && /just changed/.test(r.data?.message ?? '')));
 
+    console.log('\nH. A BIG CAMERA PHOTO (1 Dec: turning one crashed the live server, out of memory)');
+    {
+      // 4000x6000 (24 megapixels), busy like a real photo, red mark top-left.
+      const W = 4000, H = 6000;
+      const raw = Buffer.alloc(W * H * 3);
+      for (let i = 0; i < raw.length; i++) raw[i] = (i * 2654435761) >>> 24;
+      for (let y = 0; y < 400; y++) for (let x = 0; x < 400; x++) { const i = (y * W + x) * 3; raw[i] = 255; raw[i + 1] = 0; raw[i + 2] = 0; }
+      const big = await sharp(raw, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 90 }).toBuffer();
+      const [h1] = await upload('BIG.JPG', big, 'image/jpeg', [null]);
+      const rh = await turn(h1.id, 1);
+      const afterH = rh.data?.data?.url ? await look(rh.data.data.url) : null;
+      check(`turned once: capped to 3000px on its long side, turned right (${afterH?.w}x${afterH?.h}, mark ${afterH?.corner})`,
+        rh.status === 200 && afterH?.w === 3000 && afterH?.h === 2000 && afterH?.corner === 'top-right', { s: rh.status, m: rh.data?.message, afterH });
+      // Pressed three times at once: one at a time inside, every one answers, the server stays up.
+      const [h2] = await upload('BIG2.JPG', big, 'image/jpeg', [null]);
+      const three = await Promise.all([turn(h2.id, 1), turn(h2.id, 1), turn(h2.id, 1)]);
+      const codes = three.map(r => r.status);
+      const health = await axios.get(BASE.replace(/\/api\/v1$/, '') + '/health', { validateStatus: () => true, timeout: 10_000 }).then(r => r.status).catch(() => 0);
+      check(`three turns of a big photo pressed together: each answers (${codes.join(', ')}), the server is still up (${health})`,
+        codes.every(c => c === 200 || c === 409) && codes.includes(200) && health === 200, { codes, health, msgs: three.map(r => r.data?.message) });
+    }
+
     console.log('\nG. THE SAME CAMERA FILE AGAIN');
     const again = await upload('DSC3031.JPG', jpg, 'image/jpeg', [vRed.id]);
     check('uploading DSC3031.JPG again for Red / S: recognised as the turned photo, no second copy', again[0]?.id === a1.id && again[0]?.url === url4, again[0]);
