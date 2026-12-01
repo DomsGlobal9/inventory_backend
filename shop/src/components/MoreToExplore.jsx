@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { shownPrice, perWord } from '../units';
 import { Link } from 'react-router-dom';
-import { getProducts, money } from '../api';
+import { getProducts, money, stillHere } from '../api';
 import AlsoIn from './AlsoIn';
 import AlsoBought from './AlsoBought';
 import Tile from './Tile';
@@ -126,13 +126,32 @@ function rememberSeen(slug, p) {
   } catch { /* storage off: nothing to remember with, nothing broken */ }
 }
 
+/** Take pieces off the phone's list (gone from the shop). */
+export function forgetSeen(slug, codes) {
+  if (!codes?.length) return;
+  try { localStorage.setItem(seenKey(slug), JSON.stringify(readSeen(slug).filter(e => !codes.includes(e.code)))); } catch { /* storage off */ }
+}
+
 function Recent({ slug, product }) {
   /* Read BEFORE this piece is remembered, then without it: "recently viewed" that opens with the
-     page you are on is a mirror, not a memory. */
+     page you are on is a mirror, not a memory.
+     Checked with the shop before anything shows (1 Dec 2026): a piece binned or taken off since stays on the phone's
+     list otherwise, and led to "no longer here". What is gone is dropped from the list for good. */
   const [seen, setSeen] = useState([]);
   useEffect(() => {
-    setSeen(readSeen(slug).filter(e => e.code !== product.productCode));
+    const mine = readSeen(slug).filter(e => e.code !== product.productCode);
     rememberSeen(slug, product);
+    setSeen([]);
+    if (!mine.length) return undefined;
+    const ac = new AbortController();
+    stillHere(slug, mine.map(e => e.code), { signal: ac.signal })
+      .then(here => {
+        const keep = new Set(here);
+        forgetSeen(slug, mine.filter(e => !keep.has(e.code)).map(e => e.code));
+        setSeen(mine.filter(e => keep.has(e.code)));
+      })
+      .catch(() => { /* cannot check just now: show nothing rather than something that may be gone */ });
+    return () => ac.abort();
   }, [slug, product]);
 
   if (seen.length === 0) return null;

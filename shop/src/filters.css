@@ -10,8 +10,8 @@
 .rail[data-wide] .fl-total b { font-family: var(--display); font-size: 20px; margin-right: 2px; }
 .fl-total b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-.fl-panel { margin-top: 18px; position: sticky; top: calc(var(--bar) + 14px); max-height: calc(100vh - var(--bar) - 28px); overflow-y: auto;
-  padding: 2px 8px 24px 2px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+/* Part of the page, scrolling with it: no box scrolling inside the page, no second scroll bar (owner, 1 Dec 2026). */
+.fl-panel { margin-top: 18px; padding: 2px 8px 24px 2px; }
 .fl-top, .fl-shead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .fl-top h2, .fl-shead h2 { font-family: var(--display); font-weight: 600; font-size: 21px; margin: 0 0 6px; letter-spacing: -.01em; }
 .fl-clear { border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 4px 0; }
@@ -109,12 +109,13 @@
 .fl-shead { padding: 6px 18px 12px; border-bottom: 1px solid var(--line); }
 .fl-shead h2 { margin: 0; font-size: 19px; }
 .fl-split { display: grid; grid-template-columns: 124px minmax(0, 1fr); min-height: 0; }
-.fl-tabs { background: var(--soft); overflow-y: auto; display: flex; flex-direction: column; }
+.fl-tabs { background: var(--soft); overflow-y: auto; display: flex; flex-direction: column; scrollbar-width: none; }
+.fl-tabs::-webkit-scrollbar, .fl-pane::-webkit-scrollbar { display: none; }
 .fl-tabs button { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 15px 12px 15px 14px; border: 0;
   border-left: 3px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
   transition: background 180ms ease-out, color 180ms ease-out, border-color 180ms ease-out; }
 .fl-tabs button[aria-selected='true'] { background: var(--bg); color: var(--ink); font-weight: 600; border-left-color: var(--accent); }
-.fl-pane { padding: 14px 18px 18px; overflow-y: auto; animation: fl-pane-in 240ms cubic-bezier(.2, .8, .2, 1); }
+.fl-pane { padding: 14px 18px 18px; overflow-y: auto; scrollbar-width: none; animation: fl-pane-in 240ms cubic-bezier(.2, .8, .2, 1); }
 .fl-pane .fl-opt { padding: 11px 8px; font-size: 15px; }
 .fl-pane .fl-swatches { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 6px; }
 .fl-pane .fl-dot { width: 38px; height: 38px; }
@@ -133,7 +134,8 @@
 .browse[data-panel][data-closed] { grid-template-columns: 0px minmax(0, 1fr); gap: 0; }
 .fl-slot { min-width: 0; overflow: visible; }
 .fl-slot .fl-panel { width: 252px; transition: transform 320ms cubic-bezier(.2, .8, .2, 1), opacity 220ms ease-out, visibility 0s; }
-.browse[data-closed] .fl-slot { overflow: hidden; }
+/* Closed: once the slide-out has finished, the slot takes no height, so a short list leaves no empty space under it. */
+.browse[data-closed] .fl-slot { overflow: hidden; height: 0; transition: height 0s 320ms; }
 .browse[data-closed] .fl-slot .fl-panel { transform: translateX(-40px); opacity: 0; visibility: hidden;
   transition: transform 320ms cubic-bezier(.2, .8, .2, 1), opacity 180ms ease-in, visibility 0s 320ms; }
 .fl-toggle { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
@@ -147,3 +149,7 @@
 @media (prefers-reduced-motion: reduce) {
   .browse[data-panel], .fl-slot .fl-panel, .browse[data-closed] .fl-slot .fl-panel, .fl-toggle-ic { transition: none !important; }
 }
+
+/* A piece no longer in the shop (ProductPage GonePiece, 1 Dec 2026): what happened, then what is new. */
+.gone { padding-bottom: 44px; }
+.gone-h { font-family: var(--display); font-weight: 600; font-size: 20px; margin: 4px 0 14px; }

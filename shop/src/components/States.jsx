@@ -83,8 +83,8 @@ export function Problem({ error, onRetry, shopName }) {
   }
   if (kind === 'GONE') {
     return (
-      <Say title="That is no longer in this shop" action={<Retry onRetry={onRetry} />}>
-        This item is no longer available. Explore more from the store.
+      <Say title="This piece is no longer here">
+        It has been sold or taken off the shop. Have a look at what is new instead.
       </Say>
     );
   }

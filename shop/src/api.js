@@ -64,6 +64,10 @@ async function get(path, { signal, send, method } = {}) {
 
 export const getShop = (slug, opts) => get(`/shop/${encodeURIComponent(slug)}`, opts);
 
+/** Which of these product codes are still in the shop (for "Recently viewed", kept on the phone). */
+export const stillHere = (slug, codes, opts) =>
+  get(`/shop/${encodeURIComponent(slug)}/still-here?codes=${encodeURIComponent(codes.join(','))}`, opts).then(d => d?.codes ?? []);
+
 export const getProducts = (slug, query, opts) => {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(query || {})) {

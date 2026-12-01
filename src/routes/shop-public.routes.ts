@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { onlineShop, shopCheckout, shopOtp, shopTryOn, shopAddresses, shopInterest, shopAccount, OnlineShopRuleError } from '../services/online-shop';
 import * as onlinePayments from '../services/payments/online-payment.service';
 import { prisma } from '../lib/prisma';
+import { ELIGIBLE_PRODUCT } from '../services/storefront-catalogue.service';
 import * as shopViews from '../services/shop-views';
 import { NumberNeededError } from '../services/shopper-tryon/who.service';
 import * as reelLinks from '../services/reel-links';
@@ -308,6 +309,23 @@ router.get('/:slug/products', async (req: Request, res: Response) => {
 });
 
 /** One product's page. */
+/*
+ * Which of these pieces are still in the shop (1 Dec 2026). "Recently viewed" lives on the shopper's phone; a piece
+ * binned, archived or taken off the shop since kept showing there and led to "no longer here". The phone asks with its
+ * list and keeps only what comes back. Up to 24 codes, the shop's own selling rule, nothing but codes in the answer.
+ */
+router.get('/:slug/still-here', async (req: Request, res: Response) => {
+  const shop = await onlineShop.publicShop(req.params.slug);
+  if (shop.state !== 'OPEN') return notOpen(res, shop.state, (shop as { name?: string }).name);
+  const codes = (typeof req.query.codes === 'string' ? req.query.codes : '').split(',').map(c => c.trim()).filter(Boolean).slice(0, 24);
+  if (!codes.length) return res.json({ success: true, data: { codes: [] } });
+  const found = await prisma.product.findMany({
+    where: { ...ELIGIBLE_PRODUCT, clientId: (shop as { clientId: string }).clientId, productCode: { in: codes } },
+    select: { productCode: true }
+  });
+  res.json({ success: true, data: { codes: found.map(f => f.productCode) } });
+});
+
 router.get('/:slug/products/:productCode', async (req: Request, res: Response) => {
   const shop = await onlineShop.publicShop(req.params.slug);
   if (shop.state !== 'OPEN') return notOpen(res, shop.state, (shop as { name?: string }).name);

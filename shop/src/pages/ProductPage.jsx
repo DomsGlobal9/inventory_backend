@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { getProduct, money, askOnWhatsApp, shareThis , offerWords, markSeen } from '../api';
+import { getProduct, getProducts, money, askOnWhatsApp, shareThis , offerWords, markSeen } from '../api';
 import LengthPicker from '../components/LengthPicker';
 import { isMetre, cutOf, toCut, perMetre, lengthText } from '../units';
 import DeliveryCheck from '../components/DeliveryCheck';
@@ -12,7 +12,8 @@ import { Problem, Say } from '../components/States';
    file reader and a whole sheet with it. */
 const TryOn = lazy(() => import('../components/TryOn'));
 import { Ticked } from '../components/Motion';
-import MoreToExplore from '../components/MoreToExplore';
+import MoreToExplore, { forgetSeen } from '../components/MoreToExplore';
+import Tile from '../components/Tile';
 import Reviews, { Stars } from '../components/Reviews';
 import Heart from '../components/Heart';
 import Banners, { placed } from '../components/Banners';
@@ -422,6 +423,36 @@ function Gallery({ photos, title, product = null, actions = null }) {
   );
 }
 
+/** A piece that is no longer in the shop (an old link, a sold saree): what happened, and what is new instead. */
+function GonePiece({ slug, shop, code }) {
+  const [fresh, setFresh] = useState(null);
+  // Gone: off this phone's "Recently viewed" too, so it is not offered again.
+  useEffect(() => { if (code) forgetSeen(slug, [code]); }, [slug, code]);
+  useEffect(() => {
+    const ac = new AbortController();
+    getProducts(slug, { sort: 'NEW', limit: 8 }, { signal: ac.signal })
+      .then(d => setFresh(d?.products ?? []))
+      .catch(e => { if (e?.name !== 'AbortError') setFresh([]); });
+    return () => ac.abort();
+  }, [slug]);
+  return (
+    <div className="gone">
+      <Say title="This piece is no longer here"
+        action={<Link className="go quiet" style={{ flex: '0 0 auto' }} to={`/${slug}`}>See everything in {shop?.name || 'the shop'}</Link>}>
+        It has been sold or taken off the shop. Have a look at what is new instead.
+      </Say>
+      {fresh === null ? (
+        <div className="grid">{Array.from({ length: 4 }, (_, i) => <div key={i} className="tile"><div className="shot bone" style={{ aspectRatio: '3 / 4' }} /></div>)}</div>
+      ) : fresh.length ? (
+        <>
+          <h2 className="gone-h">New in the shop</h2>
+          <div className="grid">{fresh.map((x, i) => <div key={x.productCode} className="fl-in" style={{ '--i': i }}><Tile slug={slug} p={x} /></div>)}</div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 export default function ProductPage({ slug, shop }) {
   const [rated, setRated] = useState(null);   // the reviews' average, for the line under the title
   const { code } = useParams();
@@ -531,6 +562,8 @@ export default function ProductPage({ slug, shop }) {
   }
 
   if (state.error) {
+    // Gone (sold, or binned in Inventory) is not a fault: say so, and show what is new, so the link still leads somewhere.
+    if (state.error.kind === 'GONE') return <GonePiece slug={slug} shop={shop} code={code} />;
     return (
       <>
         <Problem error={state.error} shopName={shop?.name} onRetry={() => setNonce(n => n + 1)} />
