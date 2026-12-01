@@ -1,5 +1,6 @@
 import { getShopSettings } from '../lib/clientSettings';
 import { literal } from '../utils/likeText';
+import { whereFor, type Chosen } from './online-shop/filters';
 import { prisma } from '../lib/prisma';
 import { Prisma } from '@prisma/client';
 
@@ -525,7 +526,9 @@ export class StorefrontCatalogueService {
    * they are paging is filtered and sorted by their own choices, not by a changing clock.
    */
   async browseProducts(scope: CatalogueScope, opts: {
-    q?: string; category?: string; fabric?: string; craft?: string; dressType?: string;
+    q?: string; category?: string;
+    /** Several choices per group, each group must hold (services/online-shop/filters.ts). */
+    chosen?: Chosen;
     minPrice?: number; maxPrice?: number;
     sort?: 'NEW' | 'PRICE_LOW' | 'PRICE_HIGH' | 'NAME';
     page?: number; limit?: number;
@@ -558,12 +561,10 @@ export class StorefrontCatalogueService {
       clientId: scope.clientId,
       ...ELIGIBLE_PRODUCT, // the online shop's list: fabric sells there (PLAN-fabrics 4.5)
       ...(opts.category ? { category: opts.category as never } : {}),
-      ...(opts.fabric ? { fabric: { equals: literal(opts.fabric), mode: 'insensitive' } } : {}),
-      ...(opts.craft ? { craft: { equals: literal(opts.craft), mode: 'insensitive' } } : {}),
-      ...(opts.dressType ? { dressType: { equals: literal(opts.dressType), mode: 'insensitive' } } : {}),
       // Each is its own AND entry: spread into one object, a second OR replaced the first, and a price
       // filter was ignored whenever the shopper had also typed a search (Nov 2026).
       AND: [
+        ...whereFor(opts.chosen ?? {}),
         // A first cut so the pages are full; the exact rule (`sellable`) is still applied per product by
         // the caller, so this must never drop something sellable: switched off at one store is still
         // sellable at another. (A service keeps no stock and is not sold online: forShopper.)

@@ -2,6 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';
+import './filters.css';   // the side filters and their sheet (1 Dec 2026)
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

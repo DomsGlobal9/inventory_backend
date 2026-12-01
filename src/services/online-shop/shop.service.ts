@@ -29,6 +29,7 @@ import { canVerify } from './otp';
 import { paymentAccounts } from '../payments/account.service';
 import { alsoBoughtCodes } from '../also-bought';
 import { fabricSettings } from '../fabrics';
+import { countsFor, type Chosen } from './filters';
 
 export { OnlineShopRuleError };
 
@@ -435,7 +436,7 @@ export async function publicShop(slugRaw: unknown): Promise<
     // Sent with the shop itself rather than fetched separately: the nav and the filter rail are
     // part of the page's furniture, and a second round trip for them shows an empty nav first.
     facetsFor(shop.clientId, { locationIds: shop.locationIds, hideOutOfStock: shop.hideOutOfStock })
-      .catch(() => ({ categories: [], dressTypes: [], fabrics: [], crafts: [], brands: [], price: null, total: 0 })),
+      .catch(() => ({ categories: [], dressTypes: [], fabrics: [], crafts: [], brands: [], weaves: [], patterns: [], occasions: [], colours: [], price: null, total: 0 })),
     // Whether the shop's own WhatsApp is linked. Remembered for a minute inside canVerify, so this
     // is not a call to another service on every page load.
     canVerify(shop.clientId).catch(() => false),
@@ -604,16 +605,30 @@ function withOffers(product: any, offers: PublicOffer[]) {
 export async function publicProducts(
   shop: { clientId: string; locationIds: string[]; hideOutOfStock: boolean; allPhotos?: boolean; showFewLeft?: boolean },
   opts: {
-    q?: string; category?: string; fabric?: string; craft?: string; dressType?: string;
+    q?: string; category?: string;
+    /** Several choices per group (services/online-shop/filters.ts). */
+    chosen?: Chosen;
+    /** One value each, as callers wrote it before the lists: folded into `chosen`. */
+    fabric?: string; craft?: string; dressType?: string;
     minPrice?: number; maxPrice?: number; sort?: string; page?: number; limit?: number;
+    /** The live counts beside every choice (the side filters ask for them with the first page). */
+    withCounts?: boolean;
   } = {}
 ) {
   const scope: CatalogueScope = { clientId: shop.clientId, locationIds: shop.locationIds, allPhotos: false, hideOutOfStock: shop.hideOutOfStock };
   const sort = ['NEW', 'PRICE_LOW', 'PRICE_HIGH', 'NAME'].includes(String(opts.sort))
     ? (opts.sort as 'NEW' | 'PRICE_LOW' | 'PRICE_HIGH' | 'NAME')
     : 'NEW';
+  const chosen: Chosen = { ...(opts.chosen ?? {}) };
+  for (const g of ['fabric', 'craft', 'dressType'] as const) if (opts[g] && !chosen[g]?.length) chosen[g] = [opts[g]!];
 
-  const page = await storefrontCatalogueService.browseProducts(scope, { ...opts, sort });
+  const [page, counts] = await Promise.all([
+    storefrontCatalogueService.browseProducts(scope, { q: opts.q, category: opts.category, chosen, minPrice: opts.minPrice, maxPrice: opts.maxPrice, sort, page: opts.page, limit: opts.limit }),
+    opts.withCounts
+      ? countsFor(shop.clientId, { locationIds: shop.locationIds, hideOutOfStock: shop.hideOutOfStock }, chosen,
+          { q: opts.q, category: opts.category, minPrice: opts.minPrice, maxPrice: opts.maxPrice }).catch(() => null)
+      : Promise.resolve(null)
+  ]);
 
   const offers = await windowOffers(shop);
   const oneStore = await oneStoreMax(shop.clientId, shop.locationIds, page.products.flatMap(p => p.variants.map(v => v.variantCode)));
@@ -621,7 +636,7 @@ export async function publicProducts(
     .filter(p => (shop.hideOutOfStock ? p.variants.some(v => v.sellable) : true))
     .map(p => withOffers(p, offers));
 
-  return { products, page: page.page, limit: page.limit, total: page.total, hasMore: page.hasMore };
+  return { products, page: page.page, limit: page.limit, total: page.total, hasMore: page.hasMore, ...(counts ? { counts: counts.groups } : {}) };
 }
 
 /**

@@ -6,6 +6,25 @@ import { NoMatch } from '../components/Motion';
 import Tile from '../components/Tile';
 import Banners, { placed } from '../components/Banners';
 import Picker from '../components/Picker';
+import { FilterPanel, FilterSheet, GROUPS as FILTER_GROUPS } from '../components/Filters';
+
+/** The filter groups that take several choices, kept in the address as comma lists (?fabric=Silk,Cotton). */
+const LISTS = FILTER_GROUPS.filter(g => g.key !== 'price').map(g => g.key);
+const listOf = v => (v ? v.split(',').map(x => x.trim()).filter(Boolean) : []);
+
+/** A computer wide enough for the side panel (1 Dec 2026). */
+function useWide() {
+  const q = '(min-width: 1024px)';
+  const [wide, setWide] = useState(() => !!window.matchMedia?.(q)?.matches);
+  useEffect(() => {
+    const m = window.matchMedia?.(q);
+    if (!m) return undefined;
+    const f = () => setWide(m.matches);
+    m.addEventListener?.('change', f);
+    return () => m.removeEventListener?.('change', f);
+  }, []);
+  return wide;
+}
 
 /**
  * The shop, as a customer sees it after tapping a link in WhatsApp.
@@ -36,7 +55,19 @@ export default function ShopHome({ slug, shop }) {
   const [params, setParams] = useSearchParams();
   const [state, setState] = useState({ loading: true, error: null, data: null });
   const [nonce, setNonce] = useState(0);
-  const [showFilters, setShowFilters] = useState(false);
+  const wide = useWide();
+  /*
+   * The panel closes and opens like the Inventory sidebar (owner, 1 Dec 2026): it slides away and the products take
+   * the room; remembered on this device. A shopper who has picked filters sees how many on the "Show filters" button.
+   */
+  const PANEL_KEY = 'scaleezy.shop.filtersOpen';
+  const [panelOpen, setPanelOpen] = useState(() => { try { return localStorage.getItem(PANEL_KEY) !== '0'; } catch { return true; } });
+  const flipPanel = () => setPanelOpen(o => {
+    try { localStorage.setItem(PANEL_KEY, o ? '0' : '1'); } catch { /* private window: just for now */ }
+    return !o;
+  });
+  // The live counts beside every choice: they come with the first page, and are kept while more pages load.
+  const [counts, setCounts] = useState(null);
 
   /*
    * Everything shown so far, and how far in we are.
@@ -55,14 +86,15 @@ export default function ShopHome({ slug, shop }) {
   const q = params.get('q') ?? '';
   const sort = params.get('sort') ?? 'NEW';
   const category = params.get('category') ?? '';
-  const fabric = params.get('fabric') ?? '';
-  const craft = params.get('craft') ?? '';
-  const dressType = params.get('dressType') ?? '';
   const maxPrice = params.get('maxPrice') ?? '';
   const minPrice = params.get('minPrice') ?? '';
+  // Several choices per group, as the address holds them.
+  const lists = LISTS.map(k => params.get(k) ?? '');
+  const chosen = Object.fromEntries(LISTS.map((k, i) => [k, listOf(lists[i])]));
+  const listsKey = lists.join('|');
 
   /* Anything chosen starts the list again from the top. */
-  const filterKey = `${slug}|${q}|${sort}|${category}|${fabric}|${craft}|${dressType}|${maxPrice}|${minPrice}|${nonce}`;
+  const filterKey = `${slug}|${q}|${sort}|${category}|${listsKey}|${maxPrice}|${minPrice}|${nonce}`;
   const lastFilterKey = useRef(filterKey);
 
   useEffect(() => {
@@ -82,9 +114,10 @@ export default function ShopHome({ slug, shop }) {
       setFetchingMore(true);
     }
 
-    getProducts(slug, { q, sort, category, fabric, craft, dressType, maxPrice, minPrice, page: pageToFetch, limit: 24 }, { signal: ac.signal })
+    getProducts(slug, { q, sort, category, ...Object.fromEntries(LISTS.map((k, i) => [k, lists[i]])), maxPrice, minPrice, page: pageToFetch, limit: 24 }, { signal: ac.signal })
       .then(data => {
         setState({ loading: false, error: null, data });
+        if (first && data.counts) setCounts(data.counts);
         setShown(was => {
           if (first) return data.products ?? [];
           // Guarded against a page arriving twice -- a fast scroll can ask before the last
@@ -100,7 +133,7 @@ export default function ShopHome({ slug, shop }) {
         if (first) setState({ loading: false, error: e, data: null });
       });
     return () => ac.abort();
-  }, [slug, q, sort, category, fabric, craft, dressType, maxPrice, minPrice, deeper, nonce, filterKey]);
+  }, [slug, q, sort, category, listsKey, maxPrice, minPrice, deeper, nonce, filterKey]);
 
   /*
    * The next lot, fetched before the bottom is reached.
@@ -136,95 +169,87 @@ export default function ShopHome({ slug, shop }) {
   // The shop's own catalogue, not this page of it.
   const facets = shop?.facets ?? { fabrics: [], crafts: [], dressTypes: [], price: null };
   const total = state.data?.total ?? 0;
-  const chosen = [q && ['q', `“${q}”`], category && ['category', category], fabric && ['fabric', fabric],
-    craft && ['craft', craft],
-    dressType && ['dressType', dressType], maxPrice && ['maxPrice', `up to ${money(maxPrice)}`],
-    minPrice && ['minPrice', `${money(minPrice)} and up`]].filter(Boolean);
 
-  /* Round figures a shopper actually thinks in, from the shop's own range. */
-  const bands = facets.price
-    ? [0.25, 0.5, 0.75].map(f => Math.round((facets.price.min + (facets.price.max - facets.price.min) * f) / 500) * 500)
-      .filter((v, i, a) => v > facets.price.min && a.indexOf(v) === i)
-    : [];
+  /** One choice in or out of its group. */
+  const toggle = (key, value) => {
+    const now = chosen[key] ?? [];
+    const on = now.some(v => v.toLowerCase() === String(value).toLowerCase());
+    setParam(key, (on ? now.filter(v => v.toLowerCase() !== String(value).toLowerCase()) : [...now, value]).join(','));
+  };
+  const setPrice = (lo, hi) => {
+    const next = new URLSearchParams(params);
+    if (lo) next.set('minPrice', lo); else next.delete('minPrice');
+    if (hi) next.set('maxPrice', hi); else next.delete('maxPrice');
+    next.delete('page');
+    setParams(next, { replace: true });
+  };
+  const clearFilters = () => {
+    const next = new URLSearchParams(params);
+    for (const k of [...LISTS, 'minPrice', 'maxPrice']) next.delete(k);
+    next.delete('page');
+    setParams(next);
+  };
+  // The chips above the products: one per choice, each with its own cross.
+  const label = k => FILTER_GROUPS.find(g => g.key === k)?.label ?? k;
+  const chips = [
+    q && { id: 'q', text: `“${q}”`, off: () => setParam('q', '') },
+    category && { id: 'category', text: category.charAt(0) + category.slice(1).toLowerCase(), off: () => setParam('category', '') },
+    ...LISTS.flatMap(k => chosen[k].map(v => ({ id: `${k}:${v}`, text: v, title: label(k), off: () => toggle(k, v) }))),
+    (minPrice || maxPrice) && {
+      id: 'price',
+      text: minPrice && maxPrice ? `${money(minPrice)} – ${money(maxPrice)}` : maxPrice ? `Up to ${money(maxPrice)}` : `${money(minPrice)} and up`,
+      off: () => setPrice('', '')
+    }
+  ].filter(Boolean);
+  const filterCount = LISTS.reduce((a, k) => a + chosen[k].length, 0) + (minPrice || maxPrice ? 1 : 0);
+  const filterProps = { facets, counts, chosen, minPrice, maxPrice, total, onToggle: toggle, onPrice: setPrice, onClear: clearFilters };
+
+  const railBar = (
+    <div className="rail" data-wide={wide ? 'true' : undefined}>
+          {!wide ? <FilterSheet {...filterProps} /> : null}
+          {/*
+            The sort. Ours down to the list it opens -- see Picker, and the note in it about why a
+            native <select> could not be made to match the pills it sits beside.
+          */}
+          <Picker
+            value={sort}
+            options={SORTS}
+            onChange={v => setParam('sort', v)}
+            label="Order them by"
+          />
+          {!wide ? facets.dressTypes.filter(d => String(d.value ?? '').trim()).slice(0, 6).map(d => {
+            const on = chosen.dressType.some(v => v.toLowerCase() === d.value.toLowerCase());
+            return <button key={d.value} type="button" className="pill" aria-pressed={on} onClick={() => toggle('dressType', d.value)}>{d.value}</button>;
+          }) : null}
+          {wide ? <span className="fl-total"><b>{total}</b> {total === 1 ? 'piece' : 'pieces'}</span> : null}
+          {wide ? (
+            <button type="button" className="fl-toggle" onClick={flipPanel} aria-expanded={panelOpen} aria-controls="shop-filters">
+              <svg className="fl-toggle-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /><path d="m15 10-2 2 2 2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {panelOpen ? 'Hide filters' : 'Show filters'}
+              {!panelOpen && filterCount ? <span className="fl-pillbadge">{filterCount}</span> : null}
+            </button>
+          ) : null}
+        </div>
+  );
 
   return (
     <>
-      <div className="rail">
-        <button type="button" className="pill" aria-pressed={showFilters} onClick={() => setShowFilters(s => !s)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path d="M3 6h18M7 12h10M10 18h4" strokeLinecap="round" />
-          </svg>
-          Filter{chosen.length ? ` (${chosen.length})` : ''}
-        </button>
-        {/*
-          The sort. Ours down to the list it opens -- see Picker, and the note in it about why a
-          native <select> could not be made to match the pills it sits beside.
-        */}
-        <Picker
-          value={sort}
-          options={SORTS}
-          onChange={v => setParam('sort', v)}
-          label="Order them by"
-        />
-        {facets.dressTypes.filter(d => String(d.value ?? '').trim()).slice(0, 6).map(d => (
-          <button key={d.value} type="button" className="pill" aria-pressed={dressType === d.value}
-            onClick={() => setParam('dressType', dressType === d.value ? '' : d.value)}>{d.value}</button>
-        ))}
-      </div>
-
-      {showFilters && (
-        <div className="filters">
-          {facets.fabrics.length > 1 && (
-            <div className="group">
-              <h3>Fabric</h3>
-              <div className="opts">
-                {facets.fabrics.map(f => (
-                  <button key={f.value} type="button" className="opt" aria-pressed={fabric === f.value}
-                    onClick={() => setParam('fabric', fabric === f.value ? '' : f.value)}>
-                    {f.value} <em>{f.count}</em>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {/* How it was made. Next to Fabric because the two are read together -- "silk" and
-              "woven" answer different halves of the same question. Hidden when a shop has only
-              one, like every other group here: a filter with one option filters nothing. */}
-          {(facets.crafts ?? []).length > 1 && (
-            <div className="group">
-              <h3>Made</h3>
-              <div className="opts">
-                {facets.crafts.map(c => (
-                  <button key={c.value} type="button" className="opt" aria-pressed={craft === c.value}
-                    onClick={() => setParam('craft', craft === c.value ? '' : c.value)}>
-                    {c.value} <em>{c.count}</em>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {bands.length > 0 && (
-            <div className="group">
-              <h3>Price</h3>
-              <div className="opts">
-                {bands.map(b => (
-                  <button key={b} type="button" className="opt" aria-pressed={String(b) === maxPrice}
-                    onClick={() => setParam('maxPrice', String(b) === maxPrice ? '' : String(b))}>
-                    Under {money(b)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {chosen.length > 0 && (
-        <div className="chosen">
-          {chosen.map(([key, label]) => (
-            <button key={key} type="button" onClick={() => setParam(key, '')}>{label} ✕</button>
+      {!wide ? railBar : null}
+      <div className="browse" data-panel={wide ? 'true' : undefined} data-closed={wide && !panelOpen ? 'true' : undefined}>
+      {wide ? <div className="fl-slot" id="shop-filters" ref={el => { if (el) el.inert = !panelOpen; }}><FilterPanel {...filterProps} /></div> : null}
+      <div className="browse-main">
+      {wide ? railBar : null}
+      {chips.length > 0 && (
+        <div className="chosen fl-chips">
+          {chips.map(c => (
+            <button key={c.id} type="button" onClick={c.off} aria-label={`Remove ${c.title ? `${c.title}: ` : ''}${c.text}`}>
+              {c.text}
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" strokeLinecap="round" /></svg>
+            </button>
           ))}
-          <button type="button" className="all" onClick={() => setParams(new URLSearchParams())}>Clear all</button>
+          {chips.length > 1 ? <button type="button" className="all" onClick={() => setParams(new URLSearchParams())}>Clear all</button> : null}
         </div>
       )}
 
@@ -233,7 +258,7 @@ export default function ShopHome({ slug, shop }) {
 
       {state.data && !state.error ? (
         total === 0 ? (
-          chosen.length ? (
+          chips.length ? (
             <Say title="Nothing matched that" art={<NoMatch />}
               action={<button className="go quiet" style={{ flex: '0 0 auto' }} onClick={() => setParams(new URLSearchParams())}>Show all</button>}>
               Try a shorter word, or have a look at everything {shop?.name || 'the shop'} has.
@@ -249,14 +274,17 @@ export default function ShopHome({ slug, shop }) {
                 at a shopper reads like a warehouse, not a shop. */}
             {/* Banners placed "between the products" sit after the first row or two, on the plain home
                 page only: inside a search or filtered results they would interrupt what was asked for. */}
-            {middle.length > 0 && !chosen.length && shown.length > SPLIT_AT ? (
+            {middle.length > 0 && !chips.length && shown.length > SPLIT_AT ? (
               <>
                 <div className="grid">{shown.slice(0, SPLIT_AT).map(p => <Tile key={p.productCode} slug={slug} p={p} />)}</div>
                 <Banners slug={slug} banners={middle} inline label="Offers" />
               </>
             ) : null}
-            <div className="grid">
-              {(middle.length > 0 && !chosen.length && shown.length > SPLIT_AT ? shown.slice(SPLIT_AT) : shown).map(p => <Tile key={p.productCode} slug={slug} p={p} />)}
+            {/* Re-made when the choices change, so the new set comes in as one gentle wave (styles: .browse .grid). */}
+            <div className="grid" key={filterKey}>
+              {(middle.length > 0 && !chips.length && shown.length > SPLIT_AT ? shown.slice(SPLIT_AT) : shown).map((p, i) => (
+                <div className="fl-in" key={p.productCode} style={{ '--i': Math.min(i % 24, 11) }}><Tile slug={slug} p={p} /></div>
+              ))}
               {/* The shape of the next lot, while it is on its way. */}
               {fetchingMore ? Array.from({ length: 4 }, (_, i) => (
                 <div key={`more-${i}`} className="tile">
@@ -278,6 +306,8 @@ export default function ShopHome({ slug, shop }) {
           </>
         )
       ) : null}
+      </div>
+      </div>
     </>
   );
 }

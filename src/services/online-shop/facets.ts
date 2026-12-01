@@ -1,5 +1,6 @@
 import { prisma } from '../../lib/prisma';
 import { ELIGIBLE_PRODUCT } from '../storefront-catalogue.service';
+import { forgetFilterIndex } from './filters';
 
 /**
  * What this shop actually sells, read from the shop's own catalogue.
@@ -24,6 +25,11 @@ export type Facets = {
   /** Woven, block printed, embroidered -- how the pieces were made. */
   crafts: { value: string; count: number }[];
   brands: { value: string; count: number }[];
+  /** From "More about it" and the colour rows (1 Dec 2026, the side filters). Colour carries its swatch. */
+  weaves: { value: string; count: number }[];
+  patterns: { value: string; count: number }[];
+  occasions: { value: string; count: number }[];
+  colours: { value: string; count: number; hex: string | null }[];
   price: { min: number; max: number } | null;
   total: number;
 };
@@ -83,7 +89,7 @@ export async function facetsFor(
     };
   }
 
-  const [byCategory, byDressType, byFabric, byCraft, byBrand, span, total] = await Promise.all([
+  const [byCategory, byDressType, byFabric, byCraft, byBrand, span, total, byWeave, byPattern, details] = await Promise.all([
     prisma.product.groupBy({ by: ['category'], where, _count: { _all: true } }),
     prisma.product.groupBy({ by: ['dressType'], where: { ...where, dressType: { not: null } }, _count: { _all: true } }),
     prisma.product.groupBy({ by: ['fabric'], where: { ...where, fabric: { not: null } }, _count: { _all: true } }),
@@ -100,8 +106,27 @@ export async function facetsFor(
       _min: { sellingPrice: true },
       _max: { sellingPrice: true }
     }),
-    prisma.product.count({ where })
+    prisma.product.count({ where }),
+    prisma.product.groupBy({ by: ['weave'], where: { ...where, weave: { not: null } }, _count: { _all: true } }),
+    prisma.product.groupBy({ by: ['pattern'], where: { ...where, pattern: { not: null } }, _count: { _all: true } }),
+    // Occasions are a list per product and colours live on its colour rows: counted per PRODUCT here.
+    prisma.product.findMany({ where, select: { occasions: true, soldBy: true, basePrice: true, variants: { select: { colorName: true, hexCode: true, sellingPrice: true } } } })
   ]);
+  const occasionCount = new Map<string, number>();
+  const colourCount = new Map<string, { value: string; count: number; hex: string | null }>();
+  for (const p of details) {
+    for (const o of new Set((p.occasions ?? []).map(x => x.trim()).filter(Boolean))) occasionCount.set(o, (occasionCount.get(o) ?? 0) + 1);
+    const seen = new Set<string>();
+    for (const v of p.variants) {
+      const name = (v.colorName ?? '').trim();
+      const k = name.toLowerCase();
+      if (!name || seen.has(k)) continue;
+      seen.add(k);
+      const was = colourCount.get(k);
+      const hex = /^#?[0-9a-f]{6}$/i.test(v.hexCode ?? '') ? `#${String(v.hexCode).replace('#', '')}` : null;
+      colourCount.set(k, { value: was?.value ?? name, count: (was?.count ?? 0) + 1, hex: was?.hex ?? hex });
+    }
+  }
 
   /*
    * ...and the products' own prices, which the comment above always promised and the code never
@@ -115,8 +140,22 @@ export async function facetsFor(
     _min: { basePrice: true },
     _max: { basePrice: true }
   });
-  const lows = [span._min.sellingPrice, base._min.basePrice].filter(v => v != null).map(Number);
-  const highs = [span._max.sellingPrice, base._max.basePrice].filter(v => v != null).map(Number);
+  /*
+   * The price a shopper READS, per metre for cloth (1 Dec 2026): cloth is stored per cm, so a Rs 450/m piece made
+   * the range start at Rs 4.50 -> "Rs 0" on the slider. Same rule as the filter itself (filters.ts).
+   */
+  const shown: number[] = [];
+  for (const p of details) {
+    const f = p.soldBy === 'METRE' ? 100 : p.soldBy === 'KILOGRAM' ? 1000 : 1;
+    const base = Number(p.basePrice);
+    for (const v of p.variants.length ? p.variants : [{ sellingPrice: null }]) {
+      const x = (v.sellingPrice != null ? Number(v.sellingPrice) : base) * f;
+      if (x > 0) shown.push(x);
+    }
+  }
+  void span; void base;
+  const lows = shown.length ? [Math.min(...shown)] : [];
+  const highs = shown.length ? [Math.max(...shown)] : [];
 
   const value: Facets = {
     categories: rank(byCategory.map(r => ({ value: String(r.category), count: r._count._all })))
@@ -125,6 +164,10 @@ export async function facetsFor(
     fabrics: rank(byFabric.map(r => ({ value: String(r.fabric), count: r._count._all }))),
     crafts: rank(byCraft.map(r => ({ value: String(r.craft), count: r._count._all }))),
     brands: rank(byBrand.map(r => ({ value: String(r.brand), count: r._count._all }))),
+    weaves: rank(byWeave.map(r => ({ value: String(r.weave), count: r._count._all }))),
+    patterns: rank(byPattern.map(r => ({ value: String(r.pattern), count: r._count._all }))),
+    occasions: rank([...occasionCount].map(([value, count]) => ({ value, count }))),
+    colours: rank([...colourCount.values()].map(c => ({ value: c.value, count: c.count }))).map(r => ({ ...r, hex: colourCount.get(r.value.toLowerCase())?.hex ?? null })),
     price: !lows.length || !highs.length
       ? null
       : {
@@ -143,4 +186,5 @@ export async function facetsFor(
 /** Called when a shop's catalogue changes under it, so the nav is not a minute stale. */
 export function forgetFacets(clientId: string) {
   for (const key of cache.keys()) if (key.startsWith(`${clientId}|`)) cache.delete(key);
+  forgetFilterIndex(clientId);
 }
