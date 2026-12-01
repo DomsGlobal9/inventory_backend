@@ -673,7 +673,12 @@ function Rising({ n }) {
 }
 
 function ProfileView({ slug, shop, me, said, done, asking, setAsking, ending, out, outOthers }) {
-  const firstName = (me.name ? String(me.name).trim().split(/\s+/)[0] : null);
+  /*
+   * "App style" (owner chose it, 1 Dec 2026, after the first redesign looked poor on a phone): a coloured card with
+   * who you are, four big tiles to where you are going, the latest order and where it is, then a short list.
+   */
+  const name = me.name ? String(me.name).trim().split(/\s+/)[0] : null;
+  const initial = (me.name || 'You').trim().charAt(0).toUpperCase();
   const digits = String(shop?.whatsapp || '').replace(/\D/g, '');
   const waChatLink = digits.length >= 10
     ? `https://wa.me/${digits}?text=${encodeURIComponent(`Hi ${shop?.name || ''}, I have a question about my order.`)}`
@@ -684,123 +689,89 @@ function ProfileView({ slug, shop, me, said, done, asking, setAsking, ending, ou
   const latest = me.orders?.[0] ?? null;
   const step = latest ? stepOf(latest.state) : 0;
   const wish = shop?.wishlist === false ? null : (me.hearts ?? []);
-  const saved = (wish ?? []).slice(0, 6);
-  const priceOf = (h) => (h.price == null ? '' : isMeasured(h.soldBy) ? `${money(shownPrice(h.price, h.soldBy))}${perWord(h.soldBy)}` : money(h.price));
+  const nOrders = me.orders.length, nAddr = me.addresses.length;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-  const menu = [
-    { to: `/${slug}/account`, label: 'Overview', here: true },
-    { to: `/${slug}/orders`, label: 'Orders', n: me.orders.length },
-    ...(wish ? [{ to: `/${slug}/wishlist`, label: 'Wishlist', n: wish.length }] : []),
-    { to: `/${slug}/addresses`, label: 'Addresses', n: me.addresses.length }
+  const tiles = [
+    { key: 'orders', to: `/${slug}/orders`, icon: ICONS.orders, title: 'Orders', sub: nOrders ? plural(nOrders, 'order', 'orders') : 'None yet', n: nOrders },
+    ...(wish ? [{ key: 'wish', to: `/${slug}/wishlist`, icon: ICONS.heart, title: 'Wishlist', sub: wish.length ? `${wish.length} saved` : 'Tap ♡ to save', n: wish.length }] : []),
+    { key: 'addr', to: `/${slug}/addresses`, icon: ICONS.pin, title: 'Addresses', sub: defaultAddr ? (defaultAddr.label || `${nAddr} saved`) : 'Add one', n: nAddr },
+    ...(waChatLink ? [{ key: 'help', href: waChatLink, icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={WA} /></svg>, title: 'Help', sub: 'Chat on WhatsApp' }] : [])
   ];
 
   return (
-    <div className="account acc2">
-      <aside className="acc2-side">
-        <div className="acc2-hello acc2-rise" style={{ '--i': 0 }}>
-          <h1>{firstName ? <>Hello, <span className="acc2-name">{firstName}</span></> : <span className="acc2-name">Hello</span>}</h1>
-          <p>{shownPhone(me.phone)} <span className="acc2-ok" title="Signed in with WhatsApp">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="#25D366" aria-hidden="true"><path d={WA} /></svg>verified</span></p>
-          {(me.points !== null || me.storeCredit !== null) ? (
-            <p className="acc2-points">
-              {me.points !== null ? <><b><Rising n={Number(me.points)} /></b> points</> : <><b>{money(me.storeCredit)}</b> store credit</>} to use at checkout
-            </p>
-          ) : null}
+    <div className="account acc3">
+      <section className="acc3-me acc3-in" style={{ '--i': 0 }}>
+        <span className="acc3-avatar" aria-hidden="true">{initial}</span>
+        <div className="acc3-who">
+          <h1>{name ? `Hello, ${name}` : 'Your account'}</h1>
+          <p>{shownPhone(me.phone)}<span className="acc3-ok"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={WA} /></svg>Verified</span></p>
         </div>
-        <nav className="acc2-nav acc2-rise" style={{ '--i': 1 }} aria-label="Your account">
-          {menu.map(m => (
-            <Link key={m.label} to={m.to} className="acc2-link" aria-current={m.here ? 'page' : undefined}>
-              <span>{m.label}</span>{m.n ? <em><Rising n={m.n} /></em> : null}
-            </Link>
-          ))}
-          <button type="button" className="acc2-link acc2-out" onClick={() => out(false)}>Sign out</button>
-        </nav>
-      </aside>
-
-      <div className="acc2-main">
-        {said ? <p className="refused" role="alert">{said}</p> : null}
-        {done ? <p className="said" role="status">{done}</p> : null}
-        {asking ? <OthersOut count={me.devices - 1} busy={ending} onCancel={() => setAsking(false)} onConfirm={outOthers} /> : null}
-
-        <section className="acc2-sec acc2-rise" style={{ '--i': 1 }}>
-          <div className="acc2-h"><h2>{latest ? 'Your latest order' : 'Orders'}</h2>
-            {me.orders.length > 1 ? <Link to={`/${slug}/orders`}>All {me.orders.length} orders</Link> : null}</div>
-          {latest ? (
-            <Link to={`/${slug}/order/${latest.token}`} className="acc2-order">
-              <span className="acc2-thumb">{latest.firstImage ? <img src={sized(latest.firstImage, 240)} alt="" onError={orWhole(latest.firstImage)} /> : null}</span>
-              <span className="acc2-ordtext">
-                <b>{latest.firstTitle || 'Your order'}{latest.pieces > 1 ? <small> and {latest.pieces - 1} more</small> : null}</b>
-                <small>{latest.orderNumber} · {dayOf(latest.placedAt)} · {money(latest.total)}</small>
-                {latest.state === 'CANCELLED' || latest.state === 'TROUBLE' ? (
-                  <span className="acc2-state" data-tone={latest.state === 'CANCELLED' ? 'off' : 'warn'}>{stateWords(latest.state)}</span>
-                ) : (
-                  <>
-                    <span className="acc2-steps" aria-label={`${stateWords(latest.state)}: step ${step} of 4`}>
-                      {STEPS.map((w, i) => <i key={w} data-done={i < step} style={{ '--i': i }} />)}
-                    </span>
-                    <span className="acc2-stepwords" aria-hidden="true">{STEPS.map((w, i) => <span key={w} data-on={i === step - 1}>{w}</span>)}</span>
-                  </>
-                )}
-              </span>
-              <span className="acc2-go" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 6 6 6-6 6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-              </span>
-            </Link>
-          ) : (
-            <p className="acc2-empty">Nothing ordered yet. When you order, you can follow it here from any phone. <Link to={`/${slug}`}>Have a look around</Link></p>
-          )}
-        </section>
-
-        {wish ? (
-          <section className="acc2-sec acc2-rise" style={{ '--i': 2 }}>
-            <div className="acc2-h"><h2>Saved for later</h2>{wish.length > saved.length ? <Link to={`/${slug}/wishlist`}>All {wish.length}</Link> : wish.length ? <Link to={`/${slug}/wishlist`}>Open wishlist</Link> : null}</div>
-            {saved.length ? (
-              <div className="acc2-saved">
-                {saved.map((h, i) => (
-                  <Link key={`${h.productCode}-${h.variantCode ?? ''}`} to={`/${slug}/p/${h.productCode}`} className="acc2-piece" style={{ '--i': i }}>
-                    <span className="acc2-pic">{h.imageUrl ? <img src={sized(h.imageUrl, 320)} alt="" loading="lazy" onError={orWhole(h.imageUrl)} /> : null}
-                      {!h.available ? <em>Sold out</em> : null}</span>
-                    <span className="acc2-ptitle">{h.title}</span>
-                    <span className="acc2-price">{priceOf(h)}</span>
-                  </Link>
-                ))}
-              </div>
-            ) : (
-              <p className="acc2-empty">Tap the heart on any piece and it waits for you here.</p>
-            )}
-          </section>
+        {(me.points !== null || me.storeCredit !== null) ? (
+          <div className="acc3-points">
+            <b>{me.points !== null ? <Rising n={Number(me.points)} /> : money(me.storeCredit)}</b>
+            <small>{me.points !== null ? 'points' : 'store credit'}</small>
+          </div>
         ) : null}
+      </section>
 
-        <div className="acc2-two acc2-rise" style={{ '--i': 3 }}>
-          <section className="acc2-sec">
-            <div className="acc2-h"><h2>Deliver to</h2><Link to={`/${slug}/addresses`}>{defaultAddr ? 'Change' : 'Add one'}</Link></div>
-            {defaultAddr ? (
-              <address className="acc2-addr">
-                {defaultAddr.name ? <b>{defaultAddr.name}{defaultAddr.label ? <small> · {defaultAddr.label}</small> : null}</b> : null}
-                <span>{defaultAddr.line}</span>
-                <small>PIN {defaultAddr.pincode}{defaultAddr.phone ? ` · ${shownPhone(defaultAddr.phone)}` : ''}</small>
-              </address>
-            ) : <p className="acc2-empty">Save an address once and checkout fills it in for you.</p>}
-          </section>
-          <section className="acc2-sec">
-            <div className="acc2-h"><h2>Questions about an order?</h2></div>
-            <p className="acc2-help">Message {shop?.name || 'the shop'} on WhatsApp: sizes, fabrics, where a parcel is, returns.</p>
-            <div className="acc2-helpbtns">
-              {waChatLink ? (
-                <a href={waChatLink} target="_blank" rel="noopener noreferrer" className="acc2-wa">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={WA} /></svg>Message the shop
-                </a>
-              ) : null}
-              {gmailUrl ? <a href={gmailUrl} target="_blank" rel="noopener noreferrer" className="acc2-mail">Email</a> : null}
-            </div>
-          </section>
+      {said ? <p className="refused" role="alert">{said}</p> : null}
+      {done ? <p className="said" role="status">{done}</p> : null}
+      {asking ? <OthersOut count={me.devices - 1} busy={ending} onCancel={() => setAsking(false)} onConfirm={outOthers} /> : null}
+
+      <nav className="acc3-tiles" aria-label="Your account">
+        {tiles.map((t, i) => {
+          const inner = (
+            <>
+              <span className="acc3-ic" data-k={t.key}>{t.icon}</span>
+              <b>{t.title}</b>
+              <small>{t.sub}</small>
+              {t.n ? <em className="acc3-n"><Rising n={t.n} /></em> : null}
+            </>
+          );
+          return t.href
+            ? <a key={t.key} href={t.href} target="_blank" rel="noopener noreferrer" className="acc3-tile acc3-in" style={{ '--i': i + 1 }}>{inner}</a>
+            : <Link key={t.key} to={t.to} className="acc3-tile acc3-in" style={{ '--i': i + 1 }}>{inner}</Link>;
+        })}
+      </nav>
+
+      {latest ? (
+        <Link to={`/${slug}/order/${latest.token}`} className="acc3-order acc3-in" style={{ '--i': 5 }}>
+          <span className="acc3-thumb">{latest.firstImage ? <img src={sized(latest.firstImage, 240)} alt="" onError={orWhole(latest.firstImage)} /> : ICONS.orders}</span>
+          <span className="acc3-otext">
+            <small className="acc3-olabel">Latest order · {dayOf(latest.placedAt)}</small>
+            <b>{latest.firstTitle || 'Your order'}{latest.pieces > 1 ? <span> +{latest.pieces - 1} more</span> : null}</b>
+            {latest.state === 'CANCELLED' || latest.state === 'TROUBLE' ? (
+              <span className="acc3-state" data-tone={latest.state === 'CANCELLED' ? 'off' : 'warn'}>{stateWords(latest.state)}</span>
+            ) : (
+              <>
+                <span className="acc3-word">{stateWords(latest.state)}</span>
+                <span className="acc3-steps" aria-label={`${stateWords(latest.state)}: step ${step} of 4`}>
+                  {STEPS.map((w, i) => <i key={w} data-done={i < step} style={{ '--i': i }} />)}
+                </span>
+              </>
+            )}
+          </span>
+          <span className="acc3-chev" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 6 6 6-6 6" strokeLinecap="round" strokeLinejoin="round" /></svg></span>
+        </Link>
+      ) : null}
+
+      <div className="acc3-list acc3-in" style={{ '--i': 6 }}>
+        {gmailUrl ? (
+          <a href={gmailUrl} target="_blank" rel="noopener noreferrer" className="acc3-row">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2" /><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /></svg>
+            <span>Email the shop</span><span className="acc3-chev" aria-hidden="true">›</span>
+          </a>
+        ) : null}
+        <div className="acc3-row acc3-devices">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" /><path d="M12 18h.01" strokeLinecap="round" /></svg>
+          <span>Signed in on {me.devices > 1 ? `${me.devices} devices` : 'this device'}<small>WhatsApp sign-in, kept for 90 days</small></span>
+          {me.devices > 1 ? <button type="button" onClick={() => setAsking(true)}>Sign out others</button> : null}
         </div>
-
-        <p className="acc2-devices acc2-rise" style={{ '--i': 4 }}>
-          Signed in with WhatsApp on {me.devices > 1 ? `${me.devices} devices` : 'this device'}, for 90 days.
-          {me.devices > 1 ? <> <button type="button" onClick={() => setAsking(true)}>Sign out the other {me.devices === 2 ? 'one' : me.devices - 1}</button></> : null}
-          {' '}<button type="button" onClick={() => out(false)}>Sign out here</button>
-        </p>
+        <button type="button" className="acc3-row acc3-out" onClick={() => out(false)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <span>Sign out</span>
+        </button>
       </div>
     </div>
   );
