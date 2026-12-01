@@ -2415,17 +2415,15 @@ body { overflow-x: hidden; }
  * is tall (4/3 of its width = 133.33%) and as tall as the frame is wide (3/4 of its height = 75%),
  * centred, then turned. Percentages, so it works without container queries on older phones.
  */
-.swipe > figure[data-wide], .rolls button[data-wide] { position: relative; overflow: hidden; }
-.swipe > figure[data-wide] > img, .rolls button[data-wide] > img {
-  position: absolute; left: 50%; top: 50%;
-  width: 133.333%; height: 75%; max-width: none;
-  object-fit: cover;
-  transform: translate(-50%, -50%) rotate(90deg);
-}
-@media (hover: hover) and (pointer: fine) {
-  .swipe > figure[data-wide] > img { cursor: default; transition: none; }
-  .swipe > figure[data-wide][data-zoom='on'] > img { transform: translate(-50%, -50%) rotate(90deg); }
-}
+/*
+ * NO LONGER TURNED BY THE SHOP (1 Dec 2026, owner: "if we rotate here [Inventory] it also needs to rotate there").
+ * The shop used to turn every wide photo a quarter by itself, so Inventory and the shop showed the same photo two
+ * ways: a photo turned upright in Inventory looked unchanged here, and a photo meant to be wide (a blouse on a table)
+ * showed sideways with no way to fix it. Now a photo is shown exactly as it is stored, as in Inventory: a wide one
+ * whole inside the tall frame. To have it tall, the shop turns it with the turn button in Inventory.
+ */
+.swipe > figure[data-wide], .rolls button[data-wide] { position: relative; overflow: hidden; background: var(--card); }
+.swipe > figure[data-wide] > img, .rolls button[data-wide] > img { object-fit: contain; }
 
 /* ── The shop's name, whole, on a phone (29 Oct) ──────────────────────────────────────
  * The name was cut to "Sw…" beside the icons. On a phone the icons go without their words (as the big

@@ -270,8 +270,6 @@ function Gallery({ photos, title, product = null, actions = null }) {
   const zoomFollow = (e) => {
     if (e.pointerType !== 'mouse') return;
     const fig = e.currentTarget;
-    // A turned cloth photo is not zoomed: the magnifier would follow the pointer sideways.
-    if (fig.dataset.wide) return;
     const r = fig.getBoundingClientRect();
     fig.style.setProperty('--zx', `${((e.clientX - r.left) / r.width) * 100}%`);
     fig.style.setProperty('--zy', `${((e.clientY - r.top) / r.height) * 100}%`);
