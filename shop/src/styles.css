@@ -24,7 +24,10 @@
   --save: #0b8457;
   --shadow: 0 1px 2px rgba(16, 18, 24, .05), 0 8px 24px -12px rgba(16, 18, 24, .18);
   --r: 14px;
-  --max: 1180px;
+  /* Full width (1 Dec, owner: "why the shop also not in full width?"): the page uses the whole screen
+     and more products fit in a row; only the side gutter grows on big screens. */
+  --max: none;
+  --gutter: 14px;
   --bar: 58px;
 }
 
@@ -55,7 +58,8 @@ img { max-width: 100%; display: block; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; }
 
-.wrap { max-width: var(--max); margin: 0 auto; padding: 0 14px; }
+.wrap { max-width: var(--max); margin: 0 auto; padding: 0 var(--gutter); }
+@media (min-width: 1024px) { :root { --gutter: clamp(20px, 2.5vw, 48px); } }
 
 /* ── The bar that stays with you ────────────────────────────────────────────────────── */
 
@@ -305,6 +309,8 @@ a.announce:hover { text-decoration: none; }
 }
 @media (min-width: 620px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 16px; } }
 @media (min-width: 940px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1360px) { .grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 1720px) { .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 
 .tile { display: block; color: inherit; }
 .tile .shot {
@@ -1079,7 +1085,7 @@ a.announce:hover { text-decoration: none; }
   .banners {
     max-width: var(--max);
     margin: 20px auto 0;
-    padding: 0 14px;
+    padding: 0 var(--gutter);
     background: transparent;
   }
   .strip { border-radius: 16px; overflow: hidden; }
