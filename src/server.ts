@@ -8,6 +8,11 @@ import { PosQueueScheduler } from './jobs/pos-queue.scheduler';
 import { PaymentsScheduler } from './jobs/payments.scheduler';
 import { DoorWaitScheduler } from './jobs/door-wait.scheduler';
 import express from 'express'; // Restart trigger 2
+// Before any route is made: nothing a user does may stop the server (lib/crashGuard.ts, lib/heavyWork.ts).
+import { installCrashGuard } from './lib/crashGuard';
+import { tuneSharp } from './lib/heavyWork';
+installCrashGuard();
+void tuneSharp();
 import cors from 'cors';
 import { env } from './config/env';
 import { requestLogger } from './middleware/request-logger';

@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'crypto';
 import sharp from 'sharp';
+import { MAX_PIXELS } from '../../lib/imagePrep';
+import { withHeavySlot, BUSY_MESSAGE } from '../../lib/heavyWork';
 import { prisma } from '../../lib/prisma';
 import { supabase } from '../../lib/supabase';
 import { summary as orderSummary } from '../online-shop/checkout';
@@ -227,8 +229,11 @@ export async function addPhoto(clientId: string, token: unknown, codeRaw: unknow
   if (bytes.length > MAX_PHOTO_BYTES) throw rule('That photo is too large. Choose a smaller one.');
   let jpeg: Buffer;
   try {
-    jpeg = await sharp(bytes, { failOn: 'error' }).rotate().resize({ width: 1400, height: 1400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
-  } catch {
+    // A shopper's file: limitInputPixels refuses one that claims to be enormous before it is unpacked, and the
+    // slot keeps it to one picture at a time (lib/heavyWork.ts). Busy is said in words, like any refusal here.
+    jpeg = await withHeavySlot(() => sharp(bytes, { failOn: 'error', limitInputPixels: MAX_PIXELS, pages: 1 }).rotate().resize({ width: 1400, height: 1400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer());
+  } catch (e: any) {
+    if (e?.statusCode === 503) throw rule(BUSY_MESSAGE);
     throw rule('That file could not be read as a photo. Choose a JPG or PNG.');
   }
   const path = `${photoFolder(clientId, phone)}${randomUUID()}.jpg`;

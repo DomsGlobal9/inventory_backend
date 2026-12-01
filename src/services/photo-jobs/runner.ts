@@ -1,4 +1,6 @@
 import sharp from 'sharp';
+import { MAX_PIXELS } from '../../lib/imagePrep';
+import { withHeavySlot } from '../../lib/heavyWork';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { env } from '../../config/env';
@@ -88,7 +90,7 @@ async function bytesFor(image: string): Promise<Buffer> {
  */
 async function keepFirstPoseOnly(bytes: Buffer): Promise<Buffer> {
   try {
-    const meta = await sharp(bytes).metadata();
+    const meta = await sharp(bytes, { limitInputPixels: MAX_PIXELS }).metadata();
     if (!meta.width || !meta.height) return bytes;
 
     const ratio = meta.width / meta.height;
@@ -97,10 +99,10 @@ async function keepFirstPoseOnly(bytes: Buffer): Promise<Buffer> {
     const panels = Math.round(ratio / 0.75) || 1;          // ~0.75 = one full-body portrait
     if (panels <= 1) return bytes;
 
-    return await sharp(bytes)
+    return await withHeavySlot(() => sharp(bytes, { limitInputPixels: MAX_PIXELS })
       .extract({ left: 0, top: 0, width: Math.floor(meta.width / panels), height: meta.height })
       .jpeg({ quality: 85 })
-      .toBuffer();
+      .toBuffer());
   } catch {
     return bytes;   // rather the original than nothing
   }

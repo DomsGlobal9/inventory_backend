@@ -5,18 +5,10 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { supabase } from '../lib/supabase';
 import { MAX_PIXELS } from '../lib/imagePrep';
+import { heavySlot } from '../lib/heavyWork';
 
 /** A turned photo's longest side at most (see rotateImage): about three times the largest the shop shows. */
 export const TURN_MAX = 3000;
-/** One photo turn at a time in this process: each holds a decoded picture, and two at once doubled the memory. */
-let turnQueue: Promise<void> = Promise.resolve();
-function turnSlot(): Promise<() => void> {
-  let release!: () => void;
-  const mine = new Promise<void>(r => { release = r; });
-  const ready = turnQueue.then(() => release);
-  turnQueue = turnQueue.then(() => mine);
-  return ready;
-}
 
 export class ImageService {
 
@@ -267,7 +259,7 @@ export class ImageService {
      * the shop shows. And one turn at a time in this process, so two presses cannot double it.
      */
     let output: Buffer, ext: string, contentType: string;
-    const release = await turnSlot();
+    const release = await heavySlot();   // one picture job at a time in the server (lib/heavyWork.ts)
     try {
       const sharp = (await import('sharp')).default;
       const meta = await sharp(input, { limitInputPixels: MAX_PIXELS }).metadata();

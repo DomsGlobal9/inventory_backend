@@ -18,6 +18,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { erasuresAfter } from '../services/customer-erasures';
 import sharp from 'sharp';
+import { MAX_PIXELS } from '../lib/imagePrep';
+import { withHeavySlot } from '../lib/heavyWork';
 import { authenticateStorefront, onlyPos, storefrontContext } from '../middleware/storefront.middleware';
 import { quoteForTill } from '../services/pos/pos-quote.service';
 import * as holds from '../services/pos/pos-holds.service';
@@ -64,7 +66,7 @@ function printLogo(url: string): Promise<Buffer> {
   if (!made) {
     made = fetch(url)
       .then(r => { if (!r.ok) throw new Error(`logo fetch ${r.status}`); return r.arrayBuffer(); })
-      .then(b => sharp(Buffer.from(b)).resize({ width: 400, withoutEnlargement: true }).png().toBuffer());
+      .then(b => withHeavySlot(() => sharp(Buffer.from(b), { limitInputPixels: MAX_PIXELS }).resize({ width: 400, withoutEnlargement: true }).png().toBuffer()));
     printLogos.set(url, made);
     made.catch(() => printLogos.delete(url)); // a failure is not remembered: the next ask tries again
   }

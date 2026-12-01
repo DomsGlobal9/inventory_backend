@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { withHeavySlot } from './heavyWork';
 
 /**
  * Turning whatever a shopkeeper chose from their phone into a picture we are willing to publish.
@@ -88,6 +89,9 @@ const ICON_MIN_SIDE = 48;
  * instead of in a white box.
  */
 export async function prepareIcon(input: Buffer): Promise<{ png: Buffer; side: number }> {
+  return withHeavySlot(() => prepareIconNow(input));   // one picture job at a time (lib/heavyWork.ts)
+}
+async function prepareIconNow(input: Buffer): Promise<{ png: Buffer; side: number }> {
   await inspect(input, ICON_MIN_SIDE);
   try {
     const png = await sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error', pages: 1 })
@@ -107,6 +111,9 @@ export async function prepareIcon(input: Buffer): Promise<{ png: Buffer; side: n
 }
 
 export async function prepareImage(input: Buffer, limits: PrepareLimits): Promise<Prepared> {
+  return withHeavySlot(() => prepareImageNow(input, limits));   // one picture job at a time (lib/heavyWork.ts)
+}
+async function prepareImageNow(input: Buffer, limits: PrepareLimits): Promise<Prepared> {
   await inspect(input);
 
   // Smaller and smaller until it fits; a normal photo fits at the first try.
