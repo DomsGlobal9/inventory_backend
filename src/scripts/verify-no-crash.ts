@@ -18,6 +18,7 @@ import express from 'express';
 import axios, { AxiosInstance } from 'axios';
 import sharp from 'sharp';
 import zlib from 'node:zlib';
+import http from 'node:http';
 import { execSync } from 'node:child_process';
 import { installCrashGuard } from '../lib/crashGuard';
 import { errorHandler } from '../middleware/error.middleware';
@@ -84,7 +85,9 @@ async function partB() {
   if (st !== 404) { console.error('The storage stand-in on 18200 is not running (start photo-standins.mjs).'); process.exit(2); }
   if ((await health()) !== 200) { console.error(`The server at ${ROOT} is not up.`); process.exit(2); }
   const shop = await makeThrowawayShop('NoCrash');
-  const api: AxiosInstance = axios.create({ baseURL: BASE, headers: { Authorization: `Bearer ${shop.tokens.SUPER_ADMIN}`, 'x-location-id': shop.locationId }, validateStatus: () => true, timeout: 180_000 });
+  // Fresh connections: building the big test picture takes longer than the server keeps an idle connection open,
+  // and reusing one it already closed is a test-side ECONNRESET, not the server failing.
+  const api: AxiosInstance = axios.create({ httpAgent: new http.Agent({ keepAlive: false }), baseURL: BASE, headers: { Authorization: `Bearer ${shop.tokens.SUPER_ADMIN}`, 'x-location-id': shop.locationId }, validateStatus: () => true, timeout: 180_000 });
   try {
     // 1. A picture bomb: tiny file, says 20000x20000 (400 megapixels, ~1.6GB once unpacked).
     // Made the way a real one is: a small PNG whose header is rewritten to claim 20000x20000 (CRC fixed up).
