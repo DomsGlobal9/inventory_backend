@@ -1,0 +1,116 @@
+/* ── The account page (1 Dec 2026, AccountPage ProfileView): a plain menu on the left, what the shopper came for on
+   the right. Small, quiet motion: parts rise in one after another, the order's steps fill up to where it is, saved
+   pieces come in a beat apart and lift under the pointer. Nothing moves for someone who asked for less motion. ── */
+.account.acc2 { max-width: none; display: grid; grid-template-columns: 1fr; gap: 22px; padding: 22px 0 48px; }
+@media (min-width: 900px) {
+  .account.acc2 { grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start; padding-top: 34px; }
+  .acc2-side { position: sticky; top: calc(var(--bar) + 24px); }
+}
+
+.acc2-rise { animation: acc2-rise 520ms cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
+@keyframes acc2-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+.acc2-hello h1 { font-family: var(--display); font-weight: 600; font-size: 30px; line-height: 1.15; margin: 0 0 6px; letter-spacing: -.015em; }
+/* The name, underlined by a stroke that draws itself in. */
+.acc2-name { background: linear-gradient(var(--accent), var(--accent)) 0 100% / 0 2px no-repeat; padding-bottom: 2px;
+  animation: acc2-underline 700ms cubic-bezier(.65, 0, .35, 1) 350ms forwards; }
+@keyframes acc2-underline { to { background-size: 100% 2px; } }
+.acc2-hello p { margin: 0; color: var(--muted); font-size: 13.5px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acc2-ok { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #128c4a; }
+.acc2-points { margin-top: 10px !important; color: var(--ink) !important; }
+.acc2-points b { font-family: var(--display); font-size: 18px; margin-right: 3px; }
+
+.acc2-nav { display: flex; flex-direction: column; gap: 2px; margin-top: 22px; }
+.acc2-link { position: relative; display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-radius: 10px;
+  color: var(--muted); font: inherit; font-size: 14.5px; text-decoration: none; background: none; border: 0; text-align: left; cursor: pointer;
+  transition: background 160ms ease-out, color 160ms ease-out; }
+.acc2-link:hover { background: var(--soft); color: var(--ink); }
+.acc2-link[aria-current='page'] { color: var(--ink); font-weight: 600; background: var(--soft); }
+.acc2-link[aria-current='page']::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--accent);
+  animation: acc2-bar 360ms cubic-bezier(.2, .8, .2, 1) 200ms both; transform-origin: center; }
+@keyframes acc2-bar { from { transform: scaleY(0); } to { transform: none; } }
+.acc2-link em { font-style: normal; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.acc2-out { margin-top: 10px; color: var(--muted); }
+
+.acc2-main { min-width: 0; display: grid; gap: 30px; }
+.acc2-sec { min-width: 0; }
+.acc2-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.acc2-h h2 { font-family: var(--display); font-weight: 600; font-size: 20px; margin: 0; letter-spacing: -.01em; }
+.acc2-h a { color: var(--accent); font-size: 13.5px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.acc2-h a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.acc2-empty { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.55; max-width: 560px; }
+.acc2-empty a { color: var(--accent); font-weight: 600; }
+
+/* The latest order: a photo, what and when, and where it is on its way. */
+.acc2-order { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px; margin: 0 -14px;
+  border-radius: 14px; color: inherit; text-decoration: none; transition: background 180ms ease-out; }
+.acc2-order:hover { background: var(--soft); }
+.acc2-order:hover .acc2-go { transform: translateX(3px); color: var(--ink); }
+.acc2-thumb { width: 76px; height: 100px; border-radius: 10px; overflow: hidden; background: var(--soft); }
+.acc2-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.acc2-ordtext { display: grid; gap: 4px; min-width: 0; }
+.acc2-ordtext b { font-size: 15.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc2-ordtext b small { font-weight: 400; color: var(--muted); }
+.acc2-ordtext > small { color: var(--muted); font-size: 13px; }
+.acc2-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 8px; max-width: 420px; }
+.acc2-steps i { height: 5px; border-radius: 4px; background: var(--line); position: relative; overflow: hidden; }
+.acc2-steps i::after { content: ''; position: absolute; inset: 0; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.acc2-steps i[data-done='true']::after { animation: acc2-fill 420ms cubic-bezier(.65, 0, .35, 1) both; animation-delay: calc(400ms + var(--i) * 260ms); }
+@keyframes acc2-fill { to { transform: scaleX(1); } }
+.acc2-stepwords { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; max-width: 420px; font-size: 11.5px; color: var(--faint); }
+.acc2-stepwords span[data-on='true'] { color: var(--ink); font-weight: 600; }
+.acc2-state { justify-self: start; margin-top: 6px; font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--soft); color: var(--muted); }
+.acc2-state[data-tone='warn'] { background: #fff4e0; color: #8a5300; }
+.acc2-go { color: var(--faint); transition: transform 180ms ease-out, color 180ms ease-out; }
+
+/* Saved pieces: photos in a row, coming in a beat apart, lifting under the pointer. */
+.acc2-saved { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 16px 14px; }
+.acc2-piece { display: grid; gap: 6px; color: inherit; text-decoration: none; min-width: 0;
+  animation: acc2-rise 520ms cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(240ms + var(--i, 0) * 60ms); }
+.acc2-pic { position: relative; aspect-ratio: 3 / 4; border-radius: 12px; overflow: hidden; background: var(--soft);
+  transition: transform 260ms cubic-bezier(.2, .8, .2, 1), box-shadow 260ms ease-out; }
+.acc2-pic img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 600ms cubic-bezier(.2, .8, .2, 1); }
+.acc2-pic em { position: absolute; left: 8px; top: 8px; font-style: normal; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: rgba(20, 20, 24, .78); color: #fff; }
+.acc2-piece:hover .acc2-pic { transform: translateY(-4px); box-shadow: 0 14px 28px -14px rgba(0, 0, 0, .35); }
+.acc2-piece:hover .acc2-pic img { transform: scale(1.04); }
+.acc2-ptitle { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc2-price { font-size: 13px; font-weight: 600; }
+
+.acc2-two { display: grid; grid-template-columns: 1fr; gap: 30px; }
+@media (min-width: 720px) { .acc2-two { grid-template-columns: 1fr 1fr; gap: 40px; } }
+.acc2-addr { font-style: normal; display: grid; gap: 3px; font-size: 14.5px; line-height: 1.5; }
+.acc2-addr b { font-weight: 600; }
+.acc2-addr b small, .acc2-addr > small { font-weight: 400; color: var(--muted); font-size: 13px; }
+.acc2-help { margin: 0 0 12px; color: var(--muted); font-size: 14.5px; line-height: 1.55; }
+.acc2-helpbtns { display: flex; gap: 10px; flex-wrap: wrap; }
+.acc2-wa, .acc2-mail { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 16px; border-radius: 999px; font-size: 14px; font-weight: 600; text-decoration: none;
+  transition: transform 160ms ease-out, background 160ms ease-out, border-color 160ms ease-out; }
+.acc2-wa { background: #1fa855; color: #fff; }
+.acc2-wa:hover { background: #17924a; transform: translateY(-1px); }
+.acc2-wa:hover svg { animation: acc2-wiggle 420ms ease-in-out; }
+@keyframes acc2-wiggle { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-12deg); } 60% { transform: rotate(9deg); } }
+.acc2-mail { border: 1px solid var(--line); color: var(--ink); }
+.acc2-mail:hover { border-color: var(--ink); }
+
+.acc2-devices { margin: 4px 0 0; padding-top: 18px; border-top: 1px solid var(--line); color: var(--faint); font-size: 13px; line-height: 1.6; }
+.acc2-devices button { border: 0; background: none; padding: 0; margin-left: 6px; font: inherit; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.acc2-devices button:hover { color: var(--ink); }
+
+/* A phone: who you are first, what you came for next, the menu after it. */
+@media (max-width: 899px) {
+  .acc2-side { display: contents; }
+  .acc2-hello { order: 0; }
+  .acc2-main { order: 1; }
+  .acc2-nav { order: 2; margin-top: 0; border-top: 1px solid var(--line); padding-top: 10px; }
+  .acc2-hello h1 { font-size: 26px; }
+  .acc2-order { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; }
+  .acc2-thumb { width: 64px; height: 84px; }
+  .acc2-saved { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acc2-rise, .acc2-piece, .acc2-name, .acc2-link[aria-current='page']::before, .acc2-wa:hover svg { animation: none !important; }
+  .acc2-name { background-size: 100% 2px; }
+  .acc2-steps i[data-done='true']::after { animation: none !important; transform: scaleX(1); }
+  .acc2-pic, .acc2-pic img, .acc2-order, .acc2-go, .acc2-wa { transition: none !important; }
+}
