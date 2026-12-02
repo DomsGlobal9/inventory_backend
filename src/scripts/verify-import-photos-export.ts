@@ -143,6 +143,25 @@ async function run() {
     check(`one price edited in it: exactly 1 updated (${pe.summary.updatedVariants}), the rest unchanged`, pe.summary.updatedVariants === 1 && pe.summary.unchangedVariants === back.length - 1, pe.summary);
     await apply(edited);
     check('...applied: the cloth is Rs 600 a metre (6.00 a cm)', Number((await prisma.productVariant.findUnique({ where: { id: cv.id } }))?.sellingPrice) === 6);
+
+    console.log('E. THE SAME SHEET AFTER ITS PRODUCT WAS BINNED (2 Dec 2026)');
+    // It used to "update" the binned product: nothing appeared, and nothing said why.
+    const binRows = () => [R({ productKey: 'bin-key', title: 'Binned Saree', category: 'WOMEN', basePrice: 2000, dressType: 'Saree', size: 'Free', color: 'Teal', quantity: 1, occasion: 'Wedding, Festival' } as any)];
+    const first: any = await apply(binRows());
+    const firstId = first.productIds[0];
+    const occ = (await prisma.product.findUnique({ where: { id: firstId }, select: { occasions: true } }))?.occasions;
+    check(`an Occasion cell ("Wedding, Festival") becomes the product's occasions (${JSON.stringify(occ)})`, JSON.stringify(occ) === '["Wedding","Festival"]', occ);
+    check('the same sheet again (not binned): it is the same product, nothing new', (await plan(binRows()) as any).summary.newProducts === 0);
+    await prisma.product.update({ where: { id: firstId }, data: { trashedAt: new Date(), status: 'TRASHED' as any } });
+    const pBin: any = await plan(binRows());
+    check(`after binning it, the same sheet makes a NEW product (${pBin.summary.newProducts} new)`, pBin.canApply && pBin.summary.newProducts === 1, { s: pBin.summary, e: errorsOf(pBin) });
+    const binAgain: any = await apply(binRows());
+    const newId = binAgain.productIds[0];
+    const old = await prisma.product.findUnique({ where: { id: firstId }, select: { importKey: true, trashedAt: true } });
+    check('...applied: a new product, live; the binned one stays in the bin and hands over the sheet key',
+      newId && newId !== firstId && !!old?.trashedAt && old?.importKey === null
+      && (await prisma.product.findUnique({ where: { id: newId }, select: { importKey: true, trashedAt: true } }))?.importKey === 'bin-key', { newId, firstId, old });
+    check('and a third run updates the new one, never the binned one', (await plan(binRows()) as any).summary.newProducts === 0);
   } finally {
     await shop.remove();
   }

@@ -45,6 +45,8 @@ export interface ImportRow {
   dressType?: string;
   fabric?: string;
   craft?: string;
+  /** Occasions, comma separated ("Wedding, Festival") -- the shop's own list (2 Dec 2026, Add many). */
+  occasion?: string;
   brand?: string;
   basePrice?: number;
   // Variant fields
@@ -225,7 +227,9 @@ class ProductImportService {
     const keys = [...groups.values()].filter(g => !g.isExisting).map(g => g.key);
     const byImportKey = keys.length
       ? await prisma.product.findMany({
-          where: { clientId, importKey: { in: keys } },
+          // Not a product in the bin (2 Dec 2026): the same sheet imported after binning used to "update" the binned
+          // product -- nothing appeared, and the shop could not tell why. A binned product is gone; the rows are new.
+          where: { clientId, importKey: { in: keys }, trashedAt: null },
           select: { id: true, productCode: true, importKey: true, soldBy: true }
         })
       : [];
@@ -625,7 +629,12 @@ class ProductImportService {
         // same file run twice updates rather than duplicates.
         const found = group.isExisting
           ? await tx.product.findFirst({ where: { clientId, productCode: group.key }, select: { id: true, productCode: true, soldBy: true } })
-          : await tx.product.findFirst({ where: { clientId, importKey: group.key }, select: { id: true, productCode: true, soldBy: true } });
+          : await tx.product.findFirst({ where: { clientId, importKey: group.key, trashedAt: null }, select: { id: true, productCode: true, soldBy: true } });
+        // A binned product still holding this key (one key per shop) hands it over to the new product; it stays in the
+        // bin, it only stops being "the product this sheet row makes".
+        if (!found && !group.isExisting) {
+          await tx.product.updateMany({ where: { clientId, importKey: group.key, trashedAt: { not: null } }, data: { importKey: null } });
+        }
         // Prices in the file are per metre for cloth (stored per cm): back to the stored unit. A new product is by the piece.
         const unitF = factorOf(found?.soldBy);
         const toStored = (v: number) => new Prisma.Decimal(Math.round((v / unitF) * 100) / 100);
@@ -654,6 +663,7 @@ class ProductImportService {
               dressType: group.rows.find(r => r.dressType?.trim())?.dressType?.trim() || null,
               fabric: group.rows.find(r => r.fabric?.trim())?.fabric?.trim() || null,
               craft: group.rows.find(r => r.craft?.trim())?.craft?.trim() || null,
+              occasions: [...new Set(String(group.rows.find(r => r.occasion?.trim())?.occasion ?? '').split(/[,;]+/).map(x => x.trim()).filter(Boolean))].slice(0, 10),
               brand: group.rows.find(r => r.brand?.trim())?.brand?.trim() || null,
               basePrice: new Prisma.Decimal(price),
               // Kept so a re-run of this file finds this product instead of making another.
