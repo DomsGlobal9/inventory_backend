@@ -75,6 +75,10 @@ export class ImageService {
    * and the client is never asked for -- nor trusted with -- a clientId.
    */
   async createUploadUrl(productId: string, clientId: string, fileName: string) {
+    // A HEIC would be a broken photo in most browsers; the app turns it into a JPEG first (2 Dec 2026). Kept out here too.
+    if (/\.(heic|heif)$/i.test(String(fileName || ''))) {
+      throw { statusCode: 400, message: 'iPhone HEIC photos cannot be shown in most browsers. Share it as a JPEG and add it again.' };
+    }
     const product = await productRepository.findById(productId, clientId);
     if (!product) throw { statusCode: 404, message: "Product not found" };
 

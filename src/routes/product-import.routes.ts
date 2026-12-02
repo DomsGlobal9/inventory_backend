@@ -53,4 +53,7 @@ router.post('/apply', requirePermission('product:view'), handle(req => {
   return productImportService.apply(clientId, rowsOf(req), held, userId, fingerprint);
 }));
 
+/** The shop's products in the import's own layout, to edit and import back (2 Dec 2026). */
+router.get('/export', requirePermission('product:view'), handle(req => productImportService.exportRows(ctx(req).clientId)));
+
 export default router;

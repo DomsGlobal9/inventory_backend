@@ -10,6 +10,7 @@ import { isWholePaise } from '../validations/money';
 import { generateSequentialCode } from '../utils/codeGenerator';
 import { guardVariantPrice } from './boutique/price-lock';
 import { noColourTargets } from './product-photos';
+import { factorOf } from '../lib/units';
 
 /**
  * Creating and updating a whole catalogue from one file.
@@ -207,10 +208,10 @@ class ProductImportService {
     const existingProducts = codes.length
       ? await prisma.product.findMany({
           where: { clientId, productCode: { in: codes } },
-          select: { id: true, productCode: true, title: true, basePrice: true }
+          select: { id: true, productCode: true, title: true, basePrice: true, soldBy: true }
         })
       : [];
-    const productByCode = new Map(existingProducts.map(p => [p.productCode, p]));
+    const productByCode = new Map<string, { id: string; productCode: string; title: string; basePrice: any; soldBy?: unknown }>(existingProducts.map(p => [p.productCode, p]));
 
     /*
      * A ProductKey that has been imported before is not new.
@@ -225,7 +226,7 @@ class ProductImportService {
     const byImportKey = keys.length
       ? await prisma.product.findMany({
           where: { clientId, importKey: { in: keys } },
-          select: { id: true, productCode: true, importKey: true }
+          select: { id: true, productCode: true, importKey: true, soldBy: true }
         })
       : [];
     const productByImportKey = new Map(byImportKey.map(p => [p.importKey!, p]));
@@ -236,7 +237,7 @@ class ProductImportService {
         const found = productByImportKey.get(group.key)!;
         group.isExisting = true;
         group.resolvedCode = found.productCode;
-        productByCode.set(found.productCode, { id: found.id, productCode: found.productCode, title: '', basePrice: null as any });
+        productByCode.set(found.productCode, { id: found.id, productCode: found.productCode, title: '', basePrice: null as any, soldBy: found.soldBy });
       }
     }
 
@@ -254,7 +255,7 @@ class ProductImportService {
     const existingVariants = skus.length
       ? await prisma.productVariant.findMany({
           where: { clientId, sku: { in: skus } },
-          select: { id: true, sku: true, productId: true, size: true, colorName: true, sellingPrice: true, costPrice: true, reorderLevel: true, product: { select: { priceOwner: true } } }
+          select: { id: true, sku: true, productId: true, size: true, colorName: true, sellingPrice: true, costPrice: true, reorderLevel: true, product: { select: { priceOwner: true, soldBy: true } } }
         })
       : [];
     const variantBySku = new Map(existingVariants.map(v => [v.sku, v]));
@@ -407,9 +408,12 @@ class ProductImportService {
            * variants that already exist is what Import Updates is for, and it says so.
            */
           // A boutique item's price may be changed by file too (27 Nov 2026); the boutique app is told when it is applied.
+          // Prices in the file are what a shopper reads: per METRE for cloth, stored per cm (2 Dec 2026). Compared so.
+          const f = factorOf((existing as any).product?.soldBy);
+          const shown = (v: unknown) => Math.round(Number(v ?? NaN) * f * 100) / 100;
           const changes =
-            (this.num(row.sellingPrice) !== undefined && Number(existing.sellingPrice ?? NaN) !== this.num(row.sellingPrice)) ||
-            (this.num(row.costPrice) !== undefined && Number(existing.costPrice ?? NaN) !== this.num(row.costPrice)) ||
+            (this.num(row.sellingPrice) !== undefined && shown(existing.sellingPrice) !== this.num(row.sellingPrice)) ||
+            (this.num(row.costPrice) !== undefined && shown(existing.costPrice) !== this.num(row.costPrice)) ||
             (this.num(row.reorderLevel) !== undefined && existing.reorderLevel !== this.num(row.reorderLevel));
           if (changes) { updatedVariants++; touchedExistingProducts.add(existing.productId); }
           else unchangedVariants++;
@@ -455,6 +459,7 @@ class ProductImportService {
             for (const link of links) {
               let ok = isPhotoFileName(link);
               if (!ok) { try { const u = new URL(link); ok = u.protocol === 'https:' || isTestOrigin(u); } catch { /* not a link */ } }
+              if (!ok && /\.(heic|heif)$/i.test(link)) { errors.push({ rowNumber: row.rowNumber, message: `"${link.slice(0, 60)}" is an iPhone HEIC photo. Share it as a JPEG (or set the camera to "Most Compatible"), and put the .jpg name here.` }); break; }
               if (!ok) { errors.push({ rowNumber: row.rowNumber, message: `"${link.slice(0, 60)}" is not a photo. Put a web link (https://...) or the photo's file name (like KS-104-1.jpg).` }); break; }
             }
           }
@@ -475,6 +480,16 @@ class ProductImportService {
           ['CostPrice', row.costPrice, 'money>=0']
         ] as const) {
           const n = this.num(value);
+          /*
+           * Cloth by the metre (2 Dec 2026): its price is stored per cm to 2 decimals, so a metre price must be whole
+           * rupees (Rs 455, not Rs 455.50) -- and per kg, whole tens. Said, rather than rounded without a word.
+           */
+          const unitF = factorOf(product?.soldBy);
+          if (n !== undefined && unitF > 1 && (label === 'SellingPrice' || label === 'CostPrice')
+            && Math.abs(Math.round((n / unitF) * 100) / 100 * unitF - n) > 1e-6) {
+            errors.push({ rowNumber: row.rowNumber, message: `${label} is per ${unitF === 100 ? 'metre' : 'kg'} for this cloth and must be a whole ${unitF === 100 ? 'rupee amount' : 'multiple of 10'} (like ${unitF === 100 ? Math.round(n) : Math.round(n / 10) * 10}), not ${n}.` });
+            continue;
+          }
           // Words where a number belongs ("twelve") used to be dropped on the way in, and a missing
           // number means "leave this alone" -- so the pieces silently never arrived. Named instead.
           if (n === undefined) {
@@ -609,8 +624,11 @@ class ProductImportService {
         // A key this shop has imported before names a product that already exists, so the
         // same file run twice updates rather than duplicates.
         const found = group.isExisting
-          ? await tx.product.findFirst({ where: { clientId, productCode: group.key }, select: { id: true, productCode: true } })
-          : await tx.product.findFirst({ where: { clientId, importKey: group.key }, select: { id: true, productCode: true } });
+          ? await tx.product.findFirst({ where: { clientId, productCode: group.key }, select: { id: true, productCode: true, soldBy: true } })
+          : await tx.product.findFirst({ where: { clientId, importKey: group.key }, select: { id: true, productCode: true, soldBy: true } });
+        // Prices in the file are per metre for cloth (stored per cm): back to the stored unit. A new product is by the piece.
+        const unitF = factorOf(found?.soldBy);
+        const toStored = (v: number) => new Prisma.Decimal(Math.round((v / unitF) * 100) / 100);
 
         if (found) {
           productId = found.id;
@@ -675,8 +693,8 @@ class ProductImportService {
           if (existing) {
             const data: Prisma.ProductVariantUncheckedUpdateInput = {};
             // Only what the file actually supplied. A blank cell leaves the value alone.
-            if (this.num(row.sellingPrice) !== undefined) data.sellingPrice = new Prisma.Decimal(this.num(row.sellingPrice)!);
-            if (this.num(row.costPrice) !== undefined) data.costPrice = new Prisma.Decimal(this.num(row.costPrice)!);
+            if (this.num(row.sellingPrice) !== undefined) data.sellingPrice = toStored(this.num(row.sellingPrice)!);
+            if (this.num(row.costPrice) !== undefined) data.costPrice = toStored(this.num(row.costPrice)!);
             if (this.num(row.reorderLevel) !== undefined) {
               data.reorderLevel = this.num(row.reorderLevel)!;
               newLevels.push(existing.id);
@@ -700,8 +718,8 @@ class ProductImportService {
                 // colour the palette has never heard of is left without one rather than
                 // guessed at -- see lib/colorNames for why an invented colour is worse.
                 ...(swatches.get(this.normaliseKey(row.color) ?? '') ? { hexCode: swatches.get(this.normaliseKey(row.color)!)! } : {}),
-                ...(this.num(row.sellingPrice) !== undefined ? { sellingPrice: new Prisma.Decimal(this.num(row.sellingPrice)!) } : {}),
-                ...(this.num(row.costPrice) !== undefined ? { costPrice: new Prisma.Decimal(this.num(row.costPrice)!) } : {}),
+                ...(this.num(row.sellingPrice) !== undefined ? { sellingPrice: toStored(this.num(row.sellingPrice)!) } : {}),
+                ...(this.num(row.costPrice) !== undefined ? { costPrice: toStored(this.num(row.costPrice)!) } : {}),
                 reorderLevel: this.num(row.reorderLevel) ?? 5
               },
               select: { id: true }
@@ -757,8 +775,12 @@ class ProductImportService {
     const sets = [...photoLinks.values()];
     const products = sets.length ? await prisma.product.findMany({
       where: { clientId, id: { in: [...new Set(sets.map(s => s.productId))] } },
-      select: { id: true, title: true, status: true, _count: { select: { images: true } }, variants: { select: { id: true, colorName: true } } }
+      select: { id: true, title: true, status: true, _count: { select: { images: true } }, variants: { select: { id: true, colorName: true } },
+        images: { where: { generated: false }, select: { fileName: true } } }
     }) : [];
+    // A photo named again (the same sheet and folder imported twice) is already on the product: said, not uploaded
+    // again. Compared by name without its ending, since a big photo is stored shrunk as .webp under the same name.
+    const stem = (n: string | null) => String(n ?? '').toLowerCase().replace(/\.[a-z0-9]+$/, '');
     const byId = new Map(products.map(p => [p.id, p]));
     return {
       importId, createdProducts, createdVariants, updatedVariants, stockMovements,
@@ -771,8 +793,10 @@ class ProductImportService {
           : noColourTargets(p?.variants ?? []);
         const urls = set.urls.slice(0, MAX_PHOTOS_PER_SET);
         const files = set.files.slice(0, Math.max(0, MAX_PHOTOS_PER_SET - urls.length));
+        const have = new Set((p?.images ?? []).map(i => stem(i.fileName)));
         return {
           productId: set.productId, colour: set.colour, urls, files, variantIds,
+          already: files.filter(f => have.has(stem(f))),
           productTitle: p?.title ?? null, productStatus: p ? String(p.status) : null, hasPhotos: (p?._count.images ?? 0) > 0,
           leftOut: set.urls.length + set.files.length - urls.length - files.length
         };
@@ -815,6 +839,48 @@ class ProductImportService {
     const safe = (v: string | undefined, len: number) =>
       (v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, len);
     return `${productCode}-${safe(color, 3) || 'STD'}-${safe(size, 8) || 'STD'}`;
+  }
+
+  /**
+   * The shop's products in the import's OWN layout (2 Dec 2026), so "download, edit, import back" works: one row per
+   * size and colour, ProductCode and SKU filled in (re-importing updates them, never duplicates), prices as a shopper
+   * reads them (per metre for cloth), Photos left empty for new photos to be named. No stock column: an import never
+   * changes the stock of what exists (Import Updates does). Binned products, and products with no sizes yet, are left
+   * out. Capped at the import's own row limit, so what comes out can always go back in.
+   */
+  async exportRows(clientId: string) {
+    const products = await prisma.product.findMany({
+      where: { clientId, trashedAt: null },
+      orderBy: { productCode: 'asc' },
+      select: {
+        productCode: true, title: true, description: true, category: true, dressType: true, fabric: true, craft: true, brand: true,
+        basePrice: true, soldBy: true,
+        variants: { orderBy: [{ colorName: 'asc' }, { size: 'asc' }], select: { sku: true, size: true, colorName: true, sellingPrice: true, costPrice: true, reorderLevel: true } }
+      }
+    });
+    const money = (v: unknown, f: number) => (v === null || v === undefined ? '' : String(Math.round(Number(v) * f * 100) / 100));
+    const rows: Record<string, string>[] = [];
+    let leftOut = 0;
+    for (const p of products) {
+      const f = factorOf(p.soldBy);
+      const head = {
+        ProductCode: p.productCode, ProductKey: '', Title: p.title, Category: String(p.category), DressType: p.dressType ?? '',
+        Fabric: p.fabric ?? '', Craft: p.craft ?? '', Brand: p.brand ?? '', BasePrice: money(p.basePrice, f)
+      };
+      /*
+       * A product with no sizes yet is left out: there is nothing on it an import edits, and its row (no SKU) imported
+       * back would ADD a blank size -- "download, then import back unchanged" must change nothing.
+       */
+      for (const v of p.variants) {
+        if (rows.length >= MAX_ROWS) { leftOut++; continue; }
+        rows.push({
+          ...head, SKU: v.sku, Size: v.size ?? '', Color: v.colorName ?? '',
+          CostPrice: money(v.costPrice, f), SellingPrice: money(v.sellingPrice, f), ReorderLevel: v.reorderLevel != null ? String(v.reorderLevel) : '',
+          Photos: ''
+        });
+      }
+    }
+    return { rows, leftOut };
   }
 }
 

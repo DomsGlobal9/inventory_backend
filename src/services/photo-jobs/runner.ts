@@ -88,7 +88,23 @@ async function bytesFor(image: string): Promise<Buffer> {
  * canvas version re-encoded every picture whether it cropped or not, and this returns the
  * original bytes untouched unless there is really something to cut.
  */
-async function keepFirstPoseOnly(bytes: Buffer): Promise<Buffer> {
+/*
+ * The photo the right way up (2 Dec 2026). A phone photo is often stored sideways with a "turn me" note (EXIF
+ * orientation); a browser obeys it, sharp's measurements and the studio do not -- a tall saree read as wide was taken
+ * for a strip of poses and cut, and went to the studio sideways. Turned by its note, the note dropped. A photo with no
+ * note (or note 1) is returned untouched, byte for byte.
+ */
+export async function upright(bytes: Buffer): Promise<Buffer> {
+  try {
+    const meta = await sharp(bytes, { limitInputPixels: MAX_PIXELS }).metadata();
+    if (!meta.orientation || meta.orientation === 1) return bytes;
+    return await withHeavySlot(() => sharp(bytes, { limitInputPixels: MAX_PIXELS }).rotate().jpeg({ quality: 90 }).toBuffer());
+  } catch {
+    return bytes;   // rather the original than nothing
+  }
+}
+
+export async function keepFirstPoseOnly(bytes: Buffer): Promise<Buffer> {
   try {
     const meta = await sharp(bytes, { limitInputPixels: MAX_PIXELS }).metadata();
     if (!meta.width || !meta.height) return bytes;
@@ -120,7 +136,8 @@ type Job = Awaited<ReturnType<typeof prisma.photoJob.findFirstOrThrow>>;
  */
 async function saveView(job: Job, view: string, image: string, superseded: Set<string>, shot = false): Promise<number> {
   // A product shot is one picture by design (no model, no contact sheet): kept as sent.
-  const cropped = shot ? await bytesFor(image) : await keepFirstPoseOnly(await bytesFor(image));
+  // Upright first: measured and cut as the shop sees it, not as the camera stored it.
+  const cropped = shot ? await upright(await bytesFor(image)) : await keepFirstPoseOnly(await upright(await bytesFor(image)));
   const stored = await imageService.storeBytes(
     job.productId, job.clientId, `${view}.jpg`, cropped, 'image/jpeg'
   );
