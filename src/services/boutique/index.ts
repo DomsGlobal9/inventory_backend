@@ -18,6 +18,7 @@ import { inventoryMutationService } from '../inventory-mutation.service';
 import { factorOf, isMeasured, KIND_KEYS, storedPrice, pricePerUnit, formatQty, type SoldBy } from '../../lib/units';
 import { barcodeOf, mustBeFree, newBarcode } from './barcodes';
 import { noteAdded } from './price-lock';
+import { placementsFor } from '../fabric-uses';
 
 export type Actor = { clientId: string; name: string; can: string[] };
 export const problem = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode, message });
@@ -872,7 +873,7 @@ export async function archiveItem(tx: Db, actor: Actor, itemCode: string) {
 }
 
 type StockRow = { locationId: string; quantity: number; reservedQty: number; location?: { name: string } | null };
-type ItemExtra = { stocks: StockRow[]; heldForOrders: number; images?: string[]; supplier?: { id: string; name: string } | null };
+type ItemExtra = { stocks: StockRow[]; heldForOrders: number; images?: string[]; supplier?: { id: string; name: string } | null; placements?: unknown[] };
 
 /**
  * One item as the boutique sees it. With `extra`, its stock: the total, per place, what is held -- split into the
@@ -903,6 +904,8 @@ export function itemView(p: any, v: any, extra?: ItemExtra) {
     ...base,
     ...(extra.images ? { imageUrls: extra.images } : {}),
     supplier: extra.supplier ?? null,
+    // What this fabric can be used for (garment / section / slot), CRM-B's fabric picker (2 Dec 2026).
+    placements: extra.placements ?? [],
     stock: quantity / f, reserved: reserved / f, free: free / f, stockText: formatQty(quantity, p.soldBy),
     heldForOrders: extra.heldForOrders / f, heldByShop: Math.max(0, reserved - extra.heldForOrders) / f,
     outOfStock: free <= 0, reorderDue: free <= (v.reorderLevel ?? 0), belowMinimum: v.minStock != null && free < v.minStock,
@@ -915,12 +918,13 @@ export function itemView(p: any, v: any, extra?: ItemExtra) {
 /** Each of these colours' stock, photos and the boutique's own active holds, for itemView. */
 async function extrasFor(clientId: string, variantIds: string[]) {
   if (!variantIds.length) return new Map<string, ItemExtra>();
-  const [stocks, holds, images, suppliers] = await Promise.all([
+  const [stocks, holds, images, suppliers, placements] = await Promise.all([
     prisma.inventoryStock.findMany({ where: { variantId: { in: variantIds } }, include: { location: { select: { name: true } } }, orderBy: { createdAt: 'asc' } }),
     prisma.boutiqueReservation.groupBy({ by: ['variantId'], where: { clientId, variantId: { in: variantIds }, status: 'ACTIVE' }, _sum: { quantity: true } }),
     prisma.productImage.findMany({ where: { variantId: { in: variantIds } }, orderBy: [{ orderIndex: 'asc' }], select: { variantId: true, url: true } }),
     // The item's supplier: the preferred link (set by the boutique, or the shop's own choice).
-    prisma.supplierProduct.findMany({ where: { variantId: { in: variantIds }, isPreferred: true }, select: { variantId: true, supplier: { select: { id: true, name: true } } } })
+    prisma.supplierProduct.findMany({ where: { variantId: { in: variantIds }, isPreferred: true }, select: { variantId: true, supplier: { select: { id: true, name: true } } } }),
+    placementsFor(clientId, variantIds)
   ]);
   const out = new Map<string, ItemExtra>();
   for (const id of variantIds) out.set(id, { stocks: [], heldForOrders: 0, images: [] });
@@ -928,6 +932,7 @@ async function extrasFor(clientId: string, variantIds: string[]) {
   for (const h of holds) out.get(h.variantId)!.heldForOrders = h._sum.quantity ?? 0;
   for (const i of images) out.get(i.variantId!)?.images!.push(i.url);
   for (const sp of suppliers) { const e = out.get(sp.variantId); if (e && !e.supplier) e.supplier = sp.supplier; }
+  for (const [id, list] of placements) { const e = out.get(id); if (e) e.placements = list; }
   return out;
 }
 
@@ -958,7 +963,7 @@ async function reorderDueIds(clientId: string) {
 
 export type ItemQuery = {
   search?: unknown; page?: unknown; limit?: unknown; itemCode?: unknown; itemCodes?: string[];
-  category?: unknown; itemType?: unknown; status?: unknown; reorderDue?: unknown; locationId?: unknown;
+  category?: unknown; itemType?: unknown; status?: unknown; reorderDue?: unknown; locationId?: unknown; hasPlacements?: unknown;
 };
 
 /** The where-clause every item list and count shares: the boutique's items, narrowed by the filters asked for. */
@@ -980,6 +985,8 @@ export async function itemWhere(actor: Actor, q: ItemQuery): Promise<Prisma.Prod
   else if (status) and.push({ product: { status: status as any, trashedAt: null } });
   if (yes(q.reorderDue)) and.push({ id: { in: await reorderDueIds(actor.clientId) } });
   if (q.locationId) and.push({ stocks: { some: { locationId: String(q.locationId), quantity: { gt: 0 } } } });
+  // Only fabrics filed under a garment part (CRM-B: "is there anything for the fabric picker?").
+  if (yes(q.hasPlacements)) and.push({ fabricUses: { some: {} } });
   return {
     clientId: actor.clientId,
     boutiqueRef: q.itemCodes ? { in: q.itemCodes } : q.itemCode ? String(q.itemCode) : { not: null },

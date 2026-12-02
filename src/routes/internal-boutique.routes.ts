@@ -187,35 +187,39 @@ router.post('/labels', async (req, res) => {
     res.status(200).set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="labels.pdf"', 'Cache-Control': 'no-store' }).send(pdf);
   } catch (e: any) { if (e?.statusCode) return fail(res, e.statusCode, e.message); return respondWithError(res, e, { status: 500 }); }
 });
-// ── what a fabric can be used for (2 Dec 2026, moved from CRM-B; services/fabric-uses) ──────────────────────────
-// Garment + section + part from the shared list (GET /placements/options). Kept per item (colour) by its id: a new
-// item code or an archived colour keeps its uses; deleting the item deletes them. Only for a shop that sells fabrics.
+// ── fabric placements: what a fabric can be used for (2 Dec 2026, moved from CRM-B; services/fabric-uses) ───────
+// Garment + section + slot from the shared list (GET /placements/options). Kept per item (colour) by its id: a new
+// item code or an archived colour keeps them; erasing the item erases them. Writes only for a shop that sells fabrics.
+// Every item row of GET /items carries its `placements` too (CRM-B's fabric picker), and ?hasPlacements=1 filters.
 const fabricItem = async (clientId: string, itemCode: string, tx: any = prisma) => {
-  const v = await tx.productVariant.findFirst({ where: { clientId, OR: [{ boutiqueRef: itemCode }, { variantCode: itemCode }] }, select: { id: true } });
+  // The boutique's own code first (a live item, not one deleted and kept for its records), then our colour code.
+  const v = await tx.productVariant.findFirst({ where: { clientId, boutiqueRef: itemCode, boutiqueDeletedAt: null }, select: { id: true } })
+    ?? await tx.productVariant.findFirst({ where: { clientId, variantCode: itemCode, boutiqueDeletedAt: null }, select: { id: true } });
   if (!v) throw Object.assign(new Error(`No item ${itemCode} in this shop.`), { statusCode: 404 });
   return v.id as string;
 };
-const mayTag = (a: Actor) => { if (!a.can.includes('products:write')) throw Object.assign(new Error('This person may not change items (needs products:write).'), { statusCode: 403 }); };
+const mayPlace = (a: Actor) => { if (!a.can.includes('products:write')) throw Object.assign(new Error('This person may not change items (needs products:write).'), { statusCode: 403 }); };
 const ok = (data: unknown, status = 200) => ({ status, answer: { success: true, data } });
+const code = (req: any) => String(req.params.itemCode);
 router.get('/placements/options', read(async () => fabricUses.options()));
 router.get('/items/:itemCode/placements', read(async req => {
-  const a = actorOf(req); await fabricUses.assertSellsFabrics(a.clientId);
-  return fabricUses.forItem(prisma, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode)));
+  const a = actorOf(req);
+  return fabricUses.forItem(prisma, a.clientId, await fabricItem(a.clientId, code(req)));
 }));
 router.post('/items/:itemCode/placements', write(async (tx, a, req) => {
-  mayTag(a); return ok(await fabricUses.addToItem(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx), req.body?.placements, a.name), 201);
+  mayPlace(a); return ok(await fabricUses.addToItem(tx, a.clientId, await fabricItem(a.clientId, code(req), tx), req.body?.placements, a.name), 201);
 }));
 router.put('/items/:itemCode/placements', write(async (tx, a, req) => {
-  mayTag(a); return ok(await fabricUses.replaceItem(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx), req.body?.placements, a.name));
+  mayPlace(a); return ok(await fabricUses.replaceItem(tx, a.clientId, await fabricItem(a.clientId, code(req), tx), req.body?.placements, a.name));
 }));
 router.patch('/items/:itemCode/placements/:placementId', write(async (tx, a, req) => {
-  mayTag(a); return ok(await fabricUses.updateUse(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx), String(req.params.placementId), req.body ?? {}));
+  mayPlace(a); return ok(await fabricUses.updateOne(tx, a.clientId, await fabricItem(a.clientId, code(req), tx), String(req.params.placementId), req.body ?? {}));
 }));
 router.delete('/items/:itemCode/placements/:placementId', write(async (tx, a, req) => {
-  mayTag(a); return ok(await fabricUses.removeUse(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx), String(req.params.placementId)));
+  mayPlace(a); return ok(await fabricUses.removeOne(tx, a.clientId, await fabricItem(a.clientId, code(req), tx), String(req.params.placementId)));
 }));
 router.delete('/items/:itemCode/placements', write(async (tx, a, req) => {
-  mayTag(a); return ok(await fabricUses.removeAll(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx)));
+  mayPlace(a); return ok(await fabricUses.removeAll(tx, a.clientId, await fabricItem(a.clientId, code(req), tx)));
 }));
 
 router.get('/items/:itemCode', read(async req => {

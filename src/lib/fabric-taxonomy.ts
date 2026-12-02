@@ -90,15 +90,15 @@ export function placementPath(garment: string, section: string, slot: string) {
   return [g.label, section ? sectionTitle(g, section) : '', slot ? (SLOTS[slot] ?? slot) : ''].filter(Boolean).join(' / ');
 }
 
-/** The whole list, for a picker: garments -> sections -> parts, keys and labels. */
+/** The whole list, for a picker: garments -> sections -> slots, keys and labels (CRM-B's tree(): `slots`, camelCase). */
 export function taxonomyTree() {
   return {
     garments: Object.entries(GARMENTS).map(([key, g]) => ({
       key, label: g.label, sectionLabel: g.sectionLabel ?? '',
       sections: Object.entries(g.sections).map(([s, parts]) => ({
-        key: s, label: sectionTitle(g, s), parts: parts.map(p => ({ key: p, label: SLOTS[p] ?? p }))
+        key: s, label: sectionTitle(g, s), slots: parts.map(p => ({ key: p, label: SLOTS[p] ?? p }))
       }))
     })),
-    parts: Object.entries(SLOTS).map(([key, label]) => ({ key, label }))
+    slots: Object.entries(SLOTS).map(([key, label]) => ({ key, label }))
   };
 }
