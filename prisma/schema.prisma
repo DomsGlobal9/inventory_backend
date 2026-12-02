@@ -737,6 +737,7 @@ model ProductVariant {
 
   // Relations
   images               ProductImage[]
+  fabricUses           FabricUse[]
   transactions         InventoryTransaction[]
   reservations         InventoryReservation[]
   salesOrderItems      SalesOrderItem[]
@@ -6110,4 +6111,26 @@ model TryOnKioskHeartDay {
 
   @@id([clientId, productId, colour, day])
   @@map("tryon_kiosk_heart_days")
+}
+
+/// What a fabric (one colour of it) can be used for (2 Dec 2026, moved from CRM-B): garment + section + part, from the
+/// shared list in src/lib/fabric-taxonomy.ts. Tied to the colour by id, so a changed item code or an archived colour
+/// keeps its uses; deleting the colour deletes them. Blank section/slot = anywhere on that garment.
+model FabricUse {
+  id        String         @id @default(uuid())
+  clientId  String         @map("client_id")
+  variantId String         @map("variant_id")
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  garment   String
+  section   String         @default("")
+  slot      String         @default("")
+  /// Photos of the fabric used this way (https links), as CRM-B keeps them. At most 10.
+  imageUrls String[]       @default([]) @map("image_urls")
+  createdBy String?        @map("created_by")
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+
+  @@unique([variantId, garment, section, slot])
+  @@index([clientId, garment, section, slot])
+  @@map("fabric_uses")
 }

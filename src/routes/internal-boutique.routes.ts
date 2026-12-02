@@ -5,6 +5,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../lib/prisma';
 import * as boutique from '../services/boutique';
+import * as fabricUses from '../services/fabric-uses';
 import * as extra from '../services/boutique/more';
 import * as buying from '../services/boutique/buying';
 import * as reports from '../services/boutique/reports';
@@ -186,6 +187,37 @@ router.post('/labels', async (req, res) => {
     res.status(200).set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="labels.pdf"', 'Cache-Control': 'no-store' }).send(pdf);
   } catch (e: any) { if (e?.statusCode) return fail(res, e.statusCode, e.message); return respondWithError(res, e, { status: 500 }); }
 });
+// ── what a fabric can be used for (2 Dec 2026, moved from CRM-B; services/fabric-uses) ──────────────────────────
+// Garment + section + part from the shared list (GET /placements/options). Kept per item (colour) by its id: a new
+// item code or an archived colour keeps its uses; deleting the item deletes them. Only for a shop that sells fabrics.
+const fabricItem = async (clientId: string, itemCode: string, tx: any = prisma) => {
+  const v = await tx.productVariant.findFirst({ where: { clientId, OR: [{ boutiqueRef: itemCode }, { variantCode: itemCode }] }, select: { id: true } });
+  if (!v) throw Object.assign(new Error(`No item ${itemCode} in this shop.`), { statusCode: 404 });
+  return v.id as string;
+};
+const mayTag = (a: Actor) => { if (!a.can.includes('products:write')) throw Object.assign(new Error('This person may not change items (needs products:write).'), { statusCode: 403 }); };
+const ok = (data: unknown, status = 200) => ({ status, answer: { success: true, data } });
+router.get('/placements/options', read(async () => fabricUses.options()));
+router.get('/items/:itemCode/placements', read(async req => {
+  const a = actorOf(req); await fabricUses.assertSellsFabrics(a.clientId);
+  return fabricUses.forItem(prisma, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode)));
+}));
+router.post('/items/:itemCode/placements', write(async (tx, a, req) => {
+  mayTag(a); return ok(await fabricUses.addToItem(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx), req.body?.placements, a.name), 201);
+}));
+router.put('/items/:itemCode/placements', write(async (tx, a, req) => {
+  mayTag(a); return ok(await fabricUses.replaceItem(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx), req.body?.placements, a.name));
+}));
+router.patch('/items/:itemCode/placements/:placementId', write(async (tx, a, req) => {
+  mayTag(a); return ok(await fabricUses.updateUse(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx), String(req.params.placementId), req.body ?? {}));
+}));
+router.delete('/items/:itemCode/placements/:placementId', write(async (tx, a, req) => {
+  mayTag(a); return ok(await fabricUses.removeUse(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx), String(req.params.placementId)));
+}));
+router.delete('/items/:itemCode/placements', write(async (tx, a, req) => {
+  mayTag(a); return ok(await fabricUses.removeAll(tx, a.clientId, await fabricItem(a.clientId, String(req.params.itemCode), tx)));
+}));
+
 router.get('/items/:itemCode', read(async req => {
   const r = await boutique.listItems(actorOf(req), { itemCode: req.params.itemCode, limit: 1 });
   if (!r.items.length) throw Object.assign(new Error(`No item ${req.params.itemCode} in this shop.`), { statusCode: 404 });
