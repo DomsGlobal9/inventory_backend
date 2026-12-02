@@ -67,17 +67,19 @@ export const GARMENTS: Record<string, Garment> = {
 };
 
 export class TaxonomyError extends Error { statusCode = 400; }
-const sectionTitle = (g: Garment, s: string) => g.sectionLabels?.[s] ?? (s ? s.charAt(0) + s.slice(1).toLowerCase() : '');
+/** Only the list's OWN keys: a plain `in` or `[key]` also finds every object's built-in names ("constructor", "__proto__", "toString"). */
+const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+const sectionTitle = (g: Garment, s: string) => own(g.sectionLabels, s) ?? (s ? s.charAt(0) + s.slice(1).toLowerCase() : '');
 
 /** The cleaned (garment, section, slot), or a refusal in words. Same rules as CRM-B's validate_placement. */
 export function validatePlacement(garment: unknown, section: unknown, slot: unknown) {
   const gk = String(garment ?? '').trim(), sk = String(section ?? '').trim(), pk = String(slot ?? '').trim();
-  const g = GARMENTS[gk];
+  const g = own(GARMENTS, gk);
   if (!g) throw new TaxonomyError(`"${gk}" is not a garment. See the list of garments and parts.`);
-  if (sk && !(sk in g.sections)) throw new TaxonomyError(`"${sk}" is not a section of ${g.label}.`);
+  if (sk && own(g.sections, sk) === undefined) throw new TaxonomyError(`"${sk}" is not a section of ${g.label}.`);
   if (!sk && g.sectionLabel && pk) throw new TaxonomyError(`${g.label} needs a section before a part.`);
   if (pk) {
-    const allowed = sk ? g.sections[sk] : Object.values(g.sections).flat();
+    const allowed = sk ? own(g.sections, sk)! : Object.values(g.sections).flat();
     if (!allowed.includes(pk)) throw new TaxonomyError(`"${pk}" is not a part of ${g.label}${sk ? ' ' + sectionTitle(g, sk) : ''}.`);
   }
   return { garment: gk, section: sk, slot: pk };
@@ -85,9 +87,9 @@ export function validatePlacement(garment: unknown, section: unknown, slot: unkn
 
 /** "Lehenga / Skirt / Border", "Saree" (anywhere on it). */
 export function placementPath(garment: string, section: string, slot: string) {
-  const g = GARMENTS[garment];
+  const g = own(GARMENTS, garment);
   if (!g) return [garment, section, slot].filter(Boolean).join(' / ');
-  return [g.label, section ? sectionTitle(g, section) : '', slot ? (SLOTS[slot] ?? slot) : ''].filter(Boolean).join(' / ');
+  return [g.label, section ? sectionTitle(g, section) : '', slot ? (own(SLOTS, slot) ?? slot) : ''].filter(Boolean).join(' / ');
 }
 
 /** The whole list, for a picker: garments -> sections -> slots, keys and labels (CRM-B's tree(): `slots`, camelCase). */
