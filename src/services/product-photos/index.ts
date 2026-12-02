@@ -90,7 +90,7 @@ export async function match(clientId: string, rawNames: unknown): Promise<{ file
     const asVariant = byVariant.get(stem);
     if (asVariant) return { productId: asVariant.p.id, ...colourOf(asVariant.p, asVariant.v.colorName ?? null), product: asVariant.p } as any;
     const asProduct = byProduct.get(stem);
-    if (asProduct) return { productId: asProduct.id, colour: null, variantIds: [], product: asProduct } as any;
+    if (asProduct) return { productId: asProduct.id, colour: null, variantIds: noColourTargets((asProduct as any).variants ?? []), product: asProduct } as any;
     // "<code>-<colour>": every place the name could split, longest code first.
     const parts = stem.split('-');
     for (let i = parts.length - 1; i >= 1; i--) {
@@ -168,7 +168,9 @@ export async function find(clientId: string, raw: unknown) {
     for (const v of r.variants) if (v.colorName) colours.set(v.colorName, [...(colours.get(v.colorName) ?? []), v.id]);
     return {
       id: r.id, title: r.title, productCode: r.productCode, status: String(r.status), hasPhotos: r.images.length > 0,
-      colours: [...colours.entries()].map(([colour, variantIds]) => ({ colour, variantIds }))
+      colours: [...colours.entries()].map(([colour, variantIds]) => ({ colour, variantIds })),
+      // Picked for a photo with no colour: every size when the product has no colours (noColourTargets).
+      wholeVariantIds: noColourTargets(r.variants)
     };
   });
 }
@@ -300,6 +302,14 @@ async function download(raw: string): Promise<{ bytes: Buffer; type: string }> {
   throw badRequest('That photo link sends you round too many times.');
 }
 
+/*
+ * A photo that names no colour (2 Dec 2026): on a product WITHOUT colours it is a photo of every size -- the Images tab
+ * shows photos by colour, and a size-only product's photos are its sizes' photos; on a product WITH colours it is a
+ * photo of the whole piece, as before. One rule for a sheet's links, a sheet's files and a folder photo named by code.
+ */
+export const noColourTargets = (variants: { id: string; colorName: string | null }[]) =>
+  variants.some(v => (v.colorName ?? '').trim()) ? [] : variants.map(v => v.id);
+
 /**
  * One photo from a link onto a product (and every size of a colour). `position` 1 with no cover yet
  * becomes the product's main photo. Returns how many rows it registered.
@@ -316,7 +326,7 @@ export async function fromLink(clientId: string, input: { productId?: unknown; c
   });
   if (!product) throw notFound('That product could not be found.');
   const colour = typeof input.colour === 'string' && input.colour.trim() ? input.colour.trim() : null;
-  const variantIds = colour ? product.variants.filter(v => (v.colorName ?? '').toLowerCase() === colour.toLowerCase()).map(v => v.id) : [];
+  const variantIds = colour ? product.variants.filter(v => (v.colorName ?? '').toLowerCase() === colour.toLowerCase()).map(v => v.id) : noColourTargets(product.variants);
   if (colour && variantIds.length === 0) throw badRequest(`This product has no colour called ${colour}.`);
   const position = Number.isInteger(Number(input.position)) ? Math.max(1, Math.min(MAX_POSITION, Number(input.position))) : 1;
 

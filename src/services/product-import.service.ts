@@ -9,6 +9,7 @@ import { InventoryAlertService } from './inventory-alert.service';
 import { isWholePaise } from '../validations/money';
 import { generateSequentialCode } from '../utils/codeGenerator';
 import { guardVariantPrice } from './boutique/price-lock';
+import { noColourTargets } from './product-photos';
 
 /**
  * Creating and updating a whole catalogue from one file.
@@ -53,12 +54,20 @@ export interface ImportRow {
   sellingPrice?: number;
   reorderLevel?: number;
   locationCode?: string;
-  /** Web links to photos the shop already has online (the Photos / Photo1..5 columns). Fetched after the import. */
+  /**
+   * The Photos / Photo1..n columns: web links to photos already online, fetched after the import, OR (2 Dec 2026) the
+   * file names of photos the owner drops in with the sheet (KS-104-1.jpg), uploaded from their computer after it.
+   */
   photos?: string[];
 }
 
-/** How many photo links one row may carry. */
-const MAX_PHOTO_LINKS = 5;
+/** How many photos one row may name (a saree is usually 3-6 photos: front, pallu, border, blouse...). */
+const MAX_PHOTO_LINKS = 10;
+/** Most photos kept for one product colour; more are left out and the owner is told how many. */
+const MAX_PHOTOS_PER_SET = 20;
+/** A photo's file name, no folder: what a computer or phone calls the photo. */
+const PHOTO_FILE = /^[^/\\:*?"<>|]{1,200}\.(jpe?g|png|webp)$/i;
+export const isPhotoFileName = (s: string) => PHOTO_FILE.test(s) && !/^https?:/i.test(s);
 
 export interface ImportIssue {
   rowNumber: number;
@@ -440,13 +449,13 @@ class ProductImportService {
         // only known when it is fetched, one by one after the import, each with its own result.
         if (row.photos !== undefined && row.photos !== null) {
           const links = Array.isArray(row.photos) ? row.photos.map(u => String(u ?? '').trim()).filter(Boolean) : null;
-          if (!links) errors.push({ rowNumber: row.rowNumber, message: 'Photos must be web links.' });
+          if (!links) errors.push({ rowNumber: row.rowNumber, message: 'Photos must be web links or photo file names.' });
           else {
-            if (links.length > MAX_PHOTO_LINKS) errors.push({ rowNumber: row.rowNumber, message: `${links.length} photo links on one row. Keep it to ${MAX_PHOTO_LINKS}.` });
+            if (links.length > MAX_PHOTO_LINKS) errors.push({ rowNumber: row.rowNumber, message: `${links.length} photos on one row. Keep it to ${MAX_PHOTO_LINKS}.` });
             for (const link of links) {
-              let ok = false;
-              try { const u = new URL(link); ok = u.protocol === 'https:' || isTestOrigin(u); } catch { /* not a link */ }
-              if (!ok) { errors.push({ rowNumber: row.rowNumber, message: `"${link.slice(0, 60)}" is not an https web link to a photo.` }); break; }
+              let ok = isPhotoFileName(link);
+              if (!ok) { try { const u = new URL(link); ok = u.protocol === 'https:' || isTestOrigin(u); } catch { /* not a link */ } }
+              if (!ok) { errors.push({ rowNumber: row.rowNumber, message: `"${link.slice(0, 60)}" is not a photo. Put a web link (https://...) or the photo's file name (like KS-104-1.jpg).` }); break; }
             }
           }
         }
@@ -581,7 +590,7 @@ class ProductImportService {
      * The sheet's photo links, by product and colour, handed back rather than fetched here: one slow
      * or dead link must not hold the import's transactions open, and each gets its own result on screen.
      */
-    const photoLinks = new Map<string, { productId: string; colour: string | null; urls: string[] }>();
+    const photoLinks = new Map<string, { productId: string; colour: string | null; urls: string[]; files: string[] }>();
     /** Existing items whose reorder level this file sets. */
     const newLevels: string[] = [];
 
@@ -650,8 +659,12 @@ class ProductImportService {
           if (links.length) {
             const colour = row.color?.trim() || null;
             const k = `${productId}|${(colour ?? '').toLowerCase()}`;
-            const set = photoLinks.get(k) ?? { productId, colour, urls: [] };
-            for (const u of links) if (!set.urls.includes(u)) set.urls.push(u);
+            const set = photoLinks.get(k) ?? { productId, colour, urls: [], files: [] };
+            for (const u of links) {
+              // A file name is the owner's photo on their computer, uploaded by the browser after this; a link is fetched.
+              const list = isPhotoFileName(u) ? set.files : set.urls;
+              if (!list.some(x => x.toLowerCase() === u.toLowerCase())) list.push(u);
+            }
             photoLinks.set(k, set);
           }
           const sku = row.sku?.trim() || this.buildSku(productCode, row.color, row.size);
@@ -735,10 +748,35 @@ class ProductImportService {
       for (const pid of productIds) await shareNewWithBoutique(clientId, pid);
     }
 
+    /*
+     * Each photo set with what the browser needs to upload a dropped file onto it (2 Dec 2026): every size of that
+     * colour (all of the product's when no colour), the product's name and status (to offer publishing drafts that now
+     * have photos), and whether it has photos already (only a product with none gets a main photo from the sheet).
+     * More than MAX_PHOTOS_PER_SET in one set are left out and COUNTED, so the screen says so instead of silently.
+     */
+    const sets = [...photoLinks.values()];
+    const products = sets.length ? await prisma.product.findMany({
+      where: { clientId, id: { in: [...new Set(sets.map(s => s.productId))] } },
+      select: { id: true, title: true, status: true, _count: { select: { images: true } }, variants: { select: { id: true, colorName: true } } }
+    }) : [];
+    const byId = new Map(products.map(p => [p.id, p]));
     return {
       importId, createdProducts, createdVariants, updatedVariants, stockMovements,
       productIds: [...productIds],
-      photoLinks: [...photoLinks.values()].map(s => ({ ...s, urls: s.urls.slice(0, 20) }))
+      photoLinks: sets.map(set => {
+        const p = byId.get(set.productId);
+        const want = (set.colour ?? '').toLowerCase();
+        const variantIds = want
+          ? (p?.variants ?? []).filter(v => (v.colorName ?? '').trim().toLowerCase() === want).map(v => v.id)
+          : noColourTargets(p?.variants ?? []);
+        const urls = set.urls.slice(0, MAX_PHOTOS_PER_SET);
+        const files = set.files.slice(0, Math.max(0, MAX_PHOTOS_PER_SET - urls.length));
+        return {
+          productId: set.productId, colour: set.colour, urls, files, variantIds,
+          productTitle: p?.title ?? null, productStatus: p ? String(p.status) : null, hasPhotos: (p?._count.images ?? 0) > 0,
+          leftOut: set.urls.length + set.files.length - urls.length - files.length
+        };
+      })
     };
   }
 
