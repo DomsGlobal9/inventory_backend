@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import { verifyServiceToken } from '../middleware/service.middleware';
-import { KioskError, assertKioskReady, catalogue, heart, usageCheck, usageRecord, verifyLink } from '../services/tryon-kiosk';
+import { KioskError, assertKioskReady, catalogue, confirmLink, heart, usageCheck, usageRecord, verifyLink } from '../services/tryon-kiosk';
 
 /**
  * /api/v1/service/tryon -- the shop-floor try-on kiosk (TryOn2Buy), 2 Dec 2026. See services/tryon-kiosk.
@@ -56,6 +56,10 @@ router.use(verifyServiceToken);
 
 router.post('/kiosk-link/verify', kioskPass(false), linkLimit, async (req, res, next) => {
   try { res.json({ success: true, data: await verifyLink(req.body?.token, (req as any).service.issuer) }); } catch (e) { fail(res, e, next); }
+});
+
+router.post('/kiosk-link/confirm', kioskPass(false), linkLimit, async (req, res, next) => {
+  try { res.json({ success: true, data: await confirmLink(req.body?.token, (req as any).service.issuer) }); } catch (e) { fail(res, e, next); }
 });
 
 router.get('/catalogue', kioskPass(true), perShop, async (req, res, next) => {

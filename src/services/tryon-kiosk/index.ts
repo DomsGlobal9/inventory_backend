@@ -74,12 +74,31 @@ export async function verifyLink(token: unknown, issuer: string) {
   // One use, even when two calls race: only the call that flips used_at from empty wins.
   const won = await prisma.tryOnKioskLink.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date(), usedBy: issuer } });
   if (won.count !== 1) throw new KioskError(410, 'This link was already used. Open a new one from Inventory.', 'LINK_USED');
-  await prisma.tryOnKiosk.update({ where: { clientId: row.clientId }, data: { linkedAt: new Date(), linkedBy: row.userName ?? row.userId } });
+  // Not "linked" yet: the module may still refuse it (another account holds this shop). It confirms when it accepts.
   const [settings, shop] = await Promise.all([
     prisma.clientSettings.findUnique({ where: { clientId: row.clientId }, select: { businessName: true } }),
     prisma.onlineShop.findUnique({ where: { clientId: row.clientId }, select: { slug: true } }).catch(() => null)
   ]);
   return { clientId: row.clientId, shopName: settings?.businessName ?? null, slug: shop?.slug ?? null, linkedBy: { name: row.userName ?? null } };
+}
+
+/**
+ * The module accepted the link (2 Dec 2026, asked by TryOn2Buy): only now is the shop "linked", by whoever made the
+ * link. A verified link that the module refused (say, another account already holds this shop) never marks it.
+ * Same module only, within 15 minutes of the verify; a second confirm answers the same (safe to retry).
+ */
+export async function confirmLink(token: unknown, issuer: string) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 200) throw new KioskError(404, 'That link is not known.', 'LINK_UNKNOWN');
+  const row = await prisma.tryOnKioskLink.findUnique({ where: { tokenHash: hash(token) } });
+  if (!row || !row.usedAt || row.usedBy !== issuer) throw new KioskError(404, 'That link is not known, or it was not verified by you.', 'LINK_UNKNOWN');
+  if (row.confirmedAt) return { clientId: row.clientId, linked: true, linkedBy: { name: row.userName ?? null } };
+  if (Date.now() - row.usedAt.getTime() > 15 * 60_000) throw new KioskError(410, 'Too long since this link was checked. Open a new one from Inventory.', 'LINK_STALE');
+  const k = await prisma.tryOnKiosk.findUnique({ where: { clientId: row.clientId }, select: { on: true } });
+  if (!k?.on) throw new KioskError(403, 'The shop-floor kiosk is not switched on for this shop.', 'KIOSK_OFF');
+  const now = new Date();
+  await prisma.tryOnKioskLink.updateMany({ where: { id: row.id, confirmedAt: null }, data: { confirmedAt: now } });
+  await prisma.tryOnKiosk.update({ where: { clientId: row.clientId }, data: { linkedAt: now, linkedBy: row.userName ?? row.userId } });
+  return { clientId: row.clientId, linked: true, linkedBy: { name: row.userName ?? null } };
 }
 
 /* ---------------- the catalogue ---------------- */
@@ -141,7 +160,8 @@ export async function catalogue(clientId: string, q: { dressType?: unknown; colo
     if (p.soldBy && String(p.soldBy) !== 'PIECE') continue;       // cloth by the metre is not worn
     const groups = new Map<string, typeof p.variants>();
     for (const v of p.variants) {
-      const k = (v.colorName ?? '').trim().toLowerCase() || `~${v.variantCode}`;
+      // One entry per colour; a piece with no colours is ONE entry in all its sizes (not one per size).
+      const k = (v.colorName ?? '').trim().toLowerCase() || '~no-colour';
       groups.set(k, [...(groups.get(k) ?? []), v]);
     }
     const colours: any[] = [];

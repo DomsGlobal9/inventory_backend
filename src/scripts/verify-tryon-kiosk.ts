@@ -62,6 +62,8 @@ async function run() {
       R({ productKey: 'k-saree', title: 'Kiosk Silk Saree', category: 'WOMEN', dressType: 'Saree', basePrice: 9000, size: 'Free Size', color: 'Red', quantity: 2 }),
       R({ productKey: 'k-saree', size: 'Free Size', color: 'Green', quantity: 0 }),
       R({ productKey: 'k-kurti', title: 'Kiosk Cotton Kurti', category: 'WOMEN', dressType: 'Kurti', basePrice: 1200, size: 'M', quantity: 3 }),
+      R({ productKey: 'k-kurti', size: 'S', quantity: 1 }),
+      R({ productKey: 'k-kurti', size: 'L', quantity: 0 }),
       R({ productKey: 'k-dupatta', title: 'Kiosk Dupatta', category: 'WOMEN', dressType: 'Dupatta', basePrice: 700, size: 'Free Size', color: 'Pink', quantity: 4 }),
       R({ productKey: 'k-draft', title: 'Kiosk Draft Saree', category: 'WOMEN', dressType: 'Saree', basePrice: 5000, size: 'Free Size', color: 'Blue', quantity: 1 }),
       R({ productKey: 'k-cloth', title: 'Kiosk Cloth', category: 'WOMEN', dressType: 'Saree', basePrice: 400, size: 'Free Size', color: 'White', quantity: 9 })
@@ -115,10 +117,21 @@ async function run() {
     check(`a good one answers the shop (${JSON.stringify(v1.body?.data)?.slice(0, 120)})`, v1.status === 200 && v1.body?.data?.clientId === C && 'shopName' in v1.body.data && 'slug' in v1.body.data && !!v1.body.data.linkedBy, v1);
     const v2 = await call('/kiosk-link/verify', { token: pass(), body: { token } });
     check(`used again: 410 (${v2.body?.message})`, v2.status === 410, v2);
+    // Verified is not linked: only the module's confirm (after it accepted) links the shop.
+    const notYet = await call('/catalogue', { token: pass({ clientId: C }) });
+    check(`verified but not confirmed: still KIOSK_NOT_LINKED (${notYet.status})`, notYet.status === 403 && notYet.body?.error === 'KIOSK_NOT_LINKED', notYet);
+    check('confirm with a token nobody verified: 404', (await call('/kiosk-link/confirm', { token: pass(), body: { token: 'y'.repeat(32) } })).status === 404);
+    const cf1 = await call('/kiosk-link/confirm', { token: pass(), body: { token } });
+    const cf2 = await call('/kiosk-link/confirm', { token: pass(), body: { token } });
+    check(`confirm links the shop; a second confirm answers the same (${cf1.status}, ${cf2.status})`, cf1.status === 200 && cf1.body?.data?.linked === true && cf2.status === 200, { cf1: cf1.body, cf2: cf2.body });
     const l2 = await call(`${BASE}/services/tryon-kiosk/link`, { method: 'POST', cookie: shop.tokens.SUPER_ADMIN, body: {} });
     const t2 = new URL(l2.body.data.url).searchParams.get('link')!;
     const both = await Promise.all([1, 2, 3].map(() => call('/kiosk-link/verify', { token: pass(), body: { token: t2 } })));
     check(`three at once: exactly one 200 (${both.map(b => b.status).join(', ')})`, both.filter(b => b.status === 200).length === 1 && both.filter(b => b.status === 410).length === 2, both.map(b => b.status));
+    // That second link was verified but NOT confirmed (the module refused it): the shop keeps its first link.
+    const kNow = await prisma.tryOnKiosk.findUnique({ where: { clientId: C }, select: { linkedAt: true } });
+    const firstConfirm = await prisma.tryOnKioskLink.findFirst({ where: { clientId: C, confirmedAt: { not: null } }, select: { confirmedAt: true } });
+    check('a verified-but-refused second link does not change who linked the shop', !!kNow?.linkedAt && kNow.linkedAt.getTime() === firstConfirm?.confirmedAt?.getTime());
     const l3 = await call(`${BASE}/services/tryon-kiosk/link`, { method: 'POST', cookie: shop.tokens.SUPER_ADMIN, body: {} });
     const t3 = new URL(l3.body.data.url).searchParams.get('link')!;
     await prisma.tryOnKioskLink.updateMany({ where: { clientId: C, usedAt: null }, data: { expiresAt: new Date(Date.now() - 1000) } });
@@ -137,7 +150,8 @@ async function run() {
     check(`the shop's part photos by slot (${JSON.stringify(g?.parts)})`, g?.parts?.blouse === 'https://img.test/red-blouse.jpg' && g?.parts?.saree === 'https://img.test/red-drape.jpg', g);
     check(`the display photo is the colour's own, never a flat-lay (${s?.colours?.[0]?.photo})`, s?.colours?.[0]?.photo === 'https://img.test/red-own.jpg', s?.colours?.[0]);
     const k = items.find((i: any) => i.title === 'Kiosk Cotton Kurti');
-    check('the till-only kurti is there, as KURTHI, sizes [M]', k?.colours?.[0]?.garment?.category === 'KURTHI' && JSON.stringify(k.colours[0].sizes) === '["M"]', k);
+    check(`the till-only kurti (no colours) is ONE entry, KURTHI, sizes in stock only (${k?.colours?.map((c: any) => c.sizes.join('+')).join(' / ')})`,
+      k?.colours?.length === 1 && k.colours[0].garment?.category === 'KURTHI' && [...k.colours[0].sizes].sort().join(',') === 'M,S', k);
     const counts = cat.body?.data?.counts;
     check(`counts (${JSON.stringify(counts)})`, counts?.dressTypes?.Saree === 1 && counts?.dressTypes?.Kurti === 1 && counts?.colours?.Red === 1 && !counts?.dressTypes?.Dupatta, counts);
     check('filter by type', (await call('/catalogue?dressType=kurti', { token: pass({ clientId: C }) })).body?.data?.items?.map((i: any) => i.title).join() === 'Kiosk Cotton Kurti');

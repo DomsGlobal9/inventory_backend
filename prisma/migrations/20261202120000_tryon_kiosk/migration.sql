@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS "tryon_kiosk_links" (
     "expires_at" TIMESTAMP(3) NOT NULL,
     "used_at"    TIMESTAMP(3),
     "used_by"    TEXT,
+    "confirmed_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "tryon_kiosk_links_pkey" PRIMARY KEY ("id")
 );

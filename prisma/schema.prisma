@@ -6079,6 +6079,8 @@ model TryOnKioskLink {
   expiresAt DateTime  @map("expires_at")
   usedAt    DateTime? @map("used_at")
   usedBy    String?   @map("used_by")
+  /// Set when the module confirms it accepted the link (POST /kiosk-link/confirm): only then is the shop "linked".
+  confirmedAt DateTime? @map("confirmed_at")
   createdAt DateTime  @default(now()) @map("created_at")
 
   @@index([clientId, createdAt])
