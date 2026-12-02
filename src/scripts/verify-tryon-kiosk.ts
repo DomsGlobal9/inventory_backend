@@ -158,6 +158,116 @@ async function run() {
     check('filter by colour', (await call('/catalogue?colour=red', { token: pass({ clientId: C }) })).body?.data?.items?.map((i: any) => i.title).join() === 'Kiosk Silk Saree');
     const p1 = await call('/catalogue?pageSize=1&page=2', { token: pass({ clientId: C }) });
     check('pages: page 2 of size 1 has one, total 2', p1.body?.data?.items?.length === 1 && p1.body?.data?.total === 2, p1.body?.data);
+
+    console.log('D2. EVERY FILTER THE SHOP USES (2 Dec: "whatever is added in Inventory should show on the kiosk")');
+    // What the shop filled in from its own lists (Settings -> Catalogue), plus a second saree in Blue + Yellow.
+    await prisma.product.update({ where: { id: saree.id }, data: { occasions: ['Wedding', 'Festive'], fabric: 'Silk', craft: 'Zari', weave: 'Kanchipuram', border: 'Temple', blouse: 'With blouse piece' } });
+    await prisma.product.update({ where: { id: kurti.id }, data: { occasions: ['Daily wear'], fabric: 'Cotton', pattern: 'Floral' } });
+    const more = [
+      R({ productKey: 'k-cotton', title: 'Kiosk Cotton Saree', category: 'WOMEN', dressType: 'Saree', basePrice: 4000, size: 'Free Size', color: 'Blue', quantity: 2 }),
+      R({ productKey: 'k-cotton', size: 'Free Size', color: 'Yellow', quantity: 1 })
+    ];
+    const plan2: any = await productImportService.plan(C, more, HELD);
+    const done2: any = await productImportService.apply(C, more, HELD, undefined, plan2.fingerprint);
+    const cot = (await prisma.product.findFirst({ where: { id: { in: done2.productIds } }, select: { id: true, variants: { select: { id: true, colorName: true } } } }))!;
+    await prisma.product.update({ where: { id: cot.id }, data: { status: 'ACTIVE', occasions: ['Wedding', ' wedding '], fabric: 'cotton' } });
+    for (const v of cot.variants) {
+      await prisma.productVariant.update({ where: { id: v.id }, data: { sellingPrice: v.colorName === 'Yellow' ? 4500 : 4000 } });
+      await img(cot.id, `https://img.test/cot-${v.colorName}.jpg`, { variantId: v.id, view: 'front', generated: true });
+      await img(cot.id, `https://img.test/cot-${v.colorName}-own.jpg`, { variantId: v.id });
+    }
+    const F = async (qs = '') => (await call(`/catalogue${qs}`, { token: pass({ clientId: C }) })).body?.data;
+    const titles = (d: any) => (d?.items ?? []).map((i: any) => i.title).sort().join(' + ');
+    const facet = (d: any, k: string) => d?.facets?.find((f: any) => f.key === k);
+    const cnt = (d: any, k: string, v: string) => facet(d, k)?.values?.find((x: any) => x.value === v)?.count;
+    const all = await F();
+    check(`all three pieces (${titles(all)})`, all?.total === 3, all);
+    check(`filters in the order to show them (${all?.facets?.map((f: any) => f.key).join(', ')})`,
+      all?.facets?.map((f: any) => f.key).join() === 'dressType,occasion,colour,fabric,craft,weave,pattern,border,blouse,price', all?.facets);
+    check(`each with its label and kind (${all?.facets?.map((f: any) => `${f.label}:${f.kind}`).join(', ')})`,
+      facet(all, 'dressType')?.kind === 'words' && facet(all, 'colour')?.kind === 'swatches' && facet(all, 'occasion')?.kind === 'chips' && facet(all, 'price')?.kind === 'bands' && facet(all, 'price')?.label === 'Budget' && facet(all, 'weave')?.label === 'Saree type' && facet(all, 'craft')?.label === 'Craft / work');
+    check(`type: Saree 2, Kurti 1`, cnt(all, 'dressType', 'Saree') === 2 && cnt(all, 'dressType', 'Kurti') === 1, facet(all, 'dressType'));
+    check(`occasion: Wedding 2 ("wedding " on the cotton saree is the same word), Festive 1, Daily wear 1 (${JSON.stringify(facet(all, 'occasion')?.values)})`,
+      cnt(all, 'occasion', 'Wedding') === 2 && cnt(all, 'occasion', 'Festive') === 1 && cnt(all, 'occasion', 'Daily wear') === 1 && facet(all, 'occasion').values.length === 3, facet(all, 'occasion'));
+    check(`fabric: Silk 1, Cotton 2 ("cotton" and "Cotton" are one) (${JSON.stringify(facet(all, 'fabric')?.values)})`, cnt(all, 'fabric', 'Silk') === 1 && facet(all, 'fabric').values.length === 2 && facet(all, 'fabric').values.some((v: any) => /^cotton$/i.test(v.value) && v.count === 2), facet(all, 'fabric'));
+    check('colours carry their swatch colour (hex)', facet(all, 'colour')?.values?.every((v: any) => 'hex' in v) && cnt(all, 'colour', 'Blue') === 1 && cnt(all, 'colour', 'Yellow') === 1, facet(all, 'colour'));
+    check(`budget bands: Under 5,000 = 2 (kurti 1,200, cotton saree 4,000/4,500), 5,000 to 10,000 = 1; empty bands left out (${JSON.stringify(facet(all, 'price')?.values)})`,
+      cnt(all, 'price', '0-5000') === 2 && cnt(all, 'price', '5000-10000') === 1 && facet(all, 'price').values.length === 2 && facet(all, 'price').values[0].label === 'Under ₹5,000', facet(all, 'price'));
+    const silk = all?.items?.find((i: any) => i.title === 'Kiosk Silk Saree'), cotton = all?.items?.find((i: any) => i.title === 'Kiosk Cotton Saree');
+    check(`a card has its details (${JSON.stringify({ o: silk?.occasions, f: silk?.fabric, c: silk?.craft, w: silk?.weave, b: silk?.border, bl: silk?.blouse, p: silk?.price, pm: silk?.priceMax })})`,
+      silk?.occasions?.join() === 'Wedding,Festive' && silk.fabric === 'Silk' && silk.craft === 'Zari' && silk.weave === 'Kanchipuram' && silk.border === 'Temple' && silk.blouse === 'With blouse piece' && silk.pattern === null && silk.price === 9000 && silk.priceMax === 9000, silk);
+    check(`a card's occasions said twice are one; priceMax is the dearest colour (${JSON.stringify({ o: cotton?.occasions, p: cotton?.price, pm: cotton?.priceMax })})`, cotton?.occasions?.join() === 'Wedding' && cotton.priceMax === 4500, cotton);
+    const wed = await F('?occasion=Wedding');
+    check(`?occasion=Wedding: the two sarees (${titles(wed)})`, titles(wed) === 'Kiosk Cotton Saree + Kiosk Silk Saree');
+    check(`...and the counts follow it: Kurti 0 (listed, so it can be seen and is not a dead end), Saree 2`, cnt(wed, 'dressType', 'Kurti') === 0 && cnt(wed, 'dressType', 'Saree') === 2, facet(wed, 'dressType'));
+    check(`...a filter's own counts leave its own choice out (Daily wear still 1)`, cnt(wed, 'occasion', 'Daily wear') === 1 && cnt(wed, 'occasion', 'Wedding') === 2, facet(wed, 'occasion'));
+    check(`...budget under that choice: Under 5,000 = 1 (only the cotton saree)`, cnt(wed, 'price', '0-5000') === 1, facet(wed, 'price'));
+    check(`...the old counts stay as they were (whole kiosk: Kurti 1)`, wed?.counts?.dressTypes?.Kurti === 1, wed?.counts);
+    check(`?occasion=wedding&fabric=SILK (any letter case): the silk saree (${titles(await F('?occasion=wedding&fabric=SILK'))})`, titles(await F('?occasion=wedding&fabric=SILK')) === 'Kiosk Silk Saree');
+    check(`?fabric=Silk,Cotton (either one): all three`, (await F('?fabric=Silk,Cotton'))?.total === 3);
+    check(`?price=0-5000: kurti + cotton saree (${titles(await F('?price=0-5000'))})`, titles(await F('?price=0-5000')) === 'Kiosk Cotton Kurti + Kiosk Cotton Saree');
+    check(`?price=5000-15000: the silk saree`, titles(await F('?price=5000-15000')) === 'Kiosk Silk Saree');
+    check(`?price=4500-5000: the cotton saree (its Yellow is 4,500)`, titles(await F('?price=4500-5000')) === 'Kiosk Cotton Saree');
+    const none = await F('?price=50000-');
+    check(`?price=50000- (no top): nothing, total 0, no error`, none?.total === 0 && none?.items?.length === 0, none);
+    for (const bad of ['abc', '5000-1000', '5000']) {
+      const r = await call(`/catalogue?price=${bad}`, { token: pass({ clientId: C }) });
+      check(`a price that is not from-to ("${bad}"): 400 in words (${r.body?.message})`, r.status === 400 && /price/.test(r.body?.message ?? ''), r);
+    }
+    const mix = await F('?dressType=Saree&occasion=Wedding&colour=yellow&fabric=cotton&price=0-5000');
+    check(`five filters together: the cotton saree (${titles(mix)})`, titles(mix) === 'Kiosk Cotton Saree');
+    const dead = await F('?occasion=Wedding&dressType=Kurti');
+    check(`a combination with nothing: empty, and both choices still listed so they can be undone`, dead?.total === 0 && cnt(dead, 'dressType', 'Kurti') === 0 && cnt(dead, 'occasion', 'Wedding') === 0, dead?.facets);
+    check(`unknown or empty filters are ignored (?foo=bar&occasion=)`, (await F('?foo=bar&occasion='))?.total === 3);
+    check(`the old ?dressType=kurti and ?colour=red still work`, titles(await F('?dressType=kurti')) === 'Kiosk Cotton Kurti' && titles(await F('?colour=red')) === 'Kiosk Silk Saree');
+    check(`?dressType=saree finds by the studio's kind too, as before`, (await F('?dressType=SAREE'))?.total === 2);
+
+    console.log('D3. INSTANT (owner: "any new products, filters, colours: everything should update instantly")');
+    const V = async () => (await call('/catalogue/version', { token: pass({ clientId: C }) }));
+    const v0 = await V();
+    check(`a version to check cheaply (${v0.body?.data?.version}), never stored by a cache`, v0.status === 200 && /^[0-9a-f]{16}$/.test(v0.body?.data?.version ?? ''), v0);
+    check('nothing changed: the same version', (await V()).body?.data?.version === v0.body.data.version);
+    check('the catalogue answer carries the same version', (await F())?.version === v0.body.data.version);
+    let last = v0.body.data.version;
+    const changed = async (what: string, after: () => Promise<boolean>) => {
+      const v = (await V()).body?.data?.version;
+      const seen = await after();
+      check(`${what}: new version at once (${last} -> ${v}) and the very next catalogue shows it`, !!v && v !== last && seen, { v, last });
+      last = v;
+    };
+    await prisma.product.update({ where: { id: saree.id }, data: { occasions: ['Wedding', 'Festive', 'Haldi'] } });
+    await changed('a new occasion on a piece', async () => cnt(await F(), 'occasion', 'Haldi') === 1);
+    const teal = await prisma.productVariant.create({ data: { clientId: C, productId: cot.id, sku: `KT-${Date.now()}`, variantCode: `KT-${Date.now()}`, colorName: 'Teal', hexCode: '#008080', size: 'Free Size', sellingPrice: 4200 } as any });
+    const loc = (await prisma.stockLocation.findFirst({ where: { clientId: C, active: true }, select: { id: true } }))!;
+    await prisma.inventoryStock.create({ data: { clientId: C, variantId: teal.id, locationId: loc.id, quantity: 2 } as any });
+    await img(cot.id, 'https://img.test/cot-teal-front.jpg', { variantId: teal.id, view: 'front', generated: true });
+    await changed('a new colour with stock and a photo', async () => (await F())?.items?.find((i: any) => i.title === 'Kiosk Cotton Saree')?.colours?.some((c: any) => c.name === 'Teal' && c.hex === '#008080') === true);
+    await prisma.inventoryStock.updateMany({ where: { variantId: teal.id }, data: { quantity: 0 } });
+    await changed('that colour sold out', async () => !(await F())?.items?.find((i: any) => i.title === 'Kiosk Cotton Saree')?.colours?.some((c: any) => c.name === 'Teal'));
+    await img(saree.id, 'https://img.test/red-front-2.jpg', { variantId: red.id, view: 'front', generated: true, orderIndex: 0 });
+    await changed('a new photo', async () => true);
+    await prisma.productVariant.update({ where: { id: red.id }, data: { sellingPrice: 30000 } });
+    await changed('a new price (the budget band moves)', async () => cnt(await F(), 'price', '25000-50000') === 1);
+    const more3 = [R({ productKey: 'k-new', title: 'Kiosk New Lehenga', category: 'WOMEN', dressType: 'Lehenga', basePrice: 15000, size: 'Free Size', color: 'Gold', quantity: 1 })];
+    const plan3: any = await productImportService.plan(C, more3, HELD);
+    const done3: any = await productImportService.apply(C, more3, HELD, undefined, plan3.fingerprint);
+    const leh = (await prisma.product.findFirst({ where: { id: { in: done3.productIds } }, select: { id: true, variants: { select: { id: true } } } }))!;
+    await prisma.product.update({ where: { id: leh.id }, data: { status: 'ACTIVE', occasions: ['Sangeet'] } });
+    await img(leh.id, 'https://img.test/leh-front.jpg', { variantId: leh.variants[0].id, view: 'front', generated: true });
+    await changed('a new piece of a new type with a new occasion', async () => { const d = await F(); return cnt(d, 'dressType', 'Lehenga') === 1 && cnt(d, 'occasion', 'Sangeet') === 1; });
+    const store2 = await prisma.stockLocation.findMany({ where: { clientId: C }, select: { id: true } });
+    await prisma.stockLocation.update({ where: { id: loc.id }, data: { active: false } });
+    await changed('the store closed (nothing in stock anywhere open)', async () => (await F())?.total === 0 || store2.length > 1);
+    await prisma.stockLocation.update({ where: { id: loc.id }, data: { active: true } });
+    await changed('the store open again', async () => (await F())?.total! > 0);
+    await prisma.productImage.deleteMany({ where: { productId: leh.id } });
+    await prisma.inventoryStock.deleteMany({ where: { variantId: { in: leh.variants.map(v => v.id) } } });
+    await prisma.productVariant.deleteMany({ where: { productId: leh.id } });
+    await prisma.product.delete({ where: { id: leh.id } });
+    await changed('a piece erased outright (its row gone)', async () => cnt(await F(), 'dressType', 'Lehenga') === undefined);
+    await prisma.productVariant.update({ where: { id: red.id }, data: { sellingPrice: 9000 } });
+    await prisma.product.update({ where: { id: cot.id }, data: { trashedAt: new Date(), status: 'TRASHED' as any } });
+
     await prisma.product.update({ where: { id: kurti.id }, data: { trashedAt: new Date(), status: 'TRASHED' as any } });
     check('a binned piece leaves the catalogue', !(await call('/catalogue', { token: pass({ clientId: C }) })).body?.data?.items?.some((i: any) => i.title === 'Kiosk Cotton Kurti'));
 

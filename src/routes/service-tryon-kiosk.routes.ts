@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import { verifyServiceToken } from '../middleware/service.middleware';
-import { KioskError, assertKioskReady, catalogue, confirmLink, heart, usageCheck, usageRecord, verifyLink } from '../services/tryon-kiosk';
+import { KioskError, assertKioskReady, catalogue, catalogueVersion, confirmLink, heart, usageCheck, usageRecord, verifyLink } from '../services/tryon-kiosk';
 
 /**
  * /api/v1/service/tryon -- the shop-floor try-on kiosk (TryOn2Buy), 2 Dec 2026. See services/tryon-kiosk.
@@ -60,6 +60,16 @@ router.post('/kiosk-link/verify', kioskPass(false), linkLimit, async (req, res, 
 
 router.post('/kiosk-link/confirm', kioskPass(false), linkLimit, async (req, res, next) => {
   try { res.json({ success: true, data: await confirmLink(req.body?.token, (req as any).service.issuer) }); } catch (e) { fail(res, e, next); }
+});
+
+// "Has anything changed?": its own allowance (one a second per shop), so checking often never eats into browsing.
+const versionLimit = rateLimit({
+  windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => `version|${(req as any).service?.issuer}|${(req as any).service?.clientId ?? 'none'}`,
+  message: { success: false, message: 'Ask at most once a second whether the catalogue changed.' }
+});
+router.get('/catalogue/version', kioskPass(true), versionLimit, async (req, res, next) => {
+  try { res.set('Cache-Control', 'no-store').json({ success: true, data: await catalogueVersion((req as any).kioskShop) }); } catch (e) { fail(res, e, next); }
 });
 
 router.get('/catalogue', kioskPass(true), perShop, async (req, res, next) => {

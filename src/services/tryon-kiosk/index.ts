@@ -128,18 +128,71 @@ function garmentFor(images: Img[], colourIds: Set<string>) {
   return { front: https(front?.url), photo: https(photo?.url), parts };
 }
 
-export async function catalogue(clientId: string, q: { dressType?: unknown; colour?: unknown; page?: unknown; pageSize?: unknown }) {
+/*
+ * The kiosk's filters (2 Dec 2026, TryOn2Buy: "whatever is added in Inventory should show on the kiosk"). Sent as a
+ * generic list the kiosk draws as it is, so a list the shop fills in later shows up there with no change on their side.
+ * Each from the product's own fields, filled from the shop's lists in Settings -> Catalogue.
+ */
+type FacetKey = 'dressType' | 'occasion' | 'colour' | 'fabric' | 'craft' | 'weave' | 'pattern' | 'border' | 'blouse' | 'price';
+const FACETS: { key: FacetKey; label: string; kind: 'words' | 'chips' | 'swatches' | 'bands' }[] = [
+  { key: 'dressType', label: 'Type', kind: 'words' },
+  { key: 'occasion', label: 'Occasion', kind: 'chips' },
+  { key: 'colour', label: 'Colour', kind: 'swatches' },
+  { key: 'fabric', label: 'Fabric', kind: 'chips' },
+  { key: 'craft', label: 'Craft / work', kind: 'chips' },
+  { key: 'weave', label: 'Saree type', kind: 'chips' },
+  { key: 'pattern', label: 'Pattern', kind: 'chips' },
+  { key: 'border', label: 'Border', kind: 'chips' },
+  { key: 'blouse', label: 'Blouse', kind: 'chips' },
+  { key: 'price', label: 'Budget', kind: 'bands' }
+];
+/** Budget bands, per piece: from (included) to (not included); the last has no top. */
+const BANDS: { from: number; to: number | null; label: string }[] = [
+  { from: 0, to: 5000, label: 'Under ₹5,000' },
+  { from: 5000, to: 10000, label: '₹5,000 to ₹10,000' },
+  { from: 10000, to: 25000, label: '₹10,000 to ₹25,000' },
+  { from: 25000, to: 50000, label: '₹25,000 to ₹50,000' },
+  { from: 50000, to: null, label: '₹50,000 and above' }
+];
+const bandValue = (b: { from: number; to: number | null }) => `${b.from}-${b.to ?? ''}`;
+const low = (s: unknown) => String(s ?? '').trim().toLowerCase();
+/** "Silk" or "Silk,Cotton" (either one); blanks and repeats dropped; at most 20, 60 letters each. */
+const wanted = (v: unknown) => {
+  if (Array.isArray(v)) v = v.join(',');
+  if (typeof v !== 'string') return [];
+  return [...new Set(v.split(',').map(low).filter(Boolean).map(s => s.slice(0, 60)))].slice(0, 20);
+};
+/** "5000-15000", "0-5000", "50000-" (no top): from included, to not included. Anything else: no price filter. */
+function rangesOf(v: unknown) {
+  const out: { from: number; to: number | null }[] = [];
+  for (const part of wanted(v)) {
+    const m = /^(\d{1,9})-(\d{1,9})?$/.exec(part);
+    if (!m) throw new KioskError(400, `price is from-to in rupees, like 5000-15000 or 50000- (got "${part}").`);
+    const from = Number(m[1]), to = m[2] !== undefined ? Number(m[2]) : null;
+    if (to !== null && to <= from) throw new KioskError(400, `price ${part}: the second number must be bigger.`);
+    out.push({ from, to });
+  }
+  return out;
+}
+const inRange = (p: number, r: { from: number; to: number | null }) => p >= r.from && (r.to === null || p < r.to);
+
+export async function catalogue(clientId: string, q: Record<string, unknown>) {
   const page = Math.max(1, Math.min(500, Number.parseInt(String(q.page ?? '1'), 10) || 1));
   const pageSize = Math.max(1, Math.min(48, Number.parseInt(String(q.pageSize ?? '24'), 10) || 24));
-  const wantType = typeof q.dressType === 'string' ? q.dressType.trim().toLowerCase() : '';
-  const wantColour = typeof q.colour === 'string' ? q.colour.trim().toLowerCase() : '';
+  // Every facet can be asked for by its key; several values in one = any of them; facets together = all of them.
+  const chosen: Partial<Record<FacetKey, string[]>> = {};
+  for (const f of FACETS) if (f.key !== 'price') { const w = wanted(q[f.key]); if (w.length) chosen[f.key] = w; }
+  const prices = rangesOf(q.price);
 
+  // Taken BEFORE the pieces are read: a change landing during the read shows as a new version on the next check.
+  const versionNow = await catalogueVersion(clientId);
   const stores = (await prisma.stockLocation.findMany({ where: { clientId, active: true }, select: { id: true } })).map(l => l.id);
   const products = await prisma.product.findMany({
     where: { clientId, status: 'ACTIVE', trashedAt: null },
     orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     select: {
       id: true, productCode: true, title: true, dressType: true, basePrice: true, soldBy: true,
+      fabric: true, craft: true, weave: true, pattern: true, border: true, blouse: true, occasions: true,
       images: { where: { imageType: { in: ['COVER', 'GALLERY', 'RAW_UPLOAD'] as any } }, select: { url: true, view: true, variantId: true, generated: true, slot: true, imageType: true, isPrimary: true, orderIndex: true } },
       variants: {
         orderBy: [{ colorName: 'asc' }, { variantCode: 'asc' }],
@@ -152,8 +205,12 @@ export async function catalogue(clientId: string, q: { dressType?: unknown; colo
     }
   });
 
-  const items: any[] = [];
+  // The pool: every piece a shopper could try on now (the studio can dress it, worn not cut, in stock, photographed).
+  type Entry = { item: any; category: string; values: Record<Exclude<FacetKey, 'price'>, string[]>; prices: number[]; hex: Map<string, string | null> };
+  const pool: Entry[] = [];
   const typeCount: Record<string, number> = {}, colourCount: Record<string, number> = {};
+  const shown = new Map<string, string>();     // the first way a value was written, for showing ("Dark Blue", not "dark blue")
+  const keep = (s: string | null | undefined) => { const t = (s ?? '').trim(); if (t && !shown.has(low(t))) shown.set(low(t), t); return low(t); };
   for (const p of products) {
     const category = categoryFor(p.dressType);
     if (category === 'DEFAULT') continue;                        // a garment the studio cannot dress
@@ -186,15 +243,94 @@ export async function catalogue(clientId: string, q: { dressType?: unknown; colo
     const typeName = (p.dressType ?? '').trim();
     typeCount[typeName] = (typeCount[typeName] ?? 0) + 1;
     for (const c of colours) if (c.name) colourCount[c.name] = (colourCount[c.name] ?? 0) + 1;
-    if (wantType && typeName.toLowerCase() !== wantType && category.toLowerCase() !== wantType) continue;
-    if (wantColour && !colours.some(c => (c.name ?? '').toLowerCase() === wantColour)) continue;
-    items.push({ productCode: p.productCode, title: p.title, dressType: p.dressType, price: Number(p.basePrice), colours });
+    // "Wedding" and "wedding " are one occasion (the first way it was written is shown).
+    const occasions: string[] = [];
+    for (const o of p.occasions ?? []) { const t = o.trim(); if (t && !occasions.some(x => low(x) === low(t))) occasions.push(t); }
+    const piecePrices = colours.map(c => c.price).filter(n => Number.isFinite(n));
+    const hex = new Map<string, string | null>();
+    for (const c of colours) if (c.name) hex.set(low(c.name), c.hex);
+    pool.push({
+      category,
+      values: {
+        dressType: [keep(typeName)].filter(Boolean),
+        occasion: occasions.map(keep),
+        colour: colours.map(c => keep(c.name)).filter(Boolean),
+        fabric: [keep(p.fabric)].filter(Boolean), craft: [keep(p.craft)].filter(Boolean), weave: [keep(p.weave)].filter(Boolean),
+        pattern: [keep(p.pattern)].filter(Boolean), border: [keep(p.border)].filter(Boolean), blouse: [keep(p.blouse)].filter(Boolean)
+      },
+      prices: piecePrices, hex,
+      item: {
+        productCode: p.productCode, title: p.title, dressType: p.dressType, price: Number(p.basePrice),
+        priceMax: piecePrices.length ? Math.max(...piecePrices) : Number(p.basePrice),
+        occasions, fabric: p.fabric?.trim() || null, craft: p.craft?.trim() || null, weave: p.weave?.trim() || null,
+        pattern: p.pattern?.trim() || null, border: p.border?.trim() || null, blouse: p.blouse?.trim() || null,
+        colours
+      }
+    });
   }
+
+  /** Does this piece pass every chosen facet except `skip` (a facet's own counts leave its own choice out)? */
+  const passes = (e: Entry, skip?: FacetKey) => {
+    for (const [k, want] of Object.entries(chosen) as [Exclude<FacetKey, 'price'>, string[]][]) {
+      if (k === skip) continue;
+      // Type: the shop's own word, or the studio's kind ("lehenga" finds "Bridal Lehenga" too), as before.
+      const has = k === 'dressType' ? [...e.values.dressType, low(e.category)] : e.values[k];
+      if (!want.some(w => has.includes(w))) return false;
+    }
+    if (skip !== 'price' && prices.length && !e.prices.some(p => prices.some(r => inRange(p, r)))) return false;
+    return true;
+  };
+  const items = pool.filter(e => passes(e)).map(e => e.item);
+
+  // Facets: every value some piece in the pool has; its count = the pieces a shopper would see on choosing it, given
+  // the OTHER choices (0 = choosing it now would show nothing). A value already chosen is always listed.
+  const facets = FACETS.map(f => {
+    const others = pool.filter(e => passes(e, f.key));
+    if (f.key === 'price') {
+      const values = BANDS.map(b => ({
+        value: bandValue(b), label: b.label,
+        count: others.filter(e => e.prices.some(p => inRange(p, b))).length,
+        inPool: pool.some(e => e.prices.some(p => inRange(p, b)))
+      })).filter(v => v.inPool).map(({ inPool, ...v }) => v);
+      return { key: f.key, label: f.label, kind: f.kind, values };
+    }
+    const key = f.key;
+    const all = new Set<string>(pool.flatMap(e => e.values[key]));
+    for (const c of chosen[key] ?? []) if (shown.has(c)) all.add(c);
+    const values = [...all].map(v => {
+      const row: any = { value: shown.get(v) ?? v, count: others.filter(e => e.values[key].includes(v)).length };
+      if (f.key === 'colour') row.hex = pool.find(e => e.hex.has(v))?.hex.get(v) ?? null;
+      return row;
+    }).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+    return { key: f.key, label: f.label, kind: f.kind, values };
+  }).filter(f => f.values.length);
+
   return {
     items: items.slice((page - 1) * pageSize, page * pageSize),
+    facets,
+    // Kept as it was (the live kiosk reads it): every piece in the pool, before any filter.
     counts: { dressTypes: typeCount, colours: colourCount },
-    page, pageSize, total: items.length
+    page, pageSize, total: items.length,
+    version: versionNow.version
   };
+}
+
+/**
+ * "Has anything on the kiosk changed?" -- cheap enough to ask every few seconds, so a new piece, colour, photo, stock,
+ * price, occasion or any other filter value shows on the screen at once (owner, 2 Dec: "everything should update
+ * instantly"). Built on the change stamp the DATABASE keeps on every product (20261125150000_catalogue_changed_at:
+ * the product, its colours/sizes, stock, store availability, photos, holds), plus what that stamp cannot see: a
+ * product erased outright (the count), and a store opened or closed. Same version = same catalogue; ask /catalogue
+ * again only when it changes.
+ */
+export async function catalogueVersion(clientId: string) {
+  const [p, l] = await Promise.all([
+    prisma.product.aggregate({ where: { clientId }, _count: { _all: true }, _max: { catalogueChangedAt: true } }),
+    prisma.stockLocation.aggregate({ where: { clientId }, _count: { _all: true }, _max: { updatedAt: true } })
+  ]);
+  const changedAt = [p._max.catalogueChangedAt, l._max.updatedAt].filter(Boolean).map(d => d!.getTime());
+  const raw = `${p._count._all}|${p._max.catalogueChangedAt?.toISOString() ?? '-'}|${l._count._all}|${l._max.updatedAt?.toISOString() ?? '-'}`;
+  return { version: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16), changedAt: changedAt.length ? new Date(Math.max(...changedAt)) : null };
 }
 
 /* ---------------- the allowance, and hearts ---------------- */
