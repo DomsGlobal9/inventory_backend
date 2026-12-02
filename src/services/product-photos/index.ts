@@ -34,13 +34,15 @@ const APPLE = /\.(heic|heif)$/i;
 const norm = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-{2,}/g, '-').replace(/^-|-$/g, '');
 
 type Variant = { id: string; sku: string; variantCode: string; colorName: string | null };
-type Product = { id: string; title: string; productCode: string; status: string; variants: Variant[]; hasPhotos: boolean };
+type Product = { id: string; title: string; productCode: string; status: string; variants: Variant[]; hasPhotos: boolean; dressType?: string | null };
 
 export type Match = {
   name: string;
   status: 'MATCHED' | 'UNMATCHED' | 'NOT_A_PHOTO';
   reason?: string;
   productId?: string; productTitle?: string; productCode?: string; productStatus?: string;
+  /** The garment, so the screen knows whether the catalog views can be made for it (2 Dec 2026). */
+  dressType?: string | null;
   /** The colour the photo shows (null: the piece as a whole), and every variant of it. */
   colour?: string | null; variantIds?: string[];
   /** Its place among that colour's photos, when the name says (KS-104-green-2.jpg -> 2). */
@@ -54,12 +56,12 @@ async function catalogue(clientId: string): Promise<Product[]> {
   const rows = await prisma.product.findMany({
     where: { clientId, trashedAt: null, status: { not: 'TRASHED' as any } },
     select: {
-      id: true, title: true, productCode: true, status: true,
+      id: true, title: true, productCode: true, status: true, dressType: true,
       variants: { select: { id: true, sku: true, variantCode: true, colorName: true } },
       images: { where: { imageType: { in: ['COVER', 'GALLERY'] as any } }, select: { id: true }, take: 1 }
     }
   });
-  return rows.map(r => ({ id: r.id, title: r.title, productCode: r.productCode, status: String(r.status), variants: r.variants, hasPhotos: r.images.length > 0 }));
+  return rows.map(r => ({ id: r.id, title: r.title, productCode: r.productCode, status: String(r.status), variants: r.variants, hasPhotos: r.images.length > 0, dressType: r.dressType }));
 }
 
 /** Which product (and colour) each file name is for. Names only; the files stay in the browser. */
@@ -120,7 +122,7 @@ export async function match(clientId: string, rawNames: unknown): Promise<{ file
     const p: Product = (found as any).product;
     return {
       name, status: 'MATCHED', productId: p.id, productTitle: p.title, productCode: p.productCode, productStatus: p.status,
-      colour: found.colour ?? null, variantIds: found.variantIds ?? [], position, hasPhotos: p.hasPhotos
+      colour: found.colour ?? null, variantIds: found.variantIds ?? [], position, hasPhotos: p.hasPhotos, dressType: p.dressType ?? null
     };
   });
 

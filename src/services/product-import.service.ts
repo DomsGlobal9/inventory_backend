@@ -536,7 +536,7 @@ class ProductImportService {
       warnings.push({
         rowNumber: 0,
         message: addsPhotos
-          ? `${newProducts} new ${newProducts === 1 ? 'product arrives' : 'products arrive'} as a draft. The photo links are added next; then publish the ones with photos.`
+          ? `${newProducts} new ${newProducts === 1 ? 'product arrives' : 'products arrive'} as a draft. Their photos are added straight after; then publish the ones with photos.`
           : `${newProducts} new ${newProducts === 1 ? 'product arrives' : 'products arrive'} as a draft, with no photos yet. Add their photos next (a folder named by SKU works), then publish.`
       });
     }
@@ -775,7 +775,7 @@ class ProductImportService {
     const sets = [...photoLinks.values()];
     const products = sets.length ? await prisma.product.findMany({
       where: { clientId, id: { in: [...new Set(sets.map(s => s.productId))] } },
-      select: { id: true, title: true, status: true, _count: { select: { images: true } }, variants: { select: { id: true, colorName: true } },
+      select: { id: true, title: true, status: true, dressType: true, _count: { select: { images: true } }, variants: { select: { id: true, colorName: true } },
         images: { where: { generated: false }, select: { fileName: true } } }
     }) : [];
     // A photo named again (the same sheet and folder imported twice) is already on the product: said, not uploaded
@@ -798,6 +798,7 @@ class ProductImportService {
           productId: set.productId, colour: set.colour, urls, files, variantIds,
           already: files.filter(f => have.has(stem(f))),
           productTitle: p?.title ?? null, productStatus: p ? String(p.status) : null, hasPhotos: (p?._count.images ?? 0) > 0,
+          dressType: p?.dressType ?? null,   // so the catalog views can start after the photos, as on Add product
           leftOut: set.urls.length + set.files.length - urls.length - files.length
         };
       })

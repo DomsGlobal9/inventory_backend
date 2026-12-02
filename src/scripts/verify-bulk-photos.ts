@@ -85,7 +85,7 @@ const SITE = 'http://127.0.0.1:18201';
 
     const plan = await owner('POST', '/products/import/validate', { rows });
     check('the good file can be imported', plan.body?.data?.canApply === true, plan.body);
-    check('the preview says the photo links are added next', /photo links are added next/.test(JSON.stringify(plan.body?.data?.warnings)), plan.body?.data?.warnings);
+    check('the preview says the photos are added straight after', /photos are added straight after/.test(JSON.stringify(plan.body?.data?.warnings)), plan.body?.data?.warnings);
     const applied = await owner('POST', '/products/import/apply', { rows, fingerprint: plan.body.data.fingerprint });
     const d = applied.body?.data;
     check('the import went in', applied.status === 200 && d?.createdProducts === 2, applied.body);
