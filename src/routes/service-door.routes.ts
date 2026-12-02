@@ -4,6 +4,7 @@ import { grants } from '../config/permissions';
 import { doorAuth } from '../services/service-door/auth';
 import { AREAS, matchRoute } from '../services/service-door/catalogue';
 import { openApi } from '../services/service-door/openapi';
+import tryonKioskRoutes from './service-tryon-kiosk.routes';
 
 /**
  * /api/v1/service -- Inventory's features for other ScaleEzy modules (services/service-door). The health check and
@@ -19,6 +20,9 @@ router.get('/openapi.json', (req, res) => {
   const base = `${req.protocol}://${req.get('host')}/api/v1/service`;
   res.json(openApi(base));
 });
+
+// The shop-floor try-on kiosk (TryOn2Buy, 2 Dec 2026): its own pass rules, ahead of the general check (routes/service-tryon-kiosk).
+router.use('/tryon', tryonKioskRoutes);
 
 router.use(verifyServiceToken, doorAuth);
 

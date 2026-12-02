@@ -6052,3 +6052,60 @@ model ConsignmentHold {
   @@unique([lineId, locationId])
   @@map("consignment_holds")
 }
+
+/// Shop-floor try-on kiosk (TryOn2Buy), 2 Dec 2026. Off until ScaleEzy switches it on in the Platform Console; then the
+/// owner links a kiosk once (a one-time link) and TryOn2Buy reads the shop's try-on catalogue through the service door.
+/// Its own tables, not columns on client_settings: a server one version behind never meets a column it does not know.
+model TryOnKiosk {
+  clientId     String    @id @map("client_id")
+  on           Boolean   @default(false)
+  /// Set when TryOn2Buy proved a link for this shop (POST /service/tryon/kiosk-link/verify).
+  linkedAt     DateTime? @map("linked_at")
+  linkedBy     String?   @map("linked_by")
+  updatedBy    String?   @map("updated_by")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@map("tryon_kiosks")
+}
+
+/// A one-time link the owner opens on TryOn2Buy (10 minutes, single use). Only its sha256 is kept.
+model TryOnKioskLink {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique @map("token_hash")
+  clientId  String    @map("client_id")
+  userId    String    @map("user_id")
+  userName  String?   @map("user_name")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  usedBy    String?   @map("used_by")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([clientId, createdAt])
+  @@map("tryon_kiosk_links")
+}
+
+/// One kiosk try-on counted against the shop's SHOPPER_TRYON allowance, once per requestId (a retry never counts twice).
+model TryOnKioskUse {
+  clientId  String   @map("client_id")
+  requestId String   @map("request_id")
+  productId String?  @map("product_id")
+  colour    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@id([clientId, requestId])
+  @@index([clientId, createdAt])
+  @@map("tryon_kiosk_uses")
+}
+
+/// Hearts on the kiosk, as daily totals per garment and colour (no shopper: a kiosk has no proved number).
+model TryOnKioskHeartDay {
+  clientId  String   @map("client_id")
+  productId String   @map("product_id")
+  colour    String   @default("")
+  day       DateTime @db.Date
+  hearts    Int      @default(0)
+
+  @@id([clientId, productId, colour, day])
+  @@map("tryon_kiosk_heart_days")
+}

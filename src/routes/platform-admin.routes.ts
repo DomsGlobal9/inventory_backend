@@ -131,6 +131,26 @@ consoleRouter.put('/clients/:clientId/sells', async (req, res) => {
     res.json({ success: true, data: { sells: s.sells, suggested: s.suggested, fabricsOn: s.fabricsOn, boutiqueLinked: !!(s.boutique as any)?.linked, inventoryOn: await inventoryOnNow(clientId) } });
   } catch (e) { res.status((e as any)?.statusCode ?? 500).json({ success: false, message: (e as any)?.statusCode ? (e as any).message : 'That could not be changed just now. Please try again.' }); }
 });
+// The shop-floor try-on kiosk (TryOn2Buy, 2 Dec 2026): off for every shop until switched on here. On: the owner sees
+// the kiosk link in Settings, and the kiosk can read the shop's try-on catalogue through the service door.
+consoleRouter.get('/clients/:clientId/tryon-kiosk', async (req, res) => {
+  try {
+    const clientId = String(req.params.clientId);
+    if (!(await ourClient(clientId))) return notOurs(res);
+    const { kioskState } = await import('../services/tryon-kiosk');
+    res.set('Cache-Control', 'no-store').json({ success: true, data: await kioskState(clientId) });
+  } catch (e) { modulesFail(res, e); }
+});
+consoleRouter.put('/clients/:clientId/tryon-kiosk', async (req, res) => {
+  try {
+    const clientId = String(req.params.clientId);
+    if (!(await ourClient(clientId))) return notOurs(res);
+    const { setKioskOn } = await import('../services/tryon-kiosk');
+    res.locals.auditTargetId = clientId;
+    res.locals.auditTargetLabel = `try-on kiosk ${req.body?.on === true ? 'on' : 'off'}`;
+    res.json({ success: true, data: await setKioskOn(clientId, req.body?.on, adminBy(req).name || adminBy(req).userId) });
+  } catch (e) { res.status((e as any)?.statusCode ?? 500).json({ success: false, message: (e as any)?.statusCode ? (e as any).message : 'That could not be changed just now. Please try again.' }); }
+});
 consoleRouter.get('/clients/:clientId/connections', async (req, res) => {
   try {
     const clientId = String(req.params.clientId);

@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { tenantMiddleware } from '../middleware/tenant.middleware';
 import { serviceCredentialService, tryOnUsageService } from '../services/tryon';
+import { requirePermission } from '../middleware/permission.middleware';
+import { KioskError, kioskState, makeLink } from '../services/tryon-kiosk';
 
 /**
  * What a merchant may see about the platform services their workspace uses.
@@ -86,6 +88,26 @@ router.get('/tryon-usage', async (req, res, next) => {
     res.json({ success: true, data: await tryOnUsageService.summary(clientId, undefined, service) });
   } catch (error) {
     next(error);
+  }
+});
+
+/*
+ * The shop-floor try-on kiosk (2 Dec 2026). Whether ScaleEzy switched it on for this shop (the screen shows the
+ * kiosk only then), and the one-time link the owner opens on TryOn2Buy to link a kiosk. Owner or admin only: a
+ * linked kiosk spends the shop's try-on allowance.
+ */
+router.get('/tryon-kiosk', async (req: any, res, next) => {
+  try {
+    const k = await kioskState(req.user.clientId);
+    res.set('Cache-Control', 'no-store').json({ success: true, data: { on: k.on, linked: !!k.linkedAt, linkedAt: k.linkedAt } });
+  } catch (e) { next(e); }
+});
+router.post('/tryon-kiosk/link', requirePermission('admin:users'), async (req: any, res, next) => {
+  try {
+    res.json({ success: true, data: await makeLink(req.user.clientId, { id: req.user.id, name: req.user.name ?? req.user.email ?? null }) });
+  } catch (e) {
+    if (e instanceof KioskError) return res.status(e.statusCode).json({ success: false, error: e.code, message: e.message });
+    next(e);
   }
 });
 
