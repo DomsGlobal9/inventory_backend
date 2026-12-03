@@ -6063,6 +6063,8 @@ model TryOnKiosk {
   /// Set when TryOn2Buy proved a link for this shop (POST /service/tryon/kiosk-link/verify).
   linkedAt     DateTime? @map("linked_at")
   linkedBy     String?   @map("linked_by")
+  /// "Let shoppers try their own garments" (3 Dec 2026): ScaleEzy switches it on per shop in the Platform Console. Off by default.
+  ownGarment   Boolean   @default(false) @map("own_garment")
   updatedBy    String?   @map("updated_by")
   updatedAt    DateTime  @updatedAt @map("updated_at")
   createdAt    DateTime  @default(now()) @map("created_at")
@@ -6094,6 +6096,8 @@ model TryOnKioskUse {
   requestId String   @map("request_id")
   productId String?  @map("product_id")
   colour    String?
+  /// piece = one of the shop's pieces; own = the shopper's own garment (no product).
+  kind      String   @default("piece")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@id([clientId, requestId])

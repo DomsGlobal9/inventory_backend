@@ -30,7 +30,26 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 export async function kioskState(clientId: string) {
   const k = await prisma.tryOnKiosk.findUnique({ where: { clientId } });
-  return { on: !!k?.on, linkedAt: k?.linkedAt ?? null, linkedBy: k?.linkedBy ?? null };
+  return { on: !!k?.on, ownGarment: !!k?.ownGarment, linkedAt: k?.linkedAt ?? null, linkedBy: k?.linkedBy ?? null };
+}
+
+/**
+ * "Let shoppers try their own garments" (3 Dec 2026): the shopper holds up their own saree, the kiosk photographs it
+ * and dresses them in it -- no product of the shop. ScaleEzy switches it on per shop (Platform Console); off by
+ * default. Kept even while the kiosk itself is off, so switching the kiosk back on brings it back as it was.
+ */
+export async function setOwnGarment(clientId: string, ownGarment: boolean, by: string) {
+  if (typeof ownGarment !== 'boolean') throw new KioskError(400, 'Say ownGarment: true or ownGarment: false.');
+  await prisma.tryOnKiosk.upsert({
+    where: { clientId },
+    create: { clientId, on: false, ownGarment, updatedBy: by },
+    update: { ownGarment, updatedBy: by }
+  });
+  return kioskState(clientId);
+}
+async function assertOwnGarment(clientId: string) {
+  const k = await prisma.tryOnKiosk.findUnique({ where: { clientId }, select: { ownGarment: true } });
+  if (!k?.ownGarment) throw new KioskError(403, 'Trying on your own garment is not switched on for this shop. ScaleEzy switches it on.', 'OWN_OFF');
 }
 
 export async function setKioskOn(clientId: string, on: boolean, by: string) {
@@ -311,7 +330,8 @@ export async function catalogue(clientId: string, q: Record<string, unknown>) {
     // Kept as it was (the live kiosk reads it): every piece in the pool, before any filter.
     counts: { dressTypes: typeCount, colours: colourCount },
     page, pageSize, total: items.length,
-    version: versionNow.version
+    version: versionNow.version,
+    settings: { ownGarment: versionNow.ownGarment }
   };
 }
 
@@ -324,13 +344,16 @@ export async function catalogue(clientId: string, q: Record<string, unknown>) {
  * again only when it changes.
  */
 export async function catalogueVersion(clientId: string) {
-  const [p, l] = await Promise.all([
+  // And the kiosk's own settings (3 Dec: "Try your own garment" shows or hides at once when ScaleEzy switches it).
+  const [p, l, k] = await Promise.all([
     prisma.product.aggregate({ where: { clientId }, _count: { _all: true }, _max: { catalogueChangedAt: true } }),
-    prisma.stockLocation.aggregate({ where: { clientId }, _count: { _all: true }, _max: { updatedAt: true } })
+    prisma.stockLocation.aggregate({ where: { clientId }, _count: { _all: true }, _max: { updatedAt: true } }),
+    prisma.tryOnKiosk.findUnique({ where: { clientId }, select: { ownGarment: true } })
   ]);
   const changedAt = [p._max.catalogueChangedAt, l._max.updatedAt].filter(Boolean).map(d => d!.getTime());
-  const raw = `${p._count._all}|${p._max.catalogueChangedAt?.toISOString() ?? '-'}|${l._count._all}|${l._max.updatedAt?.toISOString() ?? '-'}`;
-  return { version: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16), changedAt: changedAt.length ? new Date(Math.max(...changedAt)) : null };
+  const ownGarment = !!k?.ownGarment;
+  const raw = `${p._count._all}|${p._max.catalogueChangedAt?.toISOString() ?? '-'}|${l._count._all}|${l._max.updatedAt?.toISOString() ?? '-'}|own:${ownGarment}`;
+  return { version: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16), changedAt: changedAt.length ? new Date(Math.max(...changedAt)) : null, ownGarment };
 }
 
 /* ---------------- the allowance, and hearts ---------------- */
@@ -347,7 +370,8 @@ async function garmentOf(clientId: string, productCode: unknown, variant: unknow
 }
 
 /** Before each try-on: is there allowance left this month? 403 LIMIT when not (nothing is spent). */
-export async function usageCheck(clientId: string) {
+export async function usageCheck(clientId: string, body: { kind?: unknown } = {}) {
+  if (body.kind === 'own') await assertOwnGarment(clientId);
   try {
     const s: any = await tryOnUsageService.assertWithinLimit(clientId, 'SHOPPER_TRYON');
     return { allowed: true, remaining: s?.remaining ?? null };
@@ -358,16 +382,20 @@ export async function usageCheck(clientId: string) {
 }
 
 /** After a try-on worked: one SHOPPER_TRYON, once per requestId (a retry answers the same and counts nothing). */
-export async function usageRecord(clientId: string, body: { requestId?: unknown; productCode?: unknown; variant?: unknown }) {
+export async function usageRecord(clientId: string, body: { requestId?: unknown; productCode?: unknown; variant?: unknown; kind?: unknown }) {
   const requestId = typeof body.requestId === 'string' ? body.requestId.trim() : '';
   if (!UUID.test(requestId)) throw new KioskError(400, 'requestId must be a uuid.');
-  const g = await garmentOf(clientId, body.productCode, body.variant);
-  const made = await prisma.tryOnKioskUse.createMany({ data: [{ clientId, requestId, productId: g.productId, colour: g.colour }], skipDuplicates: true });
+  const kind = body.kind === undefined || body.kind === null || body.kind === '' ? 'piece' : body.kind;
+  if (kind !== 'piece' && kind !== 'own') throw new KioskError(400, 'kind is "piece" (one of the shop\'s pieces) or "own" (the shopper\'s own garment).');
+  // The shopper's own garment: no product, the same allowance, once per requestId -- and only while it is switched on.
+  if (kind === 'own') await assertOwnGarment(clientId);
+  const g = kind === 'own' ? null : await garmentOf(clientId, body.productCode, body.variant);
+  const made = await prisma.tryOnKioskUse.createMany({ data: [{ clientId, requestId, kind, productId: g?.productId ?? null, colour: g?.colour ?? null }], skipDuplicates: true });
   if (made.count === 1) {
     await tryOnUsageService.record(clientId, { started: true, completed: true, viewsGenerated: 1 }, 'SHOPPER_TRYON');
-    void garmentTryOns.record(clientId, g, 'KIOSK' as any, true);
+    if (g) void garmentTryOns.record(clientId, g, 'KIOSK' as any, true);
   }
-  return { counted: made.count === 1, requestId };
+  return { counted: made.count === 1, requestId, kind };
 }
 
 /** A heart (or un-heart) on the kiosk: daily totals per garment and colour. */

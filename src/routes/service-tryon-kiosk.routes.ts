@@ -77,7 +77,7 @@ router.get('/catalogue', kioskPass(true), perShop, async (req, res, next) => {
 });
 
 router.post('/usage/check', kioskPass(true), perShop, async (req, res, next) => {
-  try { res.json({ success: true, data: await usageCheck((req as any).kioskShop) }); } catch (e) { fail(res, e, next); }
+  try { res.json({ success: true, data: await usageCheck((req as any).kioskShop, req.body ?? {}) }); } catch (e) { fail(res, e, next); }
 });
 
 router.post('/usage', kioskPass(true), perShop, async (req, res, next) => {

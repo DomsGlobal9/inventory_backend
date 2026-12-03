@@ -145,10 +145,16 @@ consoleRouter.put('/clients/:clientId/tryon-kiosk', async (req, res) => {
   try {
     const clientId = String(req.params.clientId);
     if (!(await ourClient(clientId))) return notOurs(res);
-    const { setKioskOn } = await import('../services/tryon-kiosk');
+    const { setKioskOn, setOwnGarment } = await import('../services/tryon-kiosk');
+    const by = adminBy(req).name || adminBy(req).userId;
     res.locals.auditTargetId = clientId;
+    // { on } switches the kiosk; { ownGarment } switches "Let shoppers try their own garments" (3 Dec 2026).
+    if (req.body?.ownGarment !== undefined && req.body?.on === undefined) {
+      res.locals.auditTargetLabel = `try-on kiosk: own garments ${req.body.ownGarment === true ? 'on' : 'off'}`;
+      return res.json({ success: true, data: await setOwnGarment(clientId, req.body.ownGarment, by) });
+    }
     res.locals.auditTargetLabel = `try-on kiosk ${req.body?.on === true ? 'on' : 'off'}`;
-    res.json({ success: true, data: await setKioskOn(clientId, req.body?.on, adminBy(req).name || adminBy(req).userId) });
+    res.json({ success: true, data: await setKioskOn(clientId, req.body?.on, by) });
   } catch (e) { res.status((e as any)?.statusCode ?? 500).json({ success: false, message: (e as any)?.statusCode ? (e as any).message : 'That could not be changed just now. Please try again.' }); }
 });
 consoleRouter.get('/clients/:clientId/connections', async (req, res) => {
