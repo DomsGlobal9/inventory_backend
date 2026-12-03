@@ -88,6 +88,10 @@ export function emailConfigured(): boolean {
  * Never throws: the result says what happened, because every caller's real work has already
  * succeeded by the time it gets here.
  */
+/** example.com/net/org, or a name under .invalid, .test, .example or .localhost. */
+export const undeliverable = (to: string) =>
+  /@(?:[^@\s]+\.)?(?:example\.(?:com|net|org))\s*>?\s*$/i.test(to.trim()) || /\.(?:invalid|test|example|localhost)\s*>?\s*$/i.test(to.trim());
+
 export async function sendMail(input: {
   to: string;
   subject: string;
@@ -96,6 +100,12 @@ export async function sendMail(input: {
   /** For the log line only. Never the content. */
   kind: string;
 }): Promise<SendResult> {
+  // Addresses that can never be delivered (RFC 2606 / 6761 reserved names: test shops, robots, suites) are not
+  // sent at all: a real send only spends the mailbox's daily quota and earns a bounce against its reputation.
+  if (undeliverable(input.to)) {
+    console.log(`[Mail] ${input.kind} -> ${input.to} not sent (a reserved test address)`);
+    return { sent: false, reason: 'A test address that cannot receive mail.' };
+  }
   const transport = getTransporter();
   if (!transport) {
     return { sent: false, reason: configurationError ?? 'Email is not configured.' };
