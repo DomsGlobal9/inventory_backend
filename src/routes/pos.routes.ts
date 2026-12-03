@@ -258,6 +258,14 @@ router.get('/wallet', async (req: Request, res: Response, next: NextFunction) =>
     res.json({ success: true, data: await holds.wallet(ctx.clientId, { customerRef: req.query.customerRef, billPaise: req.query.billPaise }) });
   } catch (error: any) { if (!holdFailure(res, error)) next(error); }
 });
+/** Store credit paid out in money at the till, by its manager (pos-holds.service payOutCredit). */
+router.post('/credit/payout', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const ctx = storefrontContext(req, res);
+    if (!ctx) return;
+    res.json({ success: true, data: await holds.payOutCredit(ctx.clientId, ctx.locationIds?.[0] ?? null, req.body) });
+  } catch (error: any) { if (!holdFailure(res, error)) next(error); }
+});
 router.post('/holds', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const ctx = storefrontContext(req, res);

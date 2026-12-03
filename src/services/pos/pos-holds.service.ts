@@ -18,7 +18,7 @@ import { badRequest, notFound } from '../../utils/httpError';
 import { normalisePhone } from '../../lib/phone';
 import { getSettings, mostUsable, pointsForPayment, valueOf, rupeesOf } from '../loyalty';
 import { post as postPoints } from '../loyalty/loyalty.service';
-import { spendOnSale as spendCredit } from '../store-credit/store-credit.service';
+import { spendOnSale as spendCredit, payOutIn } from '../store-credit/store-credit.service';
 import { groupNamesOf } from '../customer-groups';
 import { lockForHold, spendOnSale as spendVoucher } from '../gift-vouchers';
 
@@ -187,6 +187,41 @@ export async function release(clientId: string, holdId: string) {
   if (h.status === 'CONFIRMED') throw refusal(409, 'HOLD_CONFIRMED', 'This hold was confirmed by a sale and cannot be released.');
   if (h.status === 'RESERVED') await prisma.posHold.update({ where: { id: h.id }, data: { status: 'RELEASED', releasedAt: new Date() } });
   return { holdId: h.id, status: h.status === 'RESERVED' ? 'RELEASED' : h.status };
+}
+
+/**
+ * Store credit paid out in money at the till (3 Dec 2026): the till's manager has said yes (the till checks the PIN),
+ * the cash or UPI leaves the till's drawer, and Inventory -- which owns the balance -- writes it exactly as the
+ * customer page's "Pay out in money" does (payOutIn): the credit goes down, and the store-credit refund on the bill it
+ * came from becomes a money refund, so the Day Book sees the money leave. The till sends no drawer event for it.
+ * The same idempotencyKey again answers the same pay-out and pays nothing twice.
+ */
+export async function payOutCredit(clientId: string, locationId: string | null, body: any) {
+  const key = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) throw badRequest('Send an idempotencyKey: 8 to 64 letters, digits or dashes.');
+  const paise = Number(body?.amountPaise);
+  if (!Number.isInteger(paise) || paise <= 0) throw badRequest('Say the amount to pay out in whole paise, above zero.');
+  const method = body?.method;
+  if (method !== 'CASH' && method !== 'UPI') throw badRequest('Pay out in CASH or UPI.');
+  const reference = typeof body?.reference === 'string' && body.reference.trim() ? body.reference.trim().slice(0, 40) : null;
+  const approver = typeof body?.approvedBy?.name === 'string' ? body.approvedBy.name.trim().slice(0, 60) : '';
+
+  const c = await tillCustomer(prisma, clientId, body?.customerRef);
+  if (!c) throw refusal(404, 'NO_CUSTOMER', 'No customer with that number here, so there is no store credit to pay out.');
+  const onceKey = `PAID_OUT:${c.id}:${key}`;
+  const paid = await prisma.$transaction(tx => payOutIn(tx, {
+    clientId, customerId: c.id, paise, method, reference, locationId, nonce: key, userId: null,
+    note: `Paid out in ${method === 'CASH' ? 'cash' : 'UPI'} at the till${approver ? ` · approved by ${approver}` : ''}`
+  }), { timeout: 20000, maxWait: 15000 });
+  // A repeat answers with what the first one paid, not with this ask.
+  const entry = await prisma.storeCreditEntry.findUnique({ where: { onceKey }, select: { amountPaise: true } });
+  const now = await prisma.customer.findUniqueOrThrow({ where: { id: c.id }, select: { storeCreditPaise: true } });
+  const held = await liveHeld(prisma, clientId, c.id, 'CREDIT');
+  return {
+    paidOutPaise: entry ? -entry.amountPaise : 0,
+    balancePaise: Math.max(0, now.storeCreditPaise - held),
+    ...(paid ? {} : { repeat: true })
+  };
 }
 
 /** §10.4: only what was never confirmed. Housekeeping calls this; every wallet read and reserve sweeps the one customer too. */

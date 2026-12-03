@@ -128,13 +128,52 @@ export async function payOut(actor: Actor, customerId: string, input: { amount: 
   const chosenLocation = typeof input.locationId === 'string' && input.locationId ? input.locationId : null;
   const method = input.method as 'CASH' | 'UPI';
 
-  await prisma.$transaction(async tx => {
-    // The ledger row first: it locks the customer, so two payouts cannot both spend the same credit.
+  await prisma.$transaction(tx => payOutIn(tx, {
+    clientId: actor.clientId, customerId, paise, method, reference, locationId: chosenLocation, nonce, userId: actor.id,
+    note: `Paid out in ${method === 'CASH' ? 'cash' : 'UPI'}`
+  }), { timeout: 20000, maxWait: 15000 });
+  return customerCredit(actor.clientId, customerId);
+}
+
+/** A pay-out refused for what it asks, with a code a till can act on (`answer`); the web shows the words. */
+const refused = (answer: string, message: string) => Object.assign(badRequest(message), { answer });
+
+/**
+ * The pay-out itself, inside the caller's transaction -- the one rule the customer's page and the till both use.
+ * Credit a till is holding for a bill being rung up right now is not there to pay out: the sale would then find
+ * it gone. Returns false when this nonce was already paid out (nothing happens twice).
+ */
+export async function payOutIn(tx: Tx, p: {
+  clientId: string; customerId: string; paise: number; method: 'CASH' | 'UPI'; reference: string | null;
+  locationId: string | null; nonce: string; userId: string | null; note: string;
+}): Promise<boolean> {
+  const { clientId, customerId, paise, method, reference, nonce } = p;
+  const chosenLocation = p.locationId;
+  {
+    // The customer's row first, so a till's hold and this pay-out cannot both have the same credit.
+    const locked = await tx.$queryRaw<{ store_credit_paise: number }[]>`SELECT store_credit_paise FROM customers WHERE id = ${customerId} AND client_id = ${clientId} FOR UPDATE`;
+    if (!locked.length) throw notFound('Customer not found');
+    const already = await tx.storeCreditEntry.findUnique({ where: { onceKey: `PAID_OUT:${customerId}:${nonce}` }, select: { id: true } });
+    if (already) return false;
+    const now = new Date();
+    const held = (await tx.posHold.aggregate({
+      where: { clientId, customerId, kind: 'CREDIT', salesOrderId: null, OR: [{ status: 'RESERVED', expiresAt: { gte: now } }, { status: 'CONFIRMED' }] },
+      _sum: { amount: true }
+    }))._sum.amount ?? 0;
+    const free = Number(locked[0].store_credit_paise) - held;
+    if (paise > free) {
+      throw refused('NOT_ENOUGH', held > 0
+        ? `The customer has ${rupees(Math.max(0, free))} of store credit free to pay out: ${rupees(held)} is held for a bill at the till right now.`
+        : `The customer has only ${rupees(Math.max(0, free))} of store credit.`);
+    }
+  }
+  {
+    // The ledger row: under the lock above, so two payouts cannot both spend the same credit.
     const done = await post(tx, {
-      clientId: actor.clientId, customerId, kind: 'PAID_OUT', amountPaise: -paise, onceKey: `PAID_OUT:${customerId}:${nonce}`,
-      createdById: actor.id, note: `Paid out in ${method === 'CASH' ? 'cash' : 'UPI'}`
+      clientId, customerId, kind: 'PAID_OUT', amountPaise: -paise, onceKey: `PAID_OUT:${customerId}:${nonce}`,
+      createdById: p.userId, note: p.note
     });
-    if (done === null) return;
+    if (done === null) return false;
     // Paying out does not give back more for the returned goods -- it changes how part of what went
     // back was given: store credit becomes money. So shrink the store-credit refund rows (newest
     // first) and put a money row beside each on the same bill and return. Every bill's refunds still
@@ -142,7 +181,7 @@ export async function payOut(actor: Actor, customerId: string, input: { amount: 
     // "Refunded"), and the Day Book sees the cash leave the drawer today.
     const creditRows = await tx.salesOrderPayment.findMany({
       where: {
-        clientId: actor.clientId, kind: 'REFUND', method: 'CREDIT', salesOrder: { customerId },
+        clientId, kind: 'REFUND', method: 'CREDIT', salesOrder: { customerId },
         // An exchange settlement wears CREDIT but is not credit the shop owes: it was paid in
         // goods, there and then. Paying it out would hand over cash for a debt that never existed.
         settlesReturnId: null
@@ -160,16 +199,16 @@ export async function payOut(actor: Actor, customerId: string, input: { amount: 
       else await tx.salesOrderPayment.update({ where: { id: row.id }, data: { amount: fromMinor(had - take) } });
       await tx.salesOrderPayment.create({
         data: {
-          clientId: actor.clientId, salesOrderId: row.salesOrderId, locationId: chosenLocation ?? row.locationId, kind: 'REFUND', method,
-          amount: fromMinor(take), reference, salesReturnId: row.salesReturnId, receivedById: actor.id
+          clientId, salesOrderId: row.salesOrderId, locationId: chosenLocation ?? row.locationId, kind: 'REFUND', method,
+          amount: fromMinor(take), reference, salesReturnId: row.salesReturnId, receivedById: p.userId
         }
       });
       first ??= { salesOrderId: row.salesOrderId, salesReturnId: row.salesReturnId };
       left -= take;
     }
-    if (left > 0) throw badRequest(`Only ${rupees(paise - left)} of this customer's credit came back on returns, so only that can be paid out.`);
+    if (left > 0) throw refused('NOT_FROM_RETURNS', `Only ${rupees(paise - left)} of this customer's credit came back on returns, so only that can be paid out.`);
     // Link the ledger row to the bill it was paid against, for the customer's history.
     await tx.storeCreditEntry.update({ where: { onceKey: `PAID_OUT:${customerId}:${nonce}` }, data: { salesOrderId: first!.salesOrderId, salesReturnId: first!.salesReturnId } });
-  }, { timeout: 20000, maxWait: 15000 });
-  return customerCredit(actor.clientId, customerId);
+  }
+  return true;
 }
