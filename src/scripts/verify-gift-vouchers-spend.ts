@@ -13,6 +13,9 @@
  *      an expired voucher gets 30 days; a bill not paid by voucher cannot refund onto one
  *   W  the sweep: a never-confirmed reserve past its time frees the balance
  *   D  the Day Book: vouchers used today
+ *   X  exchanges for something cheaper (3 Dec 2026): the till's refunds[] split is kept -- the voucher's share back
+ *      ONTO the voucher, the rest in cash (it used to go back wholly as cash); a split that does not add up falls
+ *      back to refund.method with a warning; an old till with no refunds[] is as before; a CREDIT part adds credit
  *
  *   npx tsx src/scripts/verify-gift-vouchers-spend.ts     (needs the local backend on :4006)
  */
@@ -22,6 +25,7 @@ import { prisma } from '../lib/prisma';
 import { posConnectionService } from '../services/pos/pos-connection.service';
 import { applySale } from '../services/pos/pos-events.service';
 import { applyReturn } from '../services/pos/pos-returns.service';
+import { applyExchange } from '../services/pos/pos-exchange.service';
 import { inventoryMutationService } from '../services/inventory-mutation.service';
 import * as gv from '../services/gift-vouchers';
 import { dayBookService } from '../services/daybook.service';
@@ -164,6 +168,52 @@ async function main() {
   // Gift vouchers section above says ₹9,000 used, and the ₹3,000 between them is that one bill, which carries a warning.
   check('the money section lists voucher payments by name, as the bills say them (S4 included)', db.money.taken.VOUCHER?.amount === 12000 && db.money.taken.VOUCHER?.count === 6, db.money);
   check('...and cash in the drawer is cash taken, less cash paid back, plus cash paid for new vouchers', db.giftVouchers?.soldBy?.CASH > 0 && db.money.cashInDrawer === (db.money.taken.CASH?.amount ?? 0) - (db.money.paidBack.CASH?.amount ?? 0) + db.giftVouchers.soldBy.CASH, { money: db.money, soldBy: db.giftVouchers?.soldBy });
+  console.log('\nX. EXCHANGES FOR SOMETHING CHEAPER');
+  const V5 = await sellV(200000);
+  const h5 = await hold(A, V5, 150000, 300000);
+  const s7: any = await applySale(C, store.id, bill('S7', 1, [{ method: 'VOUCHER', amountPaise: 150000, holdId: h5.data.data.holdId, reference: V5 }, { method: 'CASH', amountPaise: 150000 }]) as any);
+  const o7 = await orderOf('S7');
+  const exch = (no: string, against: string, extra: any) => applyExchange(C, store.id, {
+    kind: 'sale.exchanged', exchangeNo: `INV/GV/${STAMP}-${no}`, againstInvoiceNo: `INV/GV/${STAMP}-${against}`, occurredAt: new Date().toISOString(),
+    returned: [{ itemCode: variant.variantCode, qty: 1, lineTotalPaise: PRICE }],
+    sold: [{ itemCode: variant.variantCode, qty: 1, unitPricePaise: 100000, lineTotalPaise: 100000 }],
+    payments: [], customer: { name: 'Anita Rao', phone }, ...extra
+  } as any) as Promise<any>;
+  // A Rs 3,000 bill, half by voucher, swapped for a Rs 1,000 piece: Rs 2,000 goes back -- Rs 1,000 onto the voucher, Rs 1,000 cash.
+  const x1 = await exch('X1', 'S7', { refund: { method: 'CASH' }, refunds: [{ method: 'VOUCHER', amountPaise: 100000, reference: V5 }, { method: 'CASH', amountPaise: 100000 }] });
+  const rows7 = await prisma.salesOrderPayment.findMany({ where: { clientId: C, salesOrderId: o7.id, kind: 'REFUND' }, select: { method: true, amount: true, reference: true, settlesReturnId: true } });
+  check('a voucher-paid bill swapped for something cheaper: ₹1,000 back ONTO the voucher (₹500 → ₹1,500), ₹1,000 cash, ₹1,000 settled by the new piece',
+    s7?.answer === 'APPLIED' && x1?.answer === 'APPLIED' && !(x1?.warnings?.length) && await balance(V5) === 150000
+      && rows7.some(r => r.method === 'VOUCHER' && Number(r.amount) === 1000 && r.reference === V5)
+      && rows7.some(r => r.method === 'CASH' && Number(r.amount) === 1000)
+      && rows7.some(r => r.method === 'CREDIT' && Number(r.amount) === 1000 && r.settlesReturnId)
+      && rows7.reduce((a, r) => a + Number(r.amount), 0) === 3000,
+    { x1: x1?.answer, d: x1?.detail, w: x1?.warnings, bal: await balance(V5), rows7 });
+  const x1b = await exch('X1', 'S7', { refund: { method: 'CASH' }, refunds: [{ method: 'VOUCHER', amountPaise: 100000, reference: V5 }, { method: 'CASH', amountPaise: 100000 }] });
+  check('  ...the same exchange again: ALREADY_APPLIED, the voucher not refilled twice', x1b?.answer === 'ALREADY_APPLIED' && await balance(V5) === 150000, { a: x1b?.answer, bal: await balance(V5) });
+
+  const s8: any = await applySale(C, store.id, bill('S8', 1, [{ method: 'CASH', amountPaise: 300000 }]) as any);
+  const o8 = await orderOf('S8');
+  const x2 = await exch('X2', 'S8', { refund: { method: 'UPI', reference: 'UTR-X2' }, refunds: [{ method: 'CASH', amountPaise: 150000 }] });
+  const rows8 = await prisma.salesOrderPayment.findMany({ where: { clientId: C, salesOrderId: o8.id, kind: 'REFUND', settlesReturnId: null }, select: { method: true, amount: true } });
+  check('a split that does not add up to the ₹2,000 leftover: recorded by refund.method (₹2,000 UPI), with a warning in words',
+    s8?.answer === 'APPLIED' && x2?.answer === 'APPLIED' && (x2?.warnings ?? []).some((w: string) => /across its methods/.test(w)) && rows8.length === 1 && rows8[0].method === 'UPI' && Number(rows8[0].amount) === 2000,
+    { x2: x2?.answer, w: x2?.warnings, rows8 });
+
+  const s9: any = await applySale(C, store.id, bill('S9', 1, [{ method: 'CASH', amountPaise: 300000 }]) as any);
+  const o9 = await orderOf('S9');
+  const x3 = await exch('X3', 'S9', { refund: { method: 'CASH' } });
+  const rows9 = await prisma.salesOrderPayment.findMany({ where: { clientId: C, salesOrderId: o9.id, kind: 'REFUND', settlesReturnId: null }, select: { method: true, amount: true } });
+  check('an older till with no refunds[]: as before -- the ₹2,000 leftover in cash, no warning',
+    s9?.answer === 'APPLIED' && x3?.answer === 'APPLIED' && !(x3?.warnings?.length) && rows9.length === 1 && rows9[0].method === 'CASH' && Number(rows9[0].amount) === 2000,
+    { x3: x3?.answer, w: x3?.warnings, rows9 });
+
+  const creditBefore = (await prisma.customer.findUniqueOrThrow({ where: { id: cust.id } })).storeCreditPaise;
+  const s10: any = await applySale(C, store.id, bill('S10', 1, [{ method: 'CASH', amountPaise: 300000 }]) as any);
+  const x4 = await exch('X4', 'S10', { refund: { method: 'CASH' }, refunds: [{ method: 'CREDIT', amountPaise: 50000 }, { method: 'CASH', amountPaise: 150000 }] });
+  const creditAfter = (await prisma.customer.findUniqueOrThrow({ where: { id: cust.id } })).storeCreditPaise;
+  check('a split with a store-credit part: ₹500 added to her credit, ₹1,500 cash', s10?.answer === 'APPLIED' && x4?.answer === 'APPLIED' && !(x4?.warnings?.length) && creditAfter - creditBefore === 50000,
+    { x4: x4?.answer, w: x4?.warnings, creditBefore, creditAfter });
 }
 
 (async () => {
@@ -173,6 +223,7 @@ async function main() {
   const steps: [string, () => Promise<unknown>][] = [
     ['pos events', () => prisma.posInboundEvent.deleteMany({ where: w })],
     ['holds', () => prisma.posHold.deleteMany({ where: w })],
+    ['credit', () => prisma.storeCreditEntry.deleteMany({ where: w })],
     ['voucher entries', () => prisma.giftVoucherEntry.deleteMany({ where: w })],
     ['vouchers', () => prisma.giftVoucher.deleteMany({ where: w })],
     ['voucher settings', () => prisma.giftVoucherSettings.deleteMany({ where: w })],
@@ -194,6 +245,13 @@ async function main() {
   ];
   const leftover: string[] = [];
   for (const [label, run] of steps) { try { await run(); } catch (e: any) { leftover.push(`${label}: ${String(e.message).split('\n').slice(-1)[0]}`); } }
+  // Bills carry dispatches and reservations these steps do not know: the platform's own delete takes the rest.
+  if (leftover.length) {
+    const { platformAdminService } = await import('../services/platform-admin.service');
+    await (platformAdminService as any).deleteClientCompletely(C, C).catch(() => {});
+    const still = await prisma.salesOrder.count({ where: { clientId: C } }) + await prisma.customer.count({ where: { clientId: C } }) + await prisma.stockLocation.count({ where: { clientId: C } });
+    leftover.length = 0; if (still) leftover.push(`${still} rows`);
+  }
   console.log(leftover.length ? `\nteardown left behind -- ${leftover.join('; ')}` : '\nthrowaway shop removed');
   console.log(`\n${passed} passed, ${failed} failed`);
   await prisma.$disconnect();

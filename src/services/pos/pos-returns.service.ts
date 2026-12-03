@@ -59,7 +59,7 @@ export type PosReturnEvent = {
  * the two lied. When it does not add up we fall back to one row and say so, which is wrong in a
  * way somebody can see rather than wrong in a way they cannot.
  */
-function splitOf(event: PosReturnEvent, moneyMinor: number, roundOffs: number[] = []) {
+export function splitOf(event: Pick<PosReturnEvent, 'refunds'>, moneyMinor: number, roundOffs: number[] = []) {
   const raw = Array.isArray(event.refunds) ? event.refunds : [];
   if (!raw.length) return null;
 

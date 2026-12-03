@@ -30,7 +30,7 @@ import { writeRefund, creditShare, type RefundMethod } from '../counter-return/c
 import {
   POS_SOURCE, writeSaleInTransaction, dateFromTill, resolveItems, lengthsRefusal, type PosEventResult, type PosLine, type PosSaleEvent
 } from './pos-events.service';
-import { planReturnLines } from './pos-returns.service';
+import { planReturnLines, splitOf } from './pos-returns.service';
 
 const METHODS: RefundMethod[] = ['CASH', 'UPI', 'CARD', 'CREDIT', 'VOUCHER'];
 
@@ -149,6 +149,7 @@ export async function applyExchange(
   } as any;
   // The new bill's own notes (an offer that could not be counted, a short shelf). Set, not pushed: a retried transaction must not double them.
   let saleWarnings: string[] = [];
+  let splitWarning: string | null = null;
 
   const made = await runTransaction(async tx => {
     // ── what came back ──────────────────────────────────────────────────────────────────
@@ -193,7 +194,25 @@ export async function applyExchange(
       });
     }
 
-    if (leftoverMinor > 0) {
+    // Exactly how the till gave the leftover back, when it says so in refunds[] and the parts add up to it (the
+    // exchange's round-off allowed) -- the same rule as a return (pos-returns, splitOf). Needed for a bill paid by
+    // gift voucher (3 Dec 2026): the voucher's share goes back ONTO the voucher (writeRefund -> refundOntoVouchers)
+    // and only the rest as money; one refund.method for the whole leftover turned a voucher into cash. No
+    // creditShare on a split, as on a return: the till has already worked the shares out and handed them over.
+    const split = leftoverMinor > 0 ? splitOf(event, leftoverMinor, [Number(event.totals?.roundOffPaise ?? 0)].filter(n => Number.isInteger(n) && n !== 0)) : null;
+    splitWarning = split?.mismatch != null
+      ? `${exchangeNo}: the till says it gave back ${(split.mismatch / 100).toFixed(2)} across its methods, the leftover comes to ` +
+        `${(leftoverMinor / 100).toFixed(2)}. Recorded by refund.method instead -- somebody should settle which is right.`
+      : null;
+    if (split?.parts.length) {
+      for (const part of split.parts) {
+        await writeRefund(tx, {
+          clientId, orderId: order.id, returnId: created.id, returnNumber: done.returnNumber,
+          locationId: where, customerId: order.customerId ?? null,
+          moneyMinor: part.amount, creditBackMinor: 0, method: part.method, reference: part.reference, userId: null, exchange: true
+        });
+      }
+    } else if (leftoverMinor > 0) {
       // Real money going back, by whatever way the till gave it.
       const wantedMethod = String(event.refund?.method ?? 'CASH').toUpperCase();
       const method: RefundMethod =
@@ -268,6 +287,7 @@ export async function applyExchange(
       );
     }
   }
+  if (splitWarning) warnings.push(splitWarning);
   warnings.push(...saleWarnings);
   // Said after the till's round-off, the amount the customer actually handed over or got back.
   const net = difference + Math.round(Number(event.totals?.roundOffPaise ?? 0) || 0);
