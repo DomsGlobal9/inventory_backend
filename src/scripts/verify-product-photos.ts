@@ -25,6 +25,11 @@ import { prisma } from '../lib/prisma';
 import { imageService } from '../services/image.service';
 import { storefrontCatalogueService } from '../services/storefront-catalogue.service';
 import { garmentFor } from '../services/online-shop/tryon';
+// Local database only, unless asked on purpose (3 Dec 2026, engineering audit H2: backend/.env points at LIVE).
+if (!/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL ?? '') && process.env.LIVE_TEST !== '1') {
+  console.error('Refusing: DATABASE_URL is not a local database. Set it to the local one, or LIVE_TEST=1 to run against it on purpose.');
+  process.exit(2);
+}
 
 let passed = 0, failed = 0;
 const failures: string[] = [];
