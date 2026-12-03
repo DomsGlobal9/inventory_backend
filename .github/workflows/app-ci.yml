@@ -1,0 +1,58 @@
+# Inventory backend, every push and pull request (3 Dec 2026, engineering audit H1). Before this only the WhatsApp
+# Service had CI, so a push could break Inventory with nobody re-testing it. On a throwaway Postgres:
+#   1. every migration applies from an empty database (a migration that only works on top of old data fails here);
+#   2. the type check and the linter;
+#   3. the test scripts that need nothing but a database (import scenarios, bulk import limits).
+# Actions are pinned by commit SHA (tag in the comment), the same pins as whatsapp-ci.yml.
+name: app-ci
+
+on:
+  push:
+    paths-ignore: ['whatsapp-service/**', '.github/workflows/whatsapp-ci.yml']
+  pull_request:
+    paths-ignore: ['whatsapp-service/**', '.github/workflows/whatsapp-ci.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16.15-alpine@sha256:3c5c8892d184f738f4fe282d14ddaa613a38f00f4189d2d94725ebe6f2909ddb
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: inventory_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d inventory_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      NODE_ENV: test
+      # localhost on purpose: the test scripts refuse any database that is not local.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/inventory_ci?schema=public
+      DIRECT_URL: postgresql://ci:ci@localhost:5432/inventory_ci?schema=public
+      JWT_SECRET: ci-only-not-a-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.16.0
+          cache: npm
+      - run: npm ci
+      - name: Prisma client
+        run: npx prisma generate
+      - name: Every migration, from an empty database
+        run: npx prisma migrate deploy
+      - name: Type check
+        run: npx tsc --noEmit -p .
+      - name: Lint (errors fail the build)
+        run: npm run lint
+      - name: Import scenarios (a real shop's spreadsheet mistakes)
+        run: npx tsx src/scripts/verify-import-scenarios.ts
+      - name: Bulk import limits
+        run: npx tsx src/scripts/verify-bulk-import-scale.ts
