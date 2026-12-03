@@ -27,6 +27,7 @@ import { tick } from '../services/pos/pos-queue.service';
 import { dayBookService } from '../services/daybook.service';
 import { platformAdminService } from '../services/platform-admin.service';
 import { storedPrice } from '../lib/units';
+import { setSellsByScaleEzy } from '../services/shop-setup';
 
 for (const k of ['DATABASE_URL', 'DIRECT_URL']) {
   if (!/localhost:55433/.test(process.env[k] ?? '')) { console.error(`Refusing: ${k} is not the local database.`); process.exit(2); }
@@ -59,8 +60,10 @@ async function openShop(id: string, opts: { sells: Sells; gst: boolean; name: st
     const j: any = await res.json().catch(() => ({}));
     return { status: res.status, data: j?.data, message: j?.message ?? '' };
   };
-  const setup = await api('PUT', '/setup', { sells: opts.sells, finish: true });
-  check(`${opts.name}: Store setup "${opts.sells}" saved`, setup.status === 200, setup);
+  // Since 27 Nov ScaleEzy sets what a shop sells (Platform Console); the owner only finishes Store setup.
+  await setSellsByScaleEzy(id, opts.sells);
+  const setup = await api('PUT', '/setup', { finish: true });
+  check(`${opts.name}: ScaleEzy set "${opts.sells}", Store setup finished`, setup.status === 200, setup);
 
   /** Add product as the screen does: the product, then its colours with opening stock at the Main Store. */
   const addProduct = async (body: Record<string, unknown>, variants: Record<string, unknown>[]) => {

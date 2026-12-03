@@ -10,7 +10,7 @@ import { z } from 'zod';
  */
 
 const money = (label: string) =>
-  z.number({ invalid_type_error: `${label} must be a number` })
+  z.number({ error: (iss) => (iss.input === undefined ? undefined : `${label} must be a number`) })
     .min(0, `${label} cannot be negative`)
     .max(10_000_000, `${label} is too large`)
     .refine(v => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, `${label} cannot have more than two decimal places`);
@@ -48,7 +48,7 @@ export const completeSaleSchema = z.object({
       message: 'The same item is in the basket twice. Change its quantity instead.'
     }),
   payments: z.array(z.object({
-    method: z.enum(['CASH', 'UPI', 'CARD', 'POINTS', 'CREDIT'], { errorMap: () => ({ message: 'Choose Cash, UPI, Card, Points or Store credit.' }) }),
+    method: z.enum(['CASH', 'UPI', 'CARD', 'POINTS', 'CREDIT'], { error: () => 'Choose Cash, UPI, Card, Points or Store credit.' }),
     amount: money('Amount'),
     cashReceived: money('Cash received').optional().nullable(),
     reference: z.string().max(60).optional().nullable()

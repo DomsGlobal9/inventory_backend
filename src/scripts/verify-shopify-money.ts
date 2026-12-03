@@ -320,8 +320,10 @@ async function main() {
   const over = order('A', { lines: [{ key: 'leh5', qty: 1, price: '2626.00' }] });
   await hook('A', 'orders/create', over);
   so = await orderOf('A', over.id);
-  check('one rupee over (Rs 2,500.95 a piece): still the 5% the shop set, taxable 2,500.95, tax 125.05',
-    JSON.stringify(lineTax(so!.items[0])) === JSON.stringify({ rate: 500, hsn: '6204', taxable: 250095, cgst: 6253, sgst: 6252, igst: 0 }), lineTax(so!.items[0]));
+  // Since 30 Nov the slab SETS the rate (5% up to Rs 2,500 a piece, 18% above), it no longer only warns: Rs 2,626 is
+  // Rs 2,500.95 a piece at 5%, over the line, so 18% -- taxable 2,225.42, CGST 200.29 + SGST 200.29.
+  check('one rupee over (Rs 2,500.95 a piece at 5%): the 18% slab, taxable 2,225.42, tax 400.58',
+    JSON.stringify(lineTax(so!.items[0])) === JSON.stringify({ rate: 1800, hsn: '6204', taxable: 222542, cgst: 20029, sgst: 20029, igst: 0 }), lineTax(so!.items[0]));
   const overAlert = await prisma.inventoryAlert.findFirst({ where: { clientId: CLIENTS.A, title: { contains: so!.orderNumber }, severity: 'WARNING' } });
   check('...and the shop is told it is usually 18% above Rs 2,500', !!overAlert && /18%/.test(overAlert.message) && /2,500/.test(overAlert.message), overAlert?.message);
 

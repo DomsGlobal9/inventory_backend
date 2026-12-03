@@ -59,7 +59,7 @@ router.post('/', requirePermission('sales_order:counter_sale'), async (req: Requ
     const parsed = completeSaleSchema.safeParse(req.body);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
-      return res.status(400).json({ success: false, message: first?.message ?? 'Check the sale and try again.', errors: parsed.error.errors });
+      return res.status(400).json({ success: false, message: first?.message ?? 'Check the sale and try again.', errors: parsed.error.issues });
     }
 
     const result = await counterSaleService.completeSale((req as any).clientId, {

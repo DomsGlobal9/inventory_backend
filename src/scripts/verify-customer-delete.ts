@@ -29,7 +29,7 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 };
 const eq = (name: string, got: unknown, want: unknown) => check(name, JSON.stringify(got) === JSON.stringify(want), { got, want });
 
-const API = 'http://localhost:4016/api/v1';
+const API = process.env.TEST_API_URL || process.env.VERIFY_API_URL || 'http://localhost:4016/api/v1';
 const tokens: Record<string, string> = JSON.parse(fs.readFileSync(process.env.ROLE_TOKENS!, 'utf8'));
 const ids = JSON.parse(fs.readFileSync(process.env.IDS!, 'utf8'));
 const C: string = ids.clientId;

@@ -41,7 +41,7 @@ const refuses = (name: string, fn: () => unknown, words: RegExp) => {
 };
 
 const C = 'verify-suites-tenant', OTHER = 'welcome-test-silks-716252';
-const API = 'http://localhost:4016/api/v1';
+const API = process.env.TEST_API_URL || process.env.VERIFY_API_URL || 'http://localhost:4016/api/v1';
 const STAMP = String(Date.now()).slice(-6);
 const SOURCE = `verify-${STAMP}`;
 const phone = (n: number) => `9${STAMP}${String(n).padStart(3, '0')}`;

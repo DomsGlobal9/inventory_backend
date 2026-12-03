@@ -43,7 +43,7 @@ export const createPO = async (req: Request, res: Response, next: NextFunction) 
 
     const parsed = purchaseOrderCreateSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ success: false, message: parsed.error.errors[0]?.message || 'Validation error', errors: parsed.error.errors });
+      return res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Validation error', errors: parsed.error.issues });
     }
 
     const data = await purchaseOrderService.createPO(clientId, parsed.data as any, (req as any).locationId);
@@ -59,7 +59,7 @@ export const setDeliverTo = async (req: Request, res: Response, next: NextFuncti
     if (!clientId) return;
     const parsed = purchaseOrderDeliverToSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ success: false, message: parsed.error.errors[0]?.message || 'Validation error', errors: parsed.error.errors });
+      return res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Validation error', errors: parsed.error.issues });
     }
     const result = await purchaseOrderService.setDeliverTo(clientId, req.params.id as string, parsed.data.locationId);
     res.json({ success: true, data: result.po, previous: result.previous, changed: result.changed, supplierAlreadyTold: result.supplierAlreadyTold });
@@ -90,7 +90,7 @@ export const receiveGoods = async (req: Request, res: Response, next: NextFuncti
 
     const parsed = purchaseOrderReceiveSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ success: false, message: parsed.error.errors[0]?.message || 'Validation error', errors: parsed.error.errors });
+      return res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Validation error', errors: parsed.error.issues });
     }
 
     const id = req.params.id as string;

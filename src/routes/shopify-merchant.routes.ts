@@ -293,7 +293,7 @@ router.get('/products/:productId/shopify', requirePermission('product:view'), as
 /** The "On Shopify" switch. Whoever may edit the product may decide where it is sold. */
 router.put('/products/:productId/shopify', requirePermission('product:update'), async (req, res) => {
   try {
-    const body = z.object({ on: z.boolean({ invalid_type_error: 'Say on or off.' }) }).parse(req.body);
+    const body = z.object({ on: z.boolean({ error: (iss) => (iss.input === undefined ? undefined : 'Say on or off.') }) }).parse(req.body);
     res.json({ success: true, data: await shopifyProductPushService.setOnShopify(clientOf(req), String(req.params.productId), body.on) });
   } catch (error: any) {
     if (error instanceof z.ZodError) return res.status(400).json({ success: false, message: error.issues[0]?.message ?? 'Invalid request' });

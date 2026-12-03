@@ -8,7 +8,7 @@ const optionalText = (max: number) =>
 
 const optionalNumber = (message: string) =>
   z.preprocess(v => (v === '' || v === null || v === undefined ? undefined : Number(v)),
-    z.number({ invalid_type_error: message }).optional().nullable());
+    z.number({ error: (iss) => (iss.input === undefined ? undefined : message) }).optional().nullable());
 
 export const linkSupplierProductSchema = z.object({
   supplierId: z.string().uuid("A supplier must be selected"),

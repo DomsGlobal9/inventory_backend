@@ -10,7 +10,7 @@ export const createTransactionSchema = z.object({
   notes: z.string().optional(),
   referenceType: z.string().optional(),
   referenceId: z.string().optional(),
-  metadata: z.record(z.any()).optional()
+  metadata: z.record(z.string(), z.any()).optional()
 });
 
 export const getTransactionsSchema = z.object({

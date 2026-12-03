@@ -24,7 +24,7 @@ export const createCustomer = async (req: Request, res: Response) => {
     const clientId = (req as any).clientId as string;
 
     const parsed = customerSchema.safeParse(req.body);
-    if (!parsed.success) return invalid(res, parsed.error.errors);
+    if (!parsed.success) return invalid(res, parsed.error.issues);
 
     const customer = await customerService.createCustomer(clientId, parsed.data);
     // A shop whose customers ScaleEzy CRM owns: linked to CRM at once, and CRM's name for them wins.
@@ -90,7 +90,7 @@ export const updateCustomer = async (req: Request, res: Response) => {
     const clientId = (req as any).clientId as string;
 
     const parsed = customerUpdateSchema.safeParse(req.body);
-    if (!parsed.success) return invalid(res, parsed.error.errors);
+    if (!parsed.success) return invalid(res, parsed.error.issues);
 
     const customer = await customerService.updateCustomer(clientId, req.params.id as string, parsed.data as any);
     res.json({ success: true, data: customer });

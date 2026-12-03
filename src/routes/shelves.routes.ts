@@ -40,7 +40,7 @@ function parse<T>(schema: ZodSchema<T>, body: unknown, res: Response): T | null 
   res.status(400).json({
     success: false,
     message: first?.code === 'unrecognized_keys' ? `Unexpected field${field}.` : (first?.message ?? 'Check the details and try again.'),
-    errors: parsed.error.errors
+    errors: parsed.error.issues
   });
   return null;
 }

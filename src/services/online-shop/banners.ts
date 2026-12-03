@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import type { OnlineShopBannerLink } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { supabase } from '../../lib/supabase';
@@ -49,7 +49,7 @@ export const MAX_BANNERS = 6;
 export const SHAPE = { ratio: 3, give: 0.1, minWidth: 1200, example: '1920 × 640' };
 
 async function checkShape(buf: Buffer) {
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   // Unreadable: prepareImage says what is wrong with it, in the words it already has.
   try { meta = await sharp(buf, { limitInputPixels: MAX_PIXELS, failOn: 'error' }).metadata(); } catch { return; }
   if (!meta.width || !meta.height) return;

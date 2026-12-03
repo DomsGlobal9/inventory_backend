@@ -22,7 +22,7 @@ export const createTicket = async (req: Request, res: Response) => {
     // surface as a 500 with a raw stack trace rather than a 400 naming the bad field.
     const parsed = createSupportTicketSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ success: false, message: 'Validation error', errors: parsed.error.errors });
+      return res.status(400).json({ success: false, message: 'Validation error', errors: parsed.error.issues });
     }
     const { subject, description, category, priority, linkedErrorId } = parsed.data;
 

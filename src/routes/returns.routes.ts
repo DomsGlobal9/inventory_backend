@@ -26,8 +26,8 @@ function fail(res: any, error: any) {
   if (error instanceof ZodError) {
     return res.status(400).json({
       success: false,
-      message: error.errors[0]?.message || 'That request was not valid',
-      errors: error.errors.map(e => ({ field: e.path.join('.'), message: e.message }))
+      message: error.issues[0]?.message || 'That request was not valid',
+      errors: error.issues.map((e: any) => ({ field: e.path.join('.'), message: e.message }))
     });
   }
 

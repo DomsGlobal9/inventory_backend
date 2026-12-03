@@ -12,9 +12,9 @@ import { badRequest } from '../utils/httpError';
 export function parseBody<S extends ZodTypeAny>(schema: S, body: unknown): z.infer<S> {
   const parsed = schema.safeParse(body);
   if (parsed.success) return parsed.data;
-  const first = parsed.error.errors[0];
+  const first = parsed.error.issues[0];
   const message = first?.message && !/^(Required|Expected|Invalid)/.test(first.message)
     ? first.message
-    : `Check ${first?.path?.length ? `"${first.path[first.path.length - 1]}"` : 'the form'} and try again.`;
+    : `Check ${first?.path?.length ? `"${String(first.path[first.path.length - 1])}"` : 'the form'} and try again.`;
   throw badRequest(message);
 }

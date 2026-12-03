@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp, { type Metadata, type OutputInfo } from 'sharp';
 import { withHeavySlot } from './heavyWork';
 
 /**
@@ -41,7 +41,7 @@ export interface PrepareLimits {
  * message a shop owner can actually act on -- are exactly the ones nobody should write twice.
  */
 const HEIC_WORDS = 'This is an iPhone HEIC photo. Share it as a JPEG (or set the camera to "Most Compatible") and choose it again.';
-async function inspect(input: Buffer, minSide = MIN_SIDE): Promise<sharp.Metadata> {
+async function inspect(input: Buffer, minSide = MIN_SIDE): Promise<Metadata> {
   if (!input?.length) throw badRequest('The picture is empty.');
   if (input.length > MAX_UPLOAD_BYTES) throw badRequest('The picture is larger than 15 MB. Choose a smaller one.');
 
@@ -50,7 +50,7 @@ async function inspect(input: Buffer, minSide = MIN_SIDE): Promise<sharp.Metadat
   if (input.length >= 12 && input.toString('latin1', 4, 8) === 'ftyp' && /^(heic|heix|hevc|hevx|heim|heis)$/.test(input.toString('latin1', 8, 12))) {
     throw badRequest(HEIC_WORDS);
   }
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
     // limitInputPixels makes libvips refuse a "decompression bomb" -- a small file that unpacks to
     // a huge image -- before decoding it, rather than after it has eaten the memory.
@@ -124,7 +124,7 @@ async function prepareImageNow(input: Buffer, limits: PrepareLimits): Promise<Pr
     [Math.round(limits.maxSide * 0.5), 60]
   ];
   for (const [side, quality] of steps) {
-    let out: { data: Buffer; info: sharp.OutputInfo };
+    let out: { data: Buffer; info: OutputInfo };
     try {
       out = await sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error', pages: 1 })
         .rotate() // upright by the camera's own note, before that note is dropped

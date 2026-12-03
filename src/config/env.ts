@@ -32,7 +32,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
 
   // Render (and most PaaS) inject PORT at runtime; the default is for local only.
-  PORT: z.string().transform(Number).default('4006'),
+  PORT: z.string().transform(Number).prefault('4006'),
 
   /**
    * Turns off the snapshot and storefront-dispatch schedulers for this process.

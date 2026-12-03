@@ -50,7 +50,7 @@ const detailsSchema = z.object({
   ).optional(),
   // The line at the bottom of a counter receipt. Short: an 80 mm roll fits about 42 characters a line.
   receiptFooter: z.preprocess(blankToNull, z.string().trim().max(160, 'Keep the receipt footer under 160 characters.').nullable()).optional(),
-  gstRegistration: z.enum(['REGULAR', 'COMPOSITION', 'UNREGISTERED'], { errorMap: () => ({ message: 'Say whether the shop is GST registered, on the composition scheme, or not registered.' }) }).optional(),
+  gstRegistration: z.enum(['REGULAR', 'COMPOSITION', 'UNREGISTERED'], { error: () => 'Say whether the shop is GST registered, on the composition scheme, or not registered.' }).optional(),
   gstStateCode: z.preprocess(blankToNull, z.string().trim().regex(STATE_CODE, 'Choose the state from the list.').nullable()).optional()
 }).strict();
 

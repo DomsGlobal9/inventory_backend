@@ -28,7 +28,7 @@ export const purchaseOrderCreateSchema = z.object({
 });
 
 export const purchaseOrderDeliverToSchema = z.object({
-  locationId: z.string({ required_error: 'Choose the store this order is for.' }).min(1, 'Choose the store this order is for.')
+  locationId: z.string({ error: (iss) => (iss.input === undefined ? 'Choose the store this order is for.' : undefined) }).min(1, 'Choose the store this order is for.')
 });
 
 export const purchaseOrderReceiveSchema = z.object({
@@ -42,7 +42,7 @@ export const purchaseOrderReceiveSchema = z.object({
   locationId: z.string().optional().nullable(),
   // Who took the goods. Required: a receipt handed to a supplier has to name somebody, and the
   // account entering it is often not the person who signed for the boxes.
-  receivedByName: z.string({ required_error: 'Enter the name of the person who received the goods.' })
+  receivedByName: z.string({ error: (iss) => (iss.input === undefined ? 'Enter the name of the person who received the goods.' : undefined) })
     .trim().min(2, 'Enter the name of the person who received the goods.').max(80, 'Keep the name under 80 characters.'),
   receivedByPhone: z.string().trim().max(20, 'That phone number is too long.')
     .regex(/^[0-9+()\-\s]*$/, 'Use digits, spaces, + and - only for the phone number.').optional().nullable(),

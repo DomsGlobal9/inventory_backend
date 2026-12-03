@@ -33,7 +33,7 @@ export const RETURN_REASONS = [
 
 /** A returned line refers to what was DISPATCHED, not to what was ordered. */
 export const createReturnSchema = z.object({
-  salesOrderId: z.string({ required_error: 'Which order is this coming back from?' }).min(1, 'Which order is this coming back from?'),
+  salesOrderId: z.string({ error: (iss) => (iss.input === undefined ? 'Which order is this coming back from?' : undefined) }).min(1, 'Which order is this coming back from?'),
   // Why it came back. Absent from this schema until now, which meant Zod stripped it from
   // every request before anything could read it -- and the service hardcoded OTHER anyway.
   // Between the two, every return ever recorded on this platform says OTHER, whatever the
@@ -43,18 +43,12 @@ export const createReturnSchema = z.object({
   // spelled the same way twice, and rejected rather than quietly coerced: a POS sending
   // DAMAGED instead of DAMAGED_IN_TRANSIT should be told once at integration time, not file
   // a year of returns under OTHER and find out from an empty report.
-  reason: z.enum(RETURN_REASONS, {
-    errorMap: () => ({
-      message: 'Say why it came back, using one of: ' + RETURN_REASONS.join(', ') + '.'
-    })
-  }).optional(),
+  reason: z.enum(RETURN_REASONS, { error: () => 'Say why it came back, using one of: ' + RETURN_REASONS.join(', ') + '.' }).optional(),
   items: z.array(z.object({
     // The commonest mistake, and the one the raw error above was hiding: callers reach for
     // salesOrderItemId because that is what they have. You can only return what actually left.
-    dispatchItemId: z.string({
-      required_error: 'Each line needs the dispatch it came from — dispatchItemId, not salesOrderItemId. You can only return what actually left.'
-    }).min(1, 'Each line needs the dispatch it came from'),
-    quantity: z.number({ required_error: 'How many pieces are coming back?' }).int().positive('Return at least one piece'),
+    dispatchItemId: z.string({ error: (iss) => (iss.input === undefined ? 'Each line needs the dispatch it came from — dispatchItemId, not salesOrderItemId. You can only return what actually left.' : undefined) }).min(1, 'Each line needs the dispatch it came from'),
+    quantity: z.number({ error: (iss) => (iss.input === undefined ? 'How many pieces are coming back?' : undefined) }).int().positive('Return at least one piece'),
     reason: z.string().max(500).optional().nullable()
   })).min(1, 'A return needs at least one line'),
   notes: z.string().max(4000).optional().nullable()
@@ -62,12 +56,10 @@ export const createReturnSchema = z.object({
 
 export const inspectReturnSchema = z.object({
   itemsDisposition: z.array(z.object({
-    salesReturnItemId: z.string({ required_error: 'Which returned line is this decision about?' }).min(1, 'Which returned line is this decision about?'),
+    salesReturnItemId: z.string({ error: (iss) => (iss.input === undefined ? 'Which returned line is this decision about?' : undefined) }).min(1, 'Which returned line is this decision about?'),
     // PENDING is deliberately not offered: inspecting IS the act of deciding, so "still
     // undecided" is not an outcome the inspection step can produce.
-    disposition: z.enum(['RESTOCK', 'DAMAGED', 'SCRAP'], {
-      errorMap: () => ({ message: 'Say whether it goes back on the shelf, is damaged, or is scrap' })
-    }),
+    disposition: z.enum(['RESTOCK', 'DAMAGED', 'SCRAP'], { error: () => 'Say whether it goes back on the shelf, is damaged, or is scrap' }),
     reason: z.string().max(500).optional().nullable()
   })).min(1, 'Decide on at least one line')
 });

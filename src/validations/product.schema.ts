@@ -8,7 +8,8 @@ const blankIsNone = z.preprocess(
   z.string().nullable().optional()
 );
 
-export const createProductSchema = z.object({
+// The fields alone; the create rule below and the update schema are both built from them.
+const productFields = z.object({
   productCode: z.string().optional(),
   // Trimmed BEFORE the length is checked. `min(1)` counted the spaces, so a title of "   " was
   // accepted and saved, and the product then sat in every list as a blank row -- impossible to
@@ -76,23 +77,23 @@ export const createProductSchema = z.object({
   sellOnline: z.boolean().optional(),
   basePrice: z.number().nonnegative("Base price cannot be negative").max(99999999.99, 'That price is too large. The most a piece can cost is ₹9,99,99,999.').refine(isWholePaise, PAISA_MESSAGE),
   status: z.nativeEnum(ProductStatus).optional()
-}).superRefine((val, ctx) => {
+});
+
+export const createProductSchema = productFields.superRefine((val, ctx) => {
   // Anything that is not explicitly a draft is going into the sellable catalogue, so it
   // still needs a real price. Publishing a draft later goes through the same check.
   if (val.status !== ProductStatus.DRAFT && !(val.basePrice > 0)) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['basePrice'],
       message: "Base price must be positive to publish -- save it as a draft instead"
     });
   }
 });
 
-// createProductSchema is a ZodEffects once superRefine is attached, and ZodEffects has no
-// .partial(). Derive the update schema from the underlying object instead -- a partial
-// update has no complete picture of the product anyway, so the publish-price rule above
-// belongs to creation and to the status transition, not here.
-export const updateProductSchema = createProductSchema.innerType().partial();
+// A partial update has no complete picture of the product, so the publish-price rule above belongs to creation and to
+// the status transition, not here. (No field here has a default: zod 4 would fill defaults into a partial.)
+export const updateProductSchema = productFields.partial();
 
 export const productQuerySchema = z.object({
   page: z.preprocess((val) => val === undefined ? 1 : parseInt(String(val), 10), z.number().min(1).default(1)),

@@ -7,7 +7,7 @@ import { normalisePhone } from '../lib/phone';
  * Refined here so a malformed number is a 400 with the reason, and transformed so the service only
  * ever sees the stored form.
  */
-const phoneField = z.string({ required_error: 'Enter the customer\'s phone number.', invalid_type_error: 'Enter the customer\'s phone number.' })
+const phoneField = z.string({ error: (iss) => (iss.input === undefined ? 'Enter the customer\'s phone number.' : 'Enter the customer\'s phone number.') })
   .transform((value, ctx) => {
     const result = normalisePhone(value);
     if (!result.ok) {
@@ -24,7 +24,7 @@ const phoneField = z.string({ required_error: 'Enter the customer\'s phone numbe
  * as it was, so a shopkeeper was told "Invalid email" in developer language. Every refusal here is
  * said the way the person at the counter would need to hear it.
  */
-const text = (what: string) => z.string({ invalid_type_error: `${what} must be written as text.` });
+const text = (what: string) => z.string({ error: (iss) => (iss.input === undefined ? undefined : `${what} must be written as text.`) });
 
 // Every field the customer service actually writes must be listed here: z.object()
 // strips unknown keys, so anything missing arrives as `undefined` and is silently
@@ -33,7 +33,7 @@ const text = (what: string) => z.string({ invalid_type_error: `${what} must be w
 const fields = {
   // Trimmed before the length check, for the same reason as the product title: "   " passed
   // min(1) and saved a customer with a blank name, which no search can ever find again.
-  name: z.string({ required_error: "Enter the customer's name.", invalid_type_error: "Enter the customer's name." })
+  name: z.string({ error: (iss) => (iss.input === undefined ? "Enter the customer's name." : "Enter the customer's name.") })
     .trim().min(1, "Enter the customer's name."),
   companyName: text('The company name').optional().nullable(),
   // A blank email is no email, not an invalid one: the form sends "" for an empty box.
@@ -45,12 +45,10 @@ const fields = {
   gstNumber: text('The GSTIN').optional().nullable(),
   billingAddress: text('The billing address').optional().nullable(),
   shippingAddress: text('The delivery address').optional().nullable(),
-  status: z.enum(['ACTIVE', 'INACTIVE', 'ARCHIVED'], {
-    errorMap: () => ({ message: 'A customer can only be Active, Inactive or Archived.' })
-  }).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'ARCHIVED'], { error: () => 'A customer can only be Active, Inactive or Archived.' }).optional(),
   // Groups for offers: VIP, STAFF, WHOLESALE. Tidied and de-duplicated by the service.
   tags: z.array(text('A group name').trim().min(1, 'A group needs a name').max(40, 'Keep a group name under 40 characters'),
-    { invalid_type_error: 'Send the groups as a list of names.' })
+    { error: (iss) => (iss.input === undefined ? undefined : 'Send the groups as a list of names.') })
     .max(20, 'A customer can be in at most 20 groups').optional(),
   // "MM-DD" (a date picker's "YYYY-MM-DD" is accepted and the year dropped). Checked by the service.
   birthday: text('The birthday').max(10).optional().nullable(),

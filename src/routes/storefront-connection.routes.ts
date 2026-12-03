@@ -59,7 +59,7 @@ router.post('/', requirePermission(CONNECTION_PERMISSION), async (req, res, next
   try {
     const parsed = createSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ success: false, message: parsed.error.errors[0]?.message || 'Invalid request' });
+      res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Invalid request' });
       return;
     }
 
@@ -94,7 +94,7 @@ router.patch('/:id', requirePermission(CONNECTION_PERMISSION), async (req, res, 
   try {
     const parsed = updateSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ success: false, message: parsed.error.errors[0]?.message || 'Invalid request' });
+      res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Invalid request' });
       return;
     }
     const updated = await storefrontConnectionService.update(clientOf(req), String(req.params.id), parsed.data);

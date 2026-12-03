@@ -74,11 +74,11 @@ export const errorHandler = (
 ) => {
   if (err instanceof ZodError) {
     // A rejected form is not a fault. One line, so it is still traceable, without the stack.
-    console.warn(`[400] ${req.method} ${req.path} -- ${err.errors[0]?.message ?? 'validation failed'}`);
+    console.warn(`[400] ${req.method} ${req.path} -- ${err.issues[0]?.message ?? 'validation failed'}`);
     return res.status(400).json({
       success: false,
       message: 'Validation failed',
-      errors: err.errors
+      errors: err.issues
     });
   }
 

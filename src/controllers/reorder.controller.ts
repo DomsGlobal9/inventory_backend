@@ -17,7 +17,7 @@ export const createReorderDrafts = async (req: Request, res: Response, next: Nex
     // safeParse, so the person reads the sentence that went wrong rather than "Validation failed".
     const parsed = createDraftOrdersSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ success: false, message: parsed.error.errors[0]?.message || 'Check the quantities and try again.', errors: parsed.error.errors });
+      return res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Check the quantities and try again.', errors: parsed.error.issues });
     }
     const { groups, locationId } = parsed.data;
     const result = await reorderService.createDraftOrders(tenant(req), groups, locationId, (req as any).locationId);

@@ -13,8 +13,8 @@ import { respondWithError } from '../utils/respondWithError';
 
 const searchQuerySchema = z.object({
   q: z.string().optional().default(''),
-  page: z.string().transform(Number).pipe(z.number().min(1)).optional().default('1'),
-  limit: z.string().transform(Number).pipe(z.number().min(1).max(100)).optional().default('20'),
+  page: z.string().transform(Number).pipe(z.number().min(1)).prefault('1'),
+  limit: z.string().transform(Number).pipe(z.number().min(1).max(100)).prefault('20'),
 });
 
 export class VariantController {

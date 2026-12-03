@@ -9,7 +9,7 @@ export const stockChangeSchema = z.object({
   // and silently became 2. Garments are not sold by the fraction, and a stock figure that
   // quietly loses 0.7 of what somebody typed is worse than one that refuses it.
   quantity: z
-    .number({ invalid_type_error: 'How many pieces? A number, please.' })
+    .number({ error: (iss) => (iss.input === undefined ? undefined : 'How many pieces? A number, please.') })
     .int('Whole pieces only — you cannot take in or send out part of a garment.')
     .finite('That is not a number of pieces.'),
 

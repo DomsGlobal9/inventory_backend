@@ -1,13 +1,15 @@
 import { z } from 'zod';
 import { isWholePaise, PAISA_MESSAGE } from './money';
 
-export const createVariantSchema = z.object({
+// The fields, with NO defaults: zod 4 fills a default in even when the field is optional, so an update built with
+// .partial() from a schema with defaults would send quantity 0 / reorder level 5 on every edit (3 Dec 2026).
+const variantFields = z.object({
   sku: z.string().trim().min(1, "Give the variant an SKU"),
   size: z.string().optional(),
   colorName: z.string().optional(),
   hexCode: z.string().optional(),
-  quantity: z.number().int().min(0).default(0),
-  reorderLevel: z.number().int().min(0).default(5),
+  quantity: z.number().int().min(0),
+  reorderLevel: z.number().int().min(0),
   priceOverride: z.number().positive().refine(isWholePaise, PAISA_MESSAGE).optional(),
   // The price a customer actually pays for this specific size/color, and what it cost
   // to acquire -- previously accepted nowhere (silently stripped by this schema), so a
@@ -20,7 +22,14 @@ export const createVariantSchema = z.object({
   locationId: z.string().optional()
 });
 
-export const updateVariantSchema = createVariantSchema.partial();
+/** A new variant: no quantity means 0, no reorder level means 5. */
+export const createVariantSchema = variantFields.extend({
+  quantity: z.number().int().min(0).default(0),
+  reorderLevel: z.number().int().min(0).default(5)
+});
+
+/** An edit: only what is sent changes (no defaults here). */
+export const updateVariantSchema = variantFields.partial();
 
 export const bulkCreateVariantSchema = z.object({
   variants: z.array(createVariantSchema).min(1, "At least one variant is required"),
