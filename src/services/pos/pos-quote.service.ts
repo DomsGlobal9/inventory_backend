@@ -24,6 +24,21 @@ import { canonicalCode } from '../offers/codes';
 import { resolveItems } from './pos-events.service';
 import { customerForTill } from './pos-holds.service';
 
+/**
+ * Has anything that sets this basket's price changed since `since`? The pieces' own change stamp (price, store
+ * prices, sizes, status -- kept by the database itself), any offer or offer code of the shop, and the customer
+ * (offers can target a customer's groups). A saved quote is reused only when the answer is no.
+ */
+async function pricedDifferentlySince(clientId: string, variantIds: string[], customerId: string | null, since: Date) {
+  const [pieces, offers, codes, customer] = await Promise.all([
+    prisma.product.count({ where: { clientId, catalogueChangedAt: { gt: since }, variants: { some: { id: { in: variantIds } } } } }),
+    prisma.offer.count({ where: { clientId, updatedAt: { gt: since } } }),
+    prisma.offerCode.count({ where: { offer: { clientId }, createdAt: { gt: since } } }),
+    customerId ? prisma.customer.count({ where: { id: customerId, clientId, updatedAt: { gt: since } } }) : Promise.resolve(0)
+  ]);
+  return pieces + offers + codes + customer > 0;
+}
+
 const MAX_LINES = 100;
 
 export interface TillQuoteLine { itemCode: string; qty: number }
@@ -65,10 +80,14 @@ export async function quoteForTill(clientId: string, locationId: string, body: a
   if (!priceable.length) {
     result = { quoteId: null, expiresAt: null, lines: [], discounts: [], rejected: [], nearMisses: [] };
   } else {
-    const kept = await prisma.pricingQuote.findFirst({
+    const found = await prisma.pricingQuote.findFirst({
       where: { clientId, locationId, channel: 'POS', customerId: req.customerId, inputHash: fingerprint(req), consumedAt: null, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: 'desc' }
     });
+    // The same basket asked again gets the same quote -- but only while nothing that prices it has changed since
+    // (3 Dec 2026, POS e2e: a kurti moved from Rs 1,200 to Rs 3,000 and an offer started, yet the till kept being
+    // handed the 15-minute-old quote at Rs 1,200 with no offer).
+    const kept = found && !(await pricedDifferentlySince(clientId, req.lines.map(l => l.variantId), req.customerId, found.createdAt)) ? found : null;
     result = kept
       ? { quoteId: kept.id, expiresAt: kept.expiresAt, ...(kept.result as any) }
       : await pricingQuoteService.quote(clientId, req, { tolerant: true });

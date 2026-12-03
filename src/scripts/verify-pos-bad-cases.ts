@@ -362,6 +362,16 @@ async function main() {
     check('  ...with a quoteId, good for about 15 minutes', typeof k1.data?.data?.quoteId === 'string' && until > 13 * 60_000 && until < 16 * 60_000, String(until));
     const k2 = await quote([{ itemCode: A, qty: 2 }]);
     check('the same basket again, unused: the SAME quoteId (no row per scan)', k2.data?.data?.quoteId === k1.data.data.quoteId, `${k2.data?.data?.quoteId} vs ${k1.data.data.quoteId}`);
+    // The price changes in between (3 Dec 2026, POS e2e found it): the saved quote must NOT be handed back, or the
+    // till charges the old price for up to 15 minutes. Then put the price back exactly as it was.
+    const vA = await prisma.productVariant.findFirstOrThrow({ where: { clientId: CLIENT, variantCode: A }, select: { id: true, productId: true, sellingPrice: true, product: { select: { basePrice: true } } } });
+    await prisma.productVariant.update({ where: { id: vA.id }, data: { sellingPrice: 3500 } });
+    const kNew = await quote([{ itemCode: A, qty: 2 }]);
+    check(`the price changed since: a NEW quote at the new price (Rs 3,500), not the saved one (${kNew.data?.data?.lines?.[0]?.listUnitPaise})`,
+      kNew.status === 200 && kNew.data?.data?.quoteId !== k1.data.data.quoteId && kNew.data?.data?.lines?.[0]?.listUnitPaise === 350000, JSON.stringify(kNew.data).slice(0, 200));
+    await prisma.productVariant.update({ where: { id: vA.id }, data: { sellingPrice: vA.sellingPrice } });
+    const kBack = await quote([{ itemCode: A, qty: 2 }]);
+    check('...and back at the old price, a fresh quote at it again', kBack.data?.data?.lines?.[0]?.listUnitPaise === Math.round(Number(vA.sellingPrice ?? vA.product.basePrice) * 100), JSON.stringify(kBack.data).slice(0, 200));
     const k3 = await quote([{ itemCode: `NOPE-${STAMP}`, qty: 1 }, { itemCode: A, qty: 5 }]);
     const l3 = k3.data?.data?.lines ?? [];
     check('an item Inventory does not know: that line is unpriced, the other keeps its offer, the quote stands', k3.status === 200 && l3[0]?.unpriced === true && l3[1]?.discountPaise === 150000 && typeof k3.data.data.quoteId === 'string' && k3.data.data.totalPaise === 1350000, `${k3.status} ${JSON.stringify(l3).slice(0, 200)}`);
