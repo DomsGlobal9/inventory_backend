@@ -211,7 +211,7 @@ export class OfferService {
 
         return { ...offer, currentVersionId: version.id };
       }, { timeout: 20000 });
-    } catch (error: any) {
+    } catch (error) {
       throw this.translate(error, input);
     }
   }
@@ -362,7 +362,7 @@ export class OfferService {
       // After the commit, never inside it: a Shopify copy must not be able to stop an offer saving.
       await markOfferMirrorsDirty(id);
       return saved;
-    } catch (error: any) {
+    } catch (error) {
       throw this.translate(error, merged);
     }
   }

@@ -8,7 +8,7 @@
  * The engine that applies these is Phase 3. This file is the contract it will be handed.
  */
 
-import { applyPercent, toMinor } from '../pricing';
+import { applyPercent, toMinor } from '../pricing/money';
 import { validateSchedule } from './schedule';
 
 export type OfferStatusName = 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'EXPIRED' | 'ARCHIVED';

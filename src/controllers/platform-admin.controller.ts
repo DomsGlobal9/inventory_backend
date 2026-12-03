@@ -48,7 +48,7 @@ export const login = async (req: Request, res: Response) => {
     res.cookie('platform_admin_token', token, cookieOptions);
 
     res.json({ success: true, data: { admin: { id: admin.id, name: admin.name, email: admin.email } } });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Login failed' });
   }
 };
@@ -89,7 +89,7 @@ export const listClients = async (_req: Request, res: Response) => {
   try {
     const clients = await platformAdminService.listClients();
     res.json({ success: true, data: clients });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load clients' });
   }
 };
@@ -98,7 +98,7 @@ export const listAllUsers = async (_req: Request, res: Response) => {
   try {
     const users = await platformAdminService.listAllUsers();
     res.json({ success: true, data: users });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load users' });
   }
 };
@@ -194,7 +194,7 @@ export const onboardClient = async (req: Request, res: Response) => {
     (res as any).locals.auditTargetLabel = `${companyName} (${result.clientId})`;
 
     res.status(201).json({ success: true, data: result });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to onboard client' });
   }
 };
@@ -218,7 +218,7 @@ export const getClient = async (req: Request, res: Response) => {
     }
 
     res.json({ success: true, data: { ...summary, users } });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load client' });
   }
 };
@@ -254,7 +254,7 @@ export const assumeClient = async (req: Request, res: Response) => {
         assumedAsFullAccess: !!superAdminUser
       }
     });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to assume client session' });
   }
 };
@@ -265,7 +265,7 @@ export const endAssumedSession = async (req: Request, res: Response) => {
     await platformAdminService.endAssumedSession(sessionId);
     res.clearCookie('token', cookieOptions);
     res.json({ success: true, message: 'Assumed session ended' });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to end session' });
   }
 };
@@ -274,7 +274,7 @@ export const listAuditLog = async (_req: Request, res: Response) => {
   try {
     const log = await platformAdminService.listAuditLog();
     res.json({ success: true, data: log });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load audit log' });
   }
 };
@@ -284,7 +284,7 @@ export const getOffersHealth = async (_req: Request, res: Response) => {
   try {
     const data = await offersHealthService.overview();
     res.json({ success: true, data });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load offers and Shopify health' });
   }
 };
@@ -292,7 +292,7 @@ export const getOffersHealth = async (_req: Request, res: Response) => {
 export const getTillHealth = async (_req: Request, res: Response) => {
   try {
     res.json({ success: true, data: await tillHealthService.overview() });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load till link health' });
   }
 };
@@ -301,7 +301,7 @@ export const listClientErrors = async (_req: Request, res: Response) => {
   try {
     const errors = await platformAdminService.listClientErrors();
     res.json({ success: true, data: errors });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load client errors' });
   }
 };
@@ -310,7 +310,7 @@ export const listSupportTickets = async (_req: Request, res: Response) => {
   try {
     const tickets = await platformAdminService.listAllSupportTickets();
     res.json({ success: true, data: tickets });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load support tickets' });
   }
 };
@@ -320,7 +320,7 @@ export const getSupportTicket = async (req: Request, res: Response) => {
     const ticket = await platformAdminService.getSupportTicket(req.params.id as string);
     if (!ticket) return res.status(404).json({ success: false, message: 'Ticket not found' });
     res.json({ success: true, data: ticket });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load ticket' });
   }
 };
@@ -334,7 +334,7 @@ export const replyToSupportTicket = async (req: Request, res: Response) => {
     const message = await platformAdminService.replyToSupportTicket(req.params.id as string, admin.name, body);
     if (!message) return res.status(404).json({ success: false, message: 'Ticket not found' });
     res.status(201).json({ success: true, data: message });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to send reply' });
   }
 };
@@ -347,7 +347,7 @@ export const updateSupportTicketStatus = async (req: Request, res: Response) => 
     }
     const ticket = await platformAdminService.updateSupportTicketStatus(req.params.id as string, status);
     res.json({ success: true, data: ticket });
-  } catch (error: any) {
+  } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to update ticket' });
   }
 };

@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { prisma } from '../lib/prisma';
 import { env } from '../config/env';
-import { UserWithRoles } from './auth.middleware';
+import type { UserWithRoles } from './auth.middleware';
 
 let gatewayPublicKey: string | null = null;
 

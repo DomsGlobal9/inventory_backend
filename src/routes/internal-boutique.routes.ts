@@ -56,10 +56,12 @@ import * as btqCredit from '../services/boutique/credit';
 const router = Router();
 const KNOWN_CAN = ['products:write', 'products:delete', 'stock:write', 'stitching:issue', 'stock:transfer', 'suppliers:write', 'reports:view', 'customers:write', 'offers:write', 'reels:write', 'settings:write', 'orders:write', 'payments:take', 'payments:refund'];
 type Pass = { id: string; scopes: string[]; tenant?: string; clientId?: string; issuedAt?: number; expiresAt?: number; onBehalfOf?: { userId: string; name?: string; can?: string[] } };
-const pass = (req: Request) => (req as any).service as Pass;
+/** What the service check and the boutique check put on the request (no `any`). */
+type BoutiqueRequest = Request & { service?: Pass; boutiqueActor?: Actor };
+const pass = (req: Request) => (req as BoutiqueRequest).service as Pass;
 // `more`: what a refusal can add for a program to act on (a delete's `code`, `blockers`, `canForce`).
 const fail = (res: Response, status: number, message: string, more?: Record<string, unknown>) => res.status(status).json({ success: false, message, ...(more ?? {}) });
-const actorOf = (req: Request) => (req as any).boutiqueActor as Actor;
+const actorOf = (req: Request) => (req as BoutiqueRequest).boutiqueActor as Actor;
 const requestIdOf = (req: Request) => req.get('Idempotency-Key') ?? req.body?.requestId;
 
 router.use((req, res, next) => {
@@ -143,7 +145,7 @@ router.use(async (req: Request, res: Response, next: NextFunction) => {
     const clientId = await boutique.linkedShop(p.tenant!);
     if (p.clientId && p.clientId !== clientId) return fail(res, 403, 'This pass is for another shop.');
     if (await platformAdminService.isClientSuspended(clientId)) return fail(res, 403, 'ScaleEzy has paused this shop. Contact ScaleEzy.');
-    (req as any).boutiqueActor = { clientId, name: p.onBehalfOf!.name!.trim().slice(0, 80), can: p.onBehalfOf!.can!.filter(c => KNOWN_CAN.includes(c)) } satisfies Actor;
+    (req as BoutiqueRequest).boutiqueActor = { clientId, name: p.onBehalfOf!.name!.trim().slice(0, 80), can: p.onBehalfOf!.can!.filter(c => KNOWN_CAN.includes(c)) } satisfies Actor;
     next();
   } catch (e: any) { if (e?.statusCode) return fail(res, e.statusCode, e.message); return respondWithError(res, e, { status: 500 }); }
 });

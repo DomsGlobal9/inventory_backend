@@ -21,7 +21,8 @@ import { noteAdded } from './price-lock';
 import { placementsFor } from '../fabric-uses';
 
 export type Actor = { clientId: string; name: string; can: string[] };
-export const problem = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode, message });
+import { problem } from './problem';
+export { problem };
 
 /*
  * A DELETED item that ScaleEzy keeps for its past records (services/boutique/remove.ts, 17 Nov 2026) carries a "#..."
@@ -105,9 +106,9 @@ export async function link(input: { tenant: unknown; shopName?: unknown; linkCod
       // ...and it sells both (27 Nov 2026: said, not left unset for the screens to guess).
       await tx.clientSettings.upsert({ where: { clientId }, create: { clientId, fabricsOn: true, sells: 'BOTH' } as any, update: { fabricsOn: true, sells: 'BOTH' } as any });
       const store = await tx.stockLocation.findFirst({ where: { clientId, active: true } });
-      if (!store) await tx.stockLocation.create({ data: { clientId, name: 'Boutique', code: `BTQ-${slug(tenant)}`.slice(0, 40), type: 'STORE' as any, active: true } });
+      if (!store) await tx.stockLocation.create({ data: { clientId, name: 'Boutique', code: `BTQ-${slug(tenant)}`.slice(0, 40), type: 'STORE', active: true } });
     });
-  } catch (e: any) {
+  } catch (e) {
     // Two first links at the same moment: the other one made the shop; this is the same link.
     const now = await prisma.boutiqueLink.findUnique({ where: { tenant } });
     if (now && !now.unlinkedAt) return { clientId: now.clientId, tenant, linked: 'already' as const };
@@ -154,16 +155,16 @@ const MUST_MOVE = [
 async function renumberForMove(tx: Prisma.TransactionClient, fromClientId: string, intoClientId: string) {
   const { generateSequentialCode } = await import('../../utils/codeGenerator');
   for (const s of await tx.supplier.findMany({ where: { clientId: fromClientId }, orderBy: { createdAt: 'asc' }, select: { id: true } })) {
-    await tx.supplier.update({ where: { id: s.id }, data: { supplierCode: await generateSequentialCode(intoClientId, 'SUP', 'SUPPLIER', tx as any) } });
+    await tx.supplier.update({ where: { id: s.id }, data: { supplierCode: await generateSequentialCode(intoClientId, 'SUP', 'SUPPLIER', tx) } });
   }
   for (const o of await tx.purchaseOrder.findMany({ where: { clientId: fromClientId }, orderBy: { createdAt: 'asc' }, select: { id: true, poNumber: true } })) {
-    const poNumber = await generateSequentialCode(intoClientId, 'PO', 'PURCHASE_ORDER', tx as any);
+    const poNumber = await generateSequentialCode(intoClientId, 'PO', 'PURCHASE_ORDER', tx);
     await tx.purchaseOrder.update({ where: { id: o.id }, data: { poNumber } });
     // Stock rows name their order by number: keep them pointing at it.
     await tx.inventoryTransaction.updateMany({ where: { clientId: fromClientId, referenceType: 'PO', referenceId: o.poNumber }, data: { referenceId: poNumber } });
   }
   for (const r of await tx.purchaseReceipt.findMany({ where: { clientId: fromClientId }, orderBy: { createdAt: 'asc' }, select: { id: true } })) {
-    await tx.purchaseReceipt.update({ where: { id: r.id }, data: { receiptNumber: await generateSequentialCode(intoClientId, 'GRN', 'PURCHASE_RECEIPT', tx as any) } });
+    await tx.purchaseReceipt.update({ where: { id: r.id }, data: { receiptNumber: await generateSequentialCode(intoClientId, 'GRN', 'PURCHASE_RECEIPT', tx) } });
   }
   await moveCustomers(tx, fromClientId, intoClientId);
   await tx.clientSequence.deleteMany({ where: { clientId: fromClientId } });
@@ -203,7 +204,7 @@ async function moveCustomers(tx: Prisma.TransactionClient, fromClientId: string,
         : c.externalCustomerId ? await tx.customer.findFirst({ where: { clientId: intoClientId, externalCustomerId: c.externalCustomerId }, select: { id: true, name: true } })
           : null;
     if (!twin) {
-      await tx.customer.update({ where: { id: c.id }, data: { customerCode: await generateSequentialCode(intoClientId, 'CUS', 'CUSTOMER', tx as any) } });
+      await tx.customer.update({ where: { id: c.id }, data: { customerCode: await generateSequentialCode(intoClientId, 'CUS', 'CUSTOMER', tx) } });
       continue;
     }
     const has = c._count;
@@ -384,7 +385,7 @@ export async function handOverShop(clientId: string) {
     const { coded, skipped } = await giveItemCodes(tx, clientId, {});
     const priced = await tx.product.updateMany({ where: { clientId, priceOwner: { not: 'BOUTIQUE' }, variants: { some: { boutiqueRef: { not: null } } } }, data: { priceOwner: 'BOUTIQUE' } });
     await tx.product.updateMany({ where: { clientId, boutiqueCategory: null, soldBy: 'PIECE' }, data: { boutiqueCategory: 'FINISHED' } });
-    await tx.product.updateMany({ where: { clientId, boutiqueCategory: null, soldBy: 'METRE' as any }, data: { boutiqueCategory: 'FABRIC' } });
+    await tx.product.updateMany({ where: { clientId, boutiqueCategory: null, soldBy: 'METRE' }, data: { boutiqueCategory: 'FABRIC' } });
     return { itemsCoded: coded, pricesHanded: priced.count, skipped };
   }, { timeout: 120_000 });
 }
@@ -406,7 +407,7 @@ async function giveItemCodes(tx: Db, clientId: string, where: Prisma.ProductVari
     taken.add(code.toUpperCase());
     added.push({ variantId: v.id, itemCode: code });
   }
-  await noteAdded(tx as any, clientId, added);
+  await noteAdded(tx, clientId, added);
   return { coded: added.length, skipped };
 }
 
@@ -727,7 +728,7 @@ export async function upsertItem(tx: Db, actor: Actor, input: ItemInput) {
         // A colour moving to a design that does not exist yet: the new design starts from its old design's price,
         // width, GST and HSN (fields left out keep their values), then anything sent now.
         const carried = P ? { basePrice: P.basePrice ?? 0, widthCm: P.widthCm, hsnCode: P.hsnCode, taxRateBps: P.taxRateBps, brand: P.brand, fabric: P.fabric, description: P.description, boutiqueSubCategory: P.boutiqueSubCategory } : {};
-        product = await tx.product.create({ data: { clientId: actor.clientId, importKey, productCode: code, slug: code.toLowerCase(), category: 'WOMEN' as any, status: 'ACTIVE' as any, publishedAt: new Date(), ...carried, ...productData } as any });
+        product = await tx.product.create({ data: { clientId: actor.clientId, importKey, productCode: code, slug: code.toLowerCase(), category: 'WOMEN', status: 'ACTIVE', publishedAt: new Date(), ...carried, ...productData } as any });
       } else {
         product = await tx.product.update({ where: { id: product.id }, data: productData as any });
       }
@@ -763,12 +764,12 @@ export async function upsertItem(tx: Db, actor: Actor, input: ItemInput) {
       // A shelf left empty by a colour brought back goes to the bin; archiving it again takes it out.
       if (isShelf(existing.product)) await tx.product.update({ where: { id: existing.productId }, data: { trashedAt: new Date(), previousStatus: existing.product.status } });
       // A design whose last colour moved to another design is archived: a design on sale with no colours is nothing to sell.
-      else if (!(await tx.productVariant.count({ where: { productId: existing.productId } }))) await tx.product.update({ where: { id: existing.productId }, data: { status: 'ARCHIVED' as any } });
+      else if (!(await tx.productVariant.count({ where: { productId: existing.productId } }))) await tx.product.update({ where: { id: existing.productId }, data: { status: 'ARCHIVED' } });
     }
     if (images.length) {
       const have = new Set((await tx.productImage.findMany({ where: { productId: product.id, variantId: variant.id }, select: { url: true } })).map(i => i.url));
       let order = have.size;
-      for (const url of images) if (!have.has(url)) await tx.productImage.create({ data: { productId: product.id, variantId: variant.id, url, imageType: 'GALLERY' as any, orderIndex: order++, isPrimary: order === 1 } });
+      for (const url of images) if (!have.has(url)) await tx.productImage.create({ data: { productId: product.id, variantId: variant.id, url, imageType: 'GALLERY', orderIndex: order++, isPrimary: order === 1 } });
     }
     if (wantArchived === true) await archiveColour(tx, actor.clientId, variant, touched);
     const now = await tx.productVariant.findUniqueOrThrow({ where: { id: variant.id }, include: { product: true } });
@@ -801,9 +802,9 @@ export async function shelfFor(tx: Db, clientId: string, design: any, ref: strin
   const key = `${SHELF}${ref}`.slice(0, 120);
   const { id: _id, productCode: _c, slug: _s, importKey: _k, createdAt: _a, updatedAt: _u, status: _st, trashedAt: _t, previousStatus: _p, ...details } = design;
   const found = await tx.product.findUnique({ where: { clientId_importKey: { clientId, importKey: key } } });
-  if (found) return tx.product.update({ where: { id: found.id }, data: { ...details, status: 'ARCHIVED' as any, trashedAt: null, previousStatus: null } });
+  if (found) return tx.product.update({ where: { id: found.id }, data: { ...details, status: 'ARCHIVED', trashedAt: null, previousStatus: null } });
   const code = await newProductCode(tx, clientId);
-  return tx.product.create({ data: { ...details, clientId, importKey: key, productCode: code, slug: code.toLowerCase(), status: 'ARCHIVED' as any } });
+  return tx.product.create({ data: { ...details, clientId, importKey: key, productCode: code, slug: code.toLowerCase(), status: 'ARCHIVED' } });
 }
 
 /** A colour changed product: its photos go with it, and its Shopify link is dropped (the next push puts it right). */
@@ -822,7 +823,7 @@ export async function archiveColour(tx: Db, clientId: string, seen: { id: string
   if (!touched.has(v.productId)) touched.set(v.productId, onSale(v.product));
   const others = await tx.productVariant.count({ where: { productId: v.productId, id: { not: v.id } } });
   if (others === 0) {
-    await tx.product.update({ where: { id: v.productId }, data: { status: 'ARCHIVED' as any } });
+    await tx.product.update({ where: { id: v.productId }, data: { status: 'ARCHIVED' } });
     return;
   }
   const shelf = await shelfFor(tx, clientId, v.product, v.boutiqueRef ?? v.id);
@@ -839,7 +840,7 @@ async function reviveDesign(tx: Db, clientId: string, design: any, keepId?: stri
     await tx.productVariant.update({ where: { id: o.id }, data: { productId: shelf.id } });
     await carryColour(tx, o.id, shelf.id);
   }
-  return tx.product.update({ where: { id: design.id }, data: { status: 'ACTIVE' as any } });
+  return tx.product.update({ where: { id: design.id }, data: { status: 'ACTIVE' } });
 }
 
 /** Once the change has committed, the shop's other channels hear about every design it touched that is or was on sale. */
@@ -1137,7 +1138,7 @@ export async function count(tx: Db, actor: Actor, input: { itemCode: unknown; co
     const row = await tx.inventoryStock.findUnique({ where: { variantId_locationId: { variantId: v.id, locationId } } });
     const delta = counted - (row?.quantity ?? 0);
     if (delta !== 0) {
-      await inventoryMutationService.applyMovement({ clientId: actor.clientId, variantId: v.id, locationId, movementType: 'ADJUSTMENT' as any, reason: 'AUDIT_CORRECTION', quantityDelta: delta, referenceType: 'BOUTIQUE', notes: `count by ${actor.name}`, tx, boutique: { kind: 'COUNT', actorName: actor.name } });
+      await inventoryMutationService.applyMovement({ clientId: actor.clientId, variantId: v.id, locationId, movementType: 'ADJUSTMENT', reason: 'AUDIT_CORRECTION', quantityDelta: delta, referenceType: 'BOUTIQUE', notes: `count by ${actor.name}`, tx, boutique: { kind: 'COUNT', actorName: actor.name } });
     }
     // Fewer found than the boutique holds here: its holds are cut to what is there, newest first, and said so
     // (CRM-B: "the hold is cut to stock and noted"). The shop's own holds for online orders are not touched.
@@ -1196,8 +1197,8 @@ export async function transfer(tx: Db, actor: Actor, input: { itemCode: unknown;
     const row = await tx.inventoryStock.findUnique({ where: { variantId_locationId: { variantId: v.id, locationId: from } } });
     const free = (row?.quantity ?? 0) - (row?.reservedQty ?? 0);
     if (qty > free) throw problem(`Only ${formatQty(Math.max(0, free), v.product.soldBy)} of ${v.product.title} can move from here${row?.reservedQty ? ` (${formatQty(row.reservedQty, v.product.soldBy)} is held for orders; name the order to move its cloth)` : ''}.`, 409);
-    await inventoryMutationService.applyMovement({ clientId: actor.clientId, variantId: v.id, locationId: from, movementType: 'OUT' as any, reason: 'TRANSFER', quantityDelta: -qty, referenceType: 'BOUTIQUE', referenceId: orderRef, notes: `moved by ${actor.name}`, tx, boutique: { kind: 'TRANSFER', orderRef: orderRef ?? null, actorName: actor.name } });
-    await inventoryMutationService.applyMovement({ clientId: actor.clientId, variantId: v.id, locationId: to, movementType: 'IN' as any, reason: 'TRANSFER', quantityDelta: qty, referenceType: 'BOUTIQUE', referenceId: orderRef, notes: `moved by ${actor.name}`, tx, boutique: { kind: 'TRANSFER', orderRef: orderRef ?? null, actorName: actor.name } });
+    await inventoryMutationService.applyMovement({ clientId: actor.clientId, variantId: v.id, locationId: from, movementType: 'OUT', reason: 'TRANSFER', quantityDelta: -qty, referenceType: 'BOUTIQUE', referenceId: orderRef, notes: `moved by ${actor.name}`, tx, boutique: { kind: 'TRANSFER', orderRef: orderRef ?? null, actorName: actor.name } });
+    await inventoryMutationService.applyMovement({ clientId: actor.clientId, variantId: v.id, locationId: to, movementType: 'IN', reason: 'TRANSFER', quantityDelta: qty, referenceType: 'BOUTIQUE', referenceId: orderRef, notes: `moved by ${actor.name}`, tx, boutique: { kind: 'TRANSFER', orderRef: orderRef ?? null, actorName: actor.name } });
     if (carry) await tx.inventoryStock.update({ where: { variantId_locationId: { variantId: v.id, locationId: to } }, data: { reservedQty: { increment: carry } } });
     const f = factorOf(v.product.soldBy);
     return { status: 200, answer: { success: true, data: { itemCode: v.boutiqueRef, moved: qty / f, ...(carried.length ? { holdsMoved: carried.map(c => ({ ...c, quantity: c.quantity / f })) } : {}) } } };
@@ -1306,7 +1307,7 @@ export async function issueHeld(tx: Db, actor: Actor, input: { reservationId: un
     await tx.inventoryStock.update({ where: { variantId_locationId: { variantId: r.variantId, locationId: r.locationId } }, data: { reservedQty: { decrement: freeRest ? r.quantity : qty } } });
     // Finished (all cut, or the rest let go): it keeps the quantity that was cut, so GET /holds?all=1 tells the truth.
     await tx.boutiqueReservation.update({ where: { id: r.id }, data: rest === 0 || freeRest ? { status: 'ISSUED', quantity: qty } : { quantity: rest } });
-    await inventoryMutationService.applyMovement({ clientId: actor.clientId, variantId: r.variantId, locationId: r.locationId, movementType: 'OUT' as any, reason: 'MANUAL_ADJUSTMENT', quantityDelta: -qty, referenceType: 'BOUTIQUE', referenceId: r.orderRef, notes: `issued by ${actor.name}`, tx, boutique: { kind: 'ISSUE', orderRef: r.orderRef, actorName: actor.name } });
+    await inventoryMutationService.applyMovement({ clientId: actor.clientId, variantId: r.variantId, locationId: r.locationId, movementType: 'OUT', reason: 'MANUAL_ADJUSTMENT', quantityDelta: -qty, referenceType: 'BOUTIQUE', referenceId: r.orderRef, notes: `issued by ${actor.name}`, tx, boutique: { kind: 'ISSUE', orderRef: r.orderRef, actorName: actor.name } });
     const f = factorOf(v!.product.soldBy);
     return { status: 200, answer: { success: true, data: {
       reservationId: r.id, issued: qty / f,

@@ -24,10 +24,10 @@ import { safeMessage } from '../lib/safeMessage';
  * double-clicked Dispatch produces, and the outcome is correct: one succeeded. It deserves a
  * 409 and a sentence, not a 400 carrying a stack trace.
  */
-function writeConflict(error: any): boolean {
+function writeConflict(error: unknown): boolean {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') return true;
-  return typeof error?.message === 'string'
-    && /write conflict or a deadlock/i.test(error.message);
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && /write conflict or a deadlock/i.test(message);
 }
 
 /**
@@ -57,10 +57,12 @@ function writeConflict(error: any): boolean {
  */
 export function respondWithError(
   res: Response,
-  error: any,
+  thrown: unknown,
   fallback: { status: number; message?: string }
 ) {
-  if (writeConflict(error)) {
+  // Anything can be thrown; these are the only fields read, and each is checked before it is used.
+  const error = thrown as { statusCode?: unknown; message?: string; details?: unknown } | null | undefined;
+  if (writeConflict(thrown)) {
     return res.status(409).json({
       success: false,
       message: 'Somebody saved this at the same moment you did. Nothing was lost -- refresh and try again.',
@@ -69,13 +71,13 @@ export function respondWithError(
   }
 
   const deliberate = typeof error?.statusCode === 'number';
-  const status = deliberate ? error.statusCode : fallback.status;
+  const status = deliberate ? (error!.statusCode as number) : fallback.status;
 
   // An error raised on purpose carries wording somebody chose, and that wording is shown. One
   // that merely escaped does not: the caller's fallback is used, and failing that a generic --
   // never the exception's own text, which is where the engine's file paths live.
   const raw = deliberate
-    ? (error.message || fallback.message || 'That did not work.')
+    ? (error!.message || fallback.message || 'That did not work.')
     : (fallback.message || error?.message || 'That did not work.');
 
   const message = safeMessage(raw, fallback.message);
@@ -85,7 +87,7 @@ export function respondWithError(
     message,
     // What a screen needs to act on a refusal without parsing its sentence -- which item was short
     // and how many are left, the new total after a price moved. Only on errors raised on purpose.
-    ...(deliberate && error.details && typeof error.details === 'object' ? { details: error.details } : {}),
+    ...(deliberate && error!.details && typeof error!.details === 'object' ? { details: error!.details } : {}),
     // Kept alongside `message` only because a few older screens still read this key. New code
     // should read `message`, which is what the rest of the API and the frontend both use.
     error: message

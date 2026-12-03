@@ -17,7 +17,7 @@
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
-import { ELIGIBLE_PRODUCT } from '../storefront-catalogue.service';
+import { ELIGIBLE_PRODUCT } from './eligible';
 import { literal } from '../../utils/likeText';
 
 export const GROUPS = ['dressType', 'fabric', 'craft', 'weave', 'pattern', 'occasion', 'colour'] as const;

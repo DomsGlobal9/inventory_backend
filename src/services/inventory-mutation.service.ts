@@ -1,4 +1,4 @@
-import { onStockMovement as followSupplierCredit } from './supplier-credit';
+import { onStockMovement as followSupplierCredit } from './supplier-credit/ledger';
 import { prisma } from '../lib/prisma';
 import { TransactionType, InventoryReason, Prisma } from '@prisma/client';
 import { InventoryAlertService } from './inventory-alert.service';

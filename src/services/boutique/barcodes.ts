@@ -1,6 +1,7 @@
 import { prisma } from '../../lib/prisma';
 import { generateUniqueCode } from '../../utils/codeGenerator';
-import { problem, listItems, type Actor, type Db } from './index';
+import { problem } from './problem';
+import type { Actor, Db } from './index';
 import { encodable } from './code128';
 
 /**
@@ -66,6 +67,8 @@ export async function scan(actor: Actor, raw: unknown) {
     ?? await prisma.productVariant.findFirst({ where: { clientId: actor.clientId, OR: [{ boutiqueRef: code }, { sku: code }, { variantCode: code }] }, select, orderBy: { createdAt: 'asc' } });
   if (!hit) throw problem(`Nothing in this shop has the code ${code}.`, 404);
   if (!hit.boutiqueRef || hit.boutiqueDeletedAt) throw problem(`${code} is ${hit.boutiqueDeletedAt ? 'an item that was deleted' : 'one of the shop\'s own items, not a boutique item'}.`, 404);
+  // Loaded here, not at the top: boutique/index loads this file (audit M2, no import loop).
+  const { listItems } = await import('./index');
   const r = await listItems(actor, { itemCode: hit.boutiqueRef, limit: 1 });
   if (!r.items.length) throw problem(`Nothing in this shop has the code ${code}.`, 404);
   return { matchedBy: hit.barcode === code ? 'barcode' : 'code', item: r.items[0] };
