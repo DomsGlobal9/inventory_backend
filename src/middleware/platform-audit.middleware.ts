@@ -51,7 +51,17 @@ const ROUTES: { method: string; pattern: RegExp; action: string; targetType: str
   { method: 'PUT',    pattern: /^\/clients\/([^/]+)\/boutique$/,      action: 'LINK_BOUTIQUE',               targetType: 'CLIENT' },
   { method: 'DELETE', pattern: /^\/clients\/([^/]+)\/boutique$/,      action: 'UNLINK_BOUTIQUE',             targetType: 'CLIENT' },
   { method: 'POST',   pattern: /^\/boutique-join-requests\/([^/]+)\/accept$/,  action: 'ACCEPT_BOUTIQUE_JOIN',  targetType: 'BOUTIQUE_JOIN_REQUEST' },
-  { method: 'POST',   pattern: /^\/boutique-join-requests\/([^/]+)\/decline$/, action: 'DECLINE_BOUTIQUE_JOIN', targetType: 'BOUTIQUE_JOIN_REQUEST' }
+  { method: 'POST',   pattern: /^\/boutique-join-requests\/([^/]+)\/decline$/, action: 'DECLINE_BOUTIQUE_JOIN', targetType: 'BOUTIQUE_JOIN_REQUEST' },
+  // Named 3 Dec 2026 (verify-platform-audit found them logged as raw "PUT_/clients/x/..." lines with no target).
+  { method: 'PUT',    pattern: /^\/clients\/([^/]+)\/modules$/,       action: 'SET_CLIENT_MODULES',          targetType: 'CLIENT' },
+  { method: 'POST',   pattern: /^\/clients\/([^/]+)\/modules\/[^/]+\/retry$/, action: 'RETRY_CLIENT_MODULE',  targetType: 'CLIENT' },
+  { method: 'PUT',    pattern: /^\/clients\/([^/]+)\/sells$/,         action: 'SET_CLIENT_SELLS',            targetType: 'CLIENT' },
+  { method: 'PUT',    pattern: /^\/clients\/([^/]+)\/tryon-kiosk$/,   action: 'SET_TRYON_KIOSK',             targetType: 'CLIENT' },
+  { method: 'POST',   pattern: /^\/clients\/([^/]+)\/pos\/owner-link$/, action: 'MAKE_POS_OWNER_LINK',      targetType: 'CLIENT' },
+  { method: 'POST',   pattern: /^\/clients\/([^/]+)\/boutique\/hand-over$/, action: 'BOUTIQUE_HAND_OVER',    targetType: 'CLIENT' },
+  { method: 'POST',   pattern: /^\/shop-app-keys$/,                   action: 'CREATE_SHOP_APP_KEY',         targetType: 'SHOP_APP_KEY' },
+  { method: 'POST',   pattern: /^\/shop-app-keys\/([^/]+)\/off$/,     action: 'TURN_OFF_SHOP_APP_KEY',       targetType: 'SHOP_APP_KEY' },
+  { method: 'POST',   pattern: /^\/shop-app-keys\/([^/]+)\/on$/,      action: 'TURN_ON_SHOP_APP_KEY',        targetType: 'SHOP_APP_KEY' }
 ];
 
 const MUTATIONS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
