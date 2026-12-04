@@ -11,6 +11,8 @@ import UpiWaiting from '../components/UpiWaiting';
 // The owner's empty-bag animation (lottie.host, 30 Oct), kept in its own chunk with the player.
 const loadEmptyBag = () => import('../art/empty-bag.json');
 import { sized, orWhole, THUMB } from '../photo';
+import { useBagRemind } from '../bagKeep';
+import { signedIn } from '../account';
 
 /**
  * The bag.
@@ -258,12 +260,32 @@ export default function BagPage({ shop }) {
                 {short > 0 ? 'Add more items' : 'Place order'}
               </button>
               <Link className="go quiet" to={`/${slug}`}>Continue shopping</Link>
+              {shop?.accounts !== false && signedIn(slug) ? <RemindTick slug={slug} shopName={shop?.name} /> : null}
             </>
           ) : (
             <div className="bone" style={{ height: 150, borderRadius: 12 }} />
           )}
         </aside>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The shopper's own yes to ONE WhatsApp reminder about this bag (4 Dec 2026), signed in only. Off until they tick it;
+ * the shop's CRM decides whether one is ever sent, and STOP ends it. Never ticked for them.
+ */
+function RemindTick({ slug, shopName }) {
+  const [on, set, saving, problem] = useBagRemind(slug);
+  return (
+    <div className="bagremind">
+      <label className="bagremind-row">
+        <input type="checkbox" checked={on} disabled={saving} onChange={e => set(e.target.checked)} />
+        <span>Message me on WhatsApp about my bag
+          <small>From {shopName || 'this shop'}. Reply STOP any time.</small>
+        </span>
+      </label>
+      {problem ? <p className="bagremind-problem" role="alert">{problem}</p> : null}
     </div>
   );
 }

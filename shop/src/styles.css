@@ -5159,3 +5159,10 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { opacity: .45; cu
 /* The time left to pay: a calm highlighted line, not grey small print. */
 .upinote { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, #b7791f 10%, var(--bg)); border: 1px solid color-mix(in srgb, #b7791f 30%, var(--line)); color: var(--ink); }
 .upinote b { color: #8a5a12; }
+
+/* The bag reminder tick (4 Dec 2026): quiet, under the buttons, the shopper's own choice. */
+.bagremind { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.bagremind-row { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--ink); cursor: pointer; }
+.bagremind-row input { width: 18px; height: 18px; margin-top: 1px; flex: none; }
+.bagremind-row small { display: block; font-size: 12px; color: var(--muted, #6b7280); margin-top: 2px; }
+.bagremind-problem { margin: 6px 0 0 28px; font-size: 13px; color: var(--danger, #b42318); }

@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
+import { useBagKeeping } from './bagKeep';
 import { BrowserRouter, Routes, Route, useParams, Navigate, useLocation, useNavigationType, useNavigate } from 'react-router-dom';
 import PayLinkPage from './pages/PayLinkPage';
 import { getShop, findLook } from './api';
@@ -62,6 +63,8 @@ function Shop({ page }) {
   }, [slug, nonce]);
 
   const { shop } = state;
+  // A signed-in shopper's bag, kept by the shop too, so it follows them and their tick can be honoured (bagKeep.js).
+  useBagKeeping(slug, shop);
 
   // The shop's own colour, applied to the whole page rather than passed to every button.
   // A light colour (a yellow, a pastel) gets dark words and a dark tick on it, so they can still be read (17 Nov 2026).

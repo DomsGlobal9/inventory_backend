@@ -10,6 +10,7 @@ import { NumberNeededError } from '../services/shopper-tryon/who.service';
 import * as reelLinks from '../services/reel-links';
 import * as payLinks from '../services/pay-links';
 import { chosenFrom } from '../services/online-shop/filters';
+import * as savedBag from '../services/online-shop/saved-bag';
 
 /**
  * What a shopper's browser asks for at `shop.scaleezy.com/<slug>`.
@@ -610,6 +611,20 @@ router.post('/:slug/account/signout', buyLimiter, buying(async (req) => {
   if (shop.state !== 'OPEN') throw new OnlineShopRuleError('This shop is not open just now.');
   return shopAccount.signOut(shop.clientId, req.body?.token, req.body?.everywhere === true, req.body?.others === true);
 }));
+
+/*
+ * The signed-in shopper's bag, kept on our side too (services/online-shop/saved-bag, 4 Dec 2026): it follows them to
+ * another phone, and with their tick ScaleEzy CRM may send one reminder. Read and written with the sign-in secret only.
+ */
+const keepingShop = async (req: Request) => {
+  const shop = await onlineShop.publicShop(req.params.slug);
+  if (shop.state !== 'OPEN') throw new OnlineShopRuleError('This shop is not open just now.');
+  if (!shop.accounts) throw new OnlineShopRuleError(NO_ACCOUNTS);
+  return shop;
+};
+router.post('/:slug/bag/saved', priceLimiter, buying(async (req) => savedBag.mine((await keepingShop(req)).clientId, req.body?.token)));
+router.post('/:slug/bag/save', priceLimiter, buying(async (req) => savedBag.save((await keepingShop(req)).clientId, req.body?.token, { lines: req.body?.lines, remind: req.body?.remind })));
+router.post('/:slug/bag/forget', buyLimiter, buying(async (req) => savedBag.clear((await keepingShop(req)).clientId, req.body?.token)));
 
 /*
  * Reviews and private feedback (services/shop-reviews). Reading is open; every write proves the number, or holds

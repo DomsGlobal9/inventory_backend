@@ -71,6 +71,23 @@ export function removeFromBag(slug, variantCode) {
   write(slug, getBag(slug).filter(l => l.variantCode !== variantCode));
 }
 
+/**
+ * The bag this shopper kept on another phone, added to the one here (4 Dec 2026): a piece in both keeps the larger
+ * number, so signing in never loses what either phone had. Says 'bag' like any change, once.
+ */
+export function mergeIntoBag(slug, saved) {
+  const lines = getBag(slug);
+  let changed = false;
+  for (const s of Array.isArray(saved) ? saved : []) {
+    if (!s?.variantCode || !(s.quantity > 0)) continue;
+    const found = lines.find(l => l.variantCode === s.variantCode);
+    if (!found) { lines.push({ variantCode: s.variantCode, quantity: s.quantity }); changed = true; }
+    else if (s.quantity > found.quantity) { found.quantity = Math.min(s.quantity, lineMax(found.soldBy)); changed = true; }
+  }
+  if (changed) write(slug, tidy(lines));
+  return changed;
+}
+
 export function emptyBag(slug) {
   write(slug, []);
 }

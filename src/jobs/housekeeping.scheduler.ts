@@ -8,6 +8,7 @@ import { purgeUnusedCampaignMedia } from '../services/campaigns';
 import { shopCheckout, shopOtp } from '../services/online-shop';
 import { forgetOldViews } from '../services/shop-views';
 import { forgetOldSessions } from '../services/online-shop/sessions';
+import { forgetOldBags } from '../services/online-shop/saved-bag';
 
 /**
  * Throwing away what has stopped meaning anything.
@@ -110,8 +111,12 @@ export class HousekeepingScheduler {
     const shopSignIns = await forgetOldSessions(now)
       .catch(error => { console.error('[Housekeeping] shop sign-in clean-up failed:', (error as Error)?.message); return 0; });
 
+    // Saved online-shop bags nobody touched for 90 days (CRM hears each, reason EXPIRED).
+    const shopBags = await forgetOldBags(now)
+      .catch(error => { console.error('[Housekeeping] saved bag clean-up failed:', (error as Error)?.message); return 0; });
+
     return {
-      unusedCampaignPictures: campaignPictures, shopSignIns,
+      unusedCampaignPictures: campaignPictures, shopSignIns, shopBags,
       unusedQuotes: quotes.count, oauthStates, privacyRequestsRetried,
       whatsappEvents: whatsappEvents.count, firstFillsReminded: shelfFills.reminded,
       shelfSaveKeys: shelfSaveKeys.count, shortLinkTaps: shortLinks.taps, testShortLinks: shortLinks.testLinks,

@@ -216,6 +216,15 @@ export const removeAddress = (slug, token, id, opts) =>
   get(`/shop/${encodeURIComponent(slug)}/addresses/remove`, { ...opts, send: { token, id } });
 
 /*
+ * A signed-in shopper's bag, kept by the shop too (4 Dec 2026): it follows them to another phone, and their own tick
+ * lets the shop's CRM send one WhatsApp reminder if they leave it. POSTs, like the addresses: the token stays out of URLs.
+ */
+export const savedBag = (slug, token, opts) =>
+  get(`/shop/${encodeURIComponent(slug)}/bag/saved`, { ...opts, send: { token } });
+export const saveBag = (slug, token, lines, remind, opts) =>
+  get(`/shop/${encodeURIComponent(slug)}/bag/save`, { ...opts, send: { token, lines, ...(typeof remind === 'boolean' ? { remind } : {}) } });
+
+/*
  * The shopper's account (29 Oct): start turns this browser's pass into a 90-day sign-in; the account
  * and signing out are read with that secret. A heart is saved only for a proved or signed-in number.
  */

@@ -22,6 +22,7 @@ import { isAuditNoise } from '../services/audit-feed.service';
 import { pruneAuditLogs } from '../services/security-log';
 import { respondWithError } from '../utils/respondWithError';
 import { badRequest } from '../utils/httpError';
+import { forCrm as bagForCrm } from '../services/online-shop/saved-bag';
 import { customerSchema } from '../validations/customer.schema';
 
 /**
@@ -286,6 +287,9 @@ router.get('/shops/:clientId/customers/points', shop, readable, act(req => point
 router.get('/shops/:clientId/loyalty/level-rates', shop, act(req => levelRatesOf(cid(req))));
 router.put('/shops/:clientId/loyalty/level-rates', shop, act(req => setLevelRates(cid(req), req.body, 'ScaleEzy CRM'), () => ['LEVEL_RATES', 'all'], 'LOYALTY'));
 // Send picks (20 Nov 2026): pieces in stock at a store (optionally in a size), and a private picks link for one customer.
+// Bag reminders (4 Dec 2026): a signed-in shopper's saved bag, priced and stock-checked now, with the link to it. CRM
+// sends the reminder (only to those who ticked); the feed's "bag" rows say when a bag changed or became an order.
+router.get('/shops/:clientId/bags/:bagId', shop, readable, act(req => bagForCrm(cid(req), String(req.params.bagId))));
 router.get('/shops/:clientId/picks', shop, readable, act(req => crmExtras.picks(cid(req), req.query as any)));
 router.post('/shops/:clientId/picks/link', shop, act(req => createPicks(cid(req), req.body), (req, data) => ['PICKS_LINK', String(data?.code ?? '')], 'REEL_LINK'));
 // Money owed (20 Nov 2026): what customers still owe, and where each bill can be paid (till, shop, online).

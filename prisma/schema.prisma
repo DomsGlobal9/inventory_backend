@@ -6138,3 +6138,35 @@ model FabricUse {
   @@index([clientId, garment, section, slot])
   @@map("fabric_uses")
 }
+
+/// An online-shop bag, saved for a SIGNED-IN shopper only (4 Dec 2026), so it follows them to another phone and so
+/// ScaleEzy CRM can send ONE "you left this in your bag" reminder to those who ticked for it. CRM sends; Inventory
+/// never does. Its feed row (crm_slim_capture, entity "bag") carries no lines: CRM asks for them priced and checked.
+model ShopBag {
+  id             String    @id @default(uuid())
+  clientId       String    @map("client_id")
+  /// The proved number, normalised (+91...). One bag per shop and number.
+  phone          String
+  /// The shop's customer with that number, when there is one.
+  customerId     String?   @map("customer_id")
+  /// [{ variantCode, qty }] -- only what a piece IS and how many; prices and stock are read when asked.
+  lines          Json      @default("[]")
+  lineCount      Int       @default(0) @map("line_count")
+  /// The shopper's own tick: "Message me on WhatsApp about my bag". Bag reminders only; never offers consent.
+  remind         Boolean   @default(false)
+  /// When they ticked it, and the words they saw (proof, DPDP). Null while off.
+  remindAt       DateTime? @map("remind_at")
+  remindText     String?   @map("remind_text")
+  /// When the tick last changed, on or off (CRM shows when and how the shopper agreed, or stopped agreeing).
+  remindChangedAt DateTime? @map("remind_changed_at")
+  /// The last time the pieces changed (not the tick), so a reminder waits on what they put in.
+  linesChangedAt DateTime  @default(now()) @map("lines_changed_at")
+  /// Set when this number places an order in this shop: nothing left to remind about.
+  orderedAt      DateTime? @map("ordered_at")
+  salesOrderId   String?   @map("sales_order_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([clientId, phone])
+  @@map("shop_bags")
+}

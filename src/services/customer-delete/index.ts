@@ -1,4 +1,5 @@
 import { forgetNumberRows, forgetPhotos } from '../shop-reviews';
+import { forgetBagOf } from '../online-shop/saved-bag';
 import { noteErasures } from '../customer-erasures';
 import { prisma } from '../../lib/prisma';
 import { badRequest, conflict, notFound } from '../../utils/httpError';
@@ -81,6 +82,8 @@ export async function removeOrErase(clientId: string, id: string, phone: string 
       await tx.onlineShopPhoneCode.deleteMany({ where: { clientId, phone } });
       // Signed in to the online shop on any phone: signed out, and the sign-ins gone with the number.
       await tx.onlineShopSession.deleteMany({ where: { clientId, phone } });
+      // Their online-shop bag kept for them (and any yes to a bag reminder): gone too; CRM hears why.
+      await forgetBagOf(tx, clientId, phone);
     }
     // By customer, and by number: a check-in from before they were a customer carries only the number.
     await tx.storeCheckin.deleteMany({ where: { clientId, OR: [{ customerId: id }, ...(phone ? [{ phone }] : [])] } });

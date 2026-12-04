@@ -11,6 +11,7 @@ import { OnlineShopRuleError } from './rules';
 import { sendOrderPlacedNotice, emailOrderPlaced, tellTheShop, orderCancelled } from './notices';
 import { claimInTx } from './upi';
 import { rememberFromOrder as rememberAddress } from './addresses';
+import { ordered as bagOrdered } from './bag-ordered';
 import { whoIs } from './otp';
 import { paymentAccounts } from '../payments/account.service';
 import { paymentSummary } from '../payments/payment-rules';
@@ -778,6 +779,8 @@ export function announcePlaced(clientId: string, token: string, salesOrderId: st
       void emailOrderPlaced(clientId, token);
     }
     if (!opts.quiet) void tellTheShop(clientId, salesOrderId);
+    // What was in this number's saved bag became this order: no "you left this in your bag" after it (CRM reads it).
+    void bagOrdered(clientId, p.phone, salesOrderId);
     /*
      * The address book fills itself, for a proved customer only.
      *
