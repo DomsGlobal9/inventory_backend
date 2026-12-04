@@ -79,6 +79,9 @@ const page = (token: string) => shopCall('GET', `/_api/shop/${SLUG}/orders/${tok
   const consoleLogistics = await prisma.clientModule.findUnique({ where: { clientId_module: { clientId: C, module: 'logistics' } } });
   if (consoleLogistics && !consoleLogistics.on) await prisma.clientModule.update({ where: { clientId_module: { clientId: C, module: 'logistics' } }, data: { on: true } });
 
+  // Its own shopper, every run (4 Dec 2026): these bills used to go to the shared test customer (Bhavana Rao), and
+  // stayed on her -- CRM's week check then counted six online bills nobody bought. A shopper of its own keeps them apart.
+  const shopper = await prisma.customer.create({ data: { clientId: C, customerCode: `VSOT-${STAMP}`, name: `Tracking Test Shopper ${STAMP}`, phone: `+917${String(STAMP).slice(-9)}` } as any, select: { id: true } });
   const variant = await prisma.productVariant.findFirstOrThrow({ where: { clientId: C, product: { status: 'ACTIVE', trashedAt: null } }, orderBy: { sku: 'asc' }, select: { id: true } });
   const have = (await prisma.inventoryStock.findFirst({ where: { clientId: C, variantId: variant.id, locationId: ids.locationId } }))?.quantity ?? 0;
   if (have < 30) await inventoryMutationService.applyMovement({ clientId: C, variantId: variant.id, locationId: ids.locationId, movementType: 'IN', reason: 'PURCHASE_RECEIPT', quantityDelta: 60, unitCost: 1000, notes: 'verify-shop-order-tracking top-up', createdBy: 'verify-shop-order-tracking' } as any);
@@ -86,7 +89,7 @@ const page = (token: string) => shopCall('GET', `/_api/shop/${SLUG}/orders/${tok
   /** A shop order paid on delivery, as the checkout writes it: the bill, and the customer's link to it. */
   const shopOrder = async (qty = 1) => {
     const o: any = await salesOrderService.createFullOrder(C, ids.locationId, {
-      customer: { id: ids.customerId, shippingAddress: 'Flat 4, 12-3 Gandhi Road, Vijayawada 520001' },
+      customer: { id: shopper.id, shippingAddress: 'Flat 4, 12-3 Gandhi Road, Vijayawada 520001' },
       channel: 'ONLINE', sourceSystem: 'SCALEEZY_SHOP', externalOrderId: `VSOT-${STAMP}-${orders.length}`,
       items: [{ variantId: variant.id, quantity: qty }]
     }, 'ONLINE');
@@ -215,6 +218,8 @@ const page = (token: string) => shopCall('GET', `/_api/shop/${SLUG}/orders/${tok
     if (!hadLogistics) await prisma.moduleSubscription.deleteMany({ where: { clientId: C, module: 'logistics' } }).catch(() => null);
     if (consoleLogistics && !consoleLogistics.on) await prisma.clientModule.update({ where: { clientId_module: { clientId: C, module: 'logistics' } }, data: { on: false } }).catch(x => console.log('left the Console switch on', x.message));
     await prisma.moduleEvent.deleteMany({ where: { clientId: C, module: 'logistics', createdAt: { gte: started } } }).catch(() => null);
+    // The parcels' slim rows for CRM (crm_slim_capture), for parcels that are about to be deleted.
+    await prisma.moduleEvent.deleteMany({ where: { clientId: C, sourceTable: 'logistics_parcels', createdAt: { gte: started } } }).catch(() => null);
     await prisma.logisticsParcel.deleteMany({ where: { id: { in: parcelIds } } }).catch(x => console.log('left parcels', x.message));
     await prisma.onlineShopOrder.deleteMany({ where: { salesOrderId: { in: orders } } }).catch(x => console.log('left shop orders', x.message));
     console.log(`\n${passed} passed, ${failed} failed`);
