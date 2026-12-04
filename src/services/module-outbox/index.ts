@@ -118,32 +118,41 @@ export class ModuleOutboxDispatcher {
         data: { status: DeliveryStatus.PENDING, lockedAt: null }
       });
 
-      // A shop is ready when its OLDEST waiting event is due: later ones never overtake it, so a
-      // module receives each shop's changes in the order they happened.
-      const ready = await prisma.$queryRaw<{ module: string; client_id: string }[]>`
-        SELECT e.module, e.client_id
-        FROM (SELECT module, client_id, MIN(sequence) AS s FROM module_events
-              WHERE status IN ('PENDING', 'RETRYING') GROUP BY module, client_id) w
-        JOIN module_events e ON e.sequence = w.s
-        WHERE (e.next_attempt_at IS NULL OR e.next_attempt_at <= NOW())
-          ${opts.onlyClients ? Prisma.sql`AND e.client_id IN (${Prisma.join(opts.onlyClients.length ? opts.onlyClients : [''])})` : Prisma.empty}
-        ORDER BY e.sequence
-        LIMIT ${CLIENTS_PER_PASS}`;
-
-      for (const { module, client_id } of ready) {
+      // Only modules this server can reach, and up to CLIENTS_PER_PASS shops EACH (4 Dec 2026, found by CRM on local):
+      // the list used to take the 50 oldest waiting shops across every module and only then skip the ones with no
+      // address -- so 61 shops waiting for a module nobody receives (POS, no POS_EVENTS_URL) filled every place on
+      // every pass and CRM's events never went at all. One module's missing or broken address must not starve another.
+      const waiting = await prisma.$queryRaw<{ module: string }[]>`
+        SELECT DISTINCT module FROM module_events WHERE status IN ('PENDING', 'RETRYING')`;
+      const reachable: { module: string; to: Destination }[] = [];
+      for (const { module } of waiting) {
         const to = destinationFor(module);
-        if (!to) {
-          if (!this.warnedNoDestination.has(module)) {
-            console.warn(`[ModuleOutbox] No ${module.toUpperCase()}_EVENTS_URL/_SECRET set; ${module} events wait until it is.`);
-            this.warnedNoDestination.add(module);
-          }
-          continue;
+        if (to) { reachable.push({ module, to }); continue; }
+        if (!this.warnedNoDestination.has(module)) {
+          console.warn(`[ModuleOutbox] No ${module.toUpperCase()}_EVENTS_URL/_SECRET set; ${module} events wait until it is.`);
+          this.warnedNoDestination.add(module);
         }
-        const rows = await this.claim(module, client_id);
-        if (rows.length === 0) continue;
-        batches++;
-        const ok = await this.send(module, client_id, rows, to);
-        if (ok) delivered += rows.length; else failed += rows.length;
+      }
+
+      for (const { module, to } of reachable) {
+        // A shop is ready when its OLDEST waiting event is due: later ones never overtake it, so a
+        // module receives each shop's changes in the order they happened.
+        const ready = await prisma.$queryRaw<{ client_id: string }[]>`
+          SELECT e.client_id
+          FROM (SELECT client_id, MIN(sequence) AS s FROM module_events
+                WHERE module = ${module} AND status IN ('PENDING', 'RETRYING') GROUP BY client_id) w
+          JOIN module_events e ON e.sequence = w.s
+          WHERE (e.next_attempt_at IS NULL OR e.next_attempt_at <= NOW())
+            ${opts.onlyClients ? Prisma.sql`AND e.client_id IN (${Prisma.join(opts.onlyClients.length ? opts.onlyClients : [''])})` : Prisma.empty}
+          ORDER BY e.sequence
+          LIMIT ${CLIENTS_PER_PASS}`;
+        for (const { client_id } of ready) {
+          const rows = await this.claim(module, client_id);
+          if (rows.length === 0) continue;
+          batches++;
+          const ok = await this.send(module, client_id, rows, to);
+          if (ok) delivered += rows.length; else failed += rows.length;
+        }
       }
 
       if (Date.now() - this.lastPrune > 60 * 60 * 1000) {
