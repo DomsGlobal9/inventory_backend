@@ -443,6 +443,10 @@ export async function update(actor: Actor, id: string, body: any) {
   const reelUrl = body?.reelUrl !== undefined ? checkReelUrl(body.reelUrl) : r.reelUrl;
   // kind: { type, value } makes it "everything of one kind"; kind: null makes it hand-picked again (pieces needed).
   const kind = body?.kind !== undefined ? await readKind(actor.clientId, body.kind) : undefined;
+  // Pieces sent to an "everything of one kind" link without saying so would be quietly dropped: refused in words.
+  if (kind === undefined && kindOf(r) && body?.pieces !== undefined) {
+    fail(400, `"${r.title}" shows everything that is ${r.kindLabel || r.kindValue}, so it has no pieces of its own to change. To hand-pick its pieces instead, send kind: null with the pieces.`);
+  }
   const handPicked = kind === null || (kind === undefined && !kindOf(r));
   const pieces = handPicked && (body?.pieces !== undefined || kind === null) ? await checkPieces(actor.clientId, readPieces(body?.pieces)) : null;
   await prisma.$transaction(async tx => {

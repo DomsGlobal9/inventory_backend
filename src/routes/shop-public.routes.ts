@@ -184,7 +184,8 @@ router.get('/:slug/looks/:code', async (req: Request, res: Response) => {
   const look = await reelLinks.forShopper(shop.clientId, req.params.code);
   if (!look) return res.status(404).json({ success: false, message: 'This link is not one of this shop\'s reels.' });
   if (look.available) {
-    const products = await onlineShop.publicPieces(shop, look.pieces.map(p => p.productCode));
+    // An "everything of one kind" link can hold up to 60 pieces (reel-links KIND_MAX); the loader's own default is 24.
+    const products = await onlineShop.publicPieces(shop, look.pieces.map(p => p.productCode), Math.max(24, Math.min(look.pieces.length, reelLinks.KIND_MAX)));
     const colourOf = new Map(look.pieces.map(p => [p.productCode, p.colour]));
     // The reel's colour only while the piece still comes in it (in its own spelling); otherwise the piece's own first.
     const reelColour = (p: any) => {
