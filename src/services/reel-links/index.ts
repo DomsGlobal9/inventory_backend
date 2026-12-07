@@ -18,8 +18,13 @@ import { links } from '../links';
 import { newCode, CODE_SHAPE } from '../links/rules';
 import { ELIGIBLE_PRODUCT } from '../storefront-catalogue.service';
 import { literal } from '../../utils/likeText';
+import { checkKind, kindWhere, kindLabelOf, piecesOfKind, countOfKind, kindOptions, type Kind } from './kinds';
+
+export { kindOptions };
 
 export const MAX_PIECES = 12;
+/** An "everything of one kind" link shows at most this many pieces (newest first; the page puts those in stock first). */
+export const KIND_MAX = 60;
 const TITLE_MAX = 80;
 const URL_MAX = 500;
 const OWNER_MODULE = 'reel-links';
@@ -143,6 +148,14 @@ const shortUrlOf = (code: string | null) => {
   try { return links.shortUrl(code); } catch { return null; }
 };
 
+// ── "Everything of one kind" links (7 Dec 2026) ──────────────────────────────────────────────
+
+const kindOf = (r: { kindType?: string | null; kindValue?: string | null; kindLabel?: string | null }): Kind | null =>
+  r.kindType && r.kindValue ? { type: r.kindType, value: r.kindValue, label: r.kindLabel || r.kindValue } : null;
+
+/** What the screens show about a kind link: the list's name and the value ("Occasion", "Wedding"). */
+const kindView = (k: Kind | null) => (k ? { type: k.type, value: k.value, label: k.label, typeLabel: kindLabelOf(k.type) } : null);
+
 // ── For the shop (signed in) ───────────────────────────────────────────────────────────────
 
 /** Whether reel links can be made here, and the bio link. */
@@ -219,16 +232,21 @@ async function describePieces(clientId: string, productIds: string[]) {
 }
 
 /** Search for pieces to add: the shop's published, for-sale products, by name, code or SKU. */
-export async function searchPieces(clientId: string, raw: unknown, filterRaw?: unknown) {
+export async function searchPieces(clientId: string, raw: unknown, filterRaw?: unknown, kindRaw?: unknown) {
   const q = typeof raw === 'string' ? raw.trim().slice(0, 80) : '';
   // The picker's quick filters: made in the last 7 days, or with stock to sell.
   const filter = filterRaw === 'new' || filterRaw === 'instock' ? filterRaw : null;
   // Prisma's `contains`, and `equals` with mode 'insensitive', are an ILIKE that does not escape: "%" or "_" matched
   // everything, and a backslash at the end broke the query.
   const like = literal(q);
+  // A kind from the shop's own Settings lists ("Occasion: Wedding"), 7 Dec 2026. One that is not (any longer) on its
+  // lists finds nothing, rather than quietly showing everything.
+  const kind = kindRaw && (kindRaw as any).type ? await checkKind(clientId, kindRaw) : null;
+  if (kindRaw && (kindRaw as any).type && !kind) return [];
   const rows = await prisma.product.findMany({
     where: {
       clientId, ...ELIGIBLE_PRODUCT,
+      ...(kind ? kindWhere(kind) : {}),
       ...(filter === 'new' ? { createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } } : {}),
       ...(q ? {
         OR: [
@@ -273,6 +291,7 @@ export async function list(clientId: string) {
       orderBy: { createdAt: 'desc' },
       select: {
         id: true, clientId: true, code: true, title: true, active: true, shortCode: true, createdAt: true, createdById: true, reelUrl: true,
+        kindType: true, kindValue: true, kindLabel: true,
         items: { orderBy: { position: 'asc' }, select: { productId: true, product: { select: { images: PHOTO_SELECT } } } },
         _count: { select: { items: true } }
       }
@@ -280,29 +299,44 @@ export async function list(clientId: string) {
   ]);
   // A link made while short links were not set up yet gets one now.
   for (const r of rows) if (!r.shortCode) r.shortCode = await ensureShortLink(r, null);
+  // A kind link's pieces are whatever is of that kind now: counted, and its first few read for the card.
+  const kindPieces = new Map<string, { ids: string[]; count: number }>();
+  for (const r of rows) {
+    const k = kindOf(r);
+    if (k) {
+      const [first, count] = await Promise.all([piecesOfKind(clientId, k, KIND_MAX), countOfKind(clientId, k)]);
+      kindPieces.set(r.id, { ids: first.map(f => f.id), count });
+    }
+  }
   const [stats, people, week, described] = await Promise.all([
     links.statsForMany(clientId, OWNER_MODULE, rows.map(r => r.id)),
     prisma.user.findMany({ where: { id: { in: [...new Set(rows.map(r => r.createdById).filter(Boolean) as string[])] } }, select: { id: true, name: true } }),
     openedThisWeek(clientId, rows.map(r => r.id)),
     // Each piece's free stock (in the shop's online-shop places), so a card can say how many are sold out.
-    describePieces(clientId, [...new Set(rows.flatMap(r => r.items.map(i => i.productId)))])
+    describePieces(clientId, [...new Set([...rows.flatMap(r => r.items.map(i => i.productId)), ...[...kindPieces.values()].flatMap(k => k.ids)])])
   ]);
   const nameOf = new Map(people.map(p => [p.id, p.name]));
-  return rows.map(r => ({
+  return rows.map(r => {
+    const kp = kindPieces.get(r.id);
+    const ids = kp ? kp.ids : r.items.map(i => i.productId);
+    const photos = kp ? ids.map(id => described.get(id)?.photo).filter(Boolean) : r.items.map(i => i.product.images[0]?.url).filter(Boolean);
+    return {
     id: r.id, code: r.code, title: r.title, active: r.active, createdAt: r.createdAt,
+    kind: kindView(kindOf(r)),
     // The Instagram address typed for it, so the card can play the reel here (17 Nov 2026).
     reelUrl: r.reelUrl ?? null,
     createdBy: r.createdById ? nameOf.get(r.createdById) ?? null : null,
-    pieces: r._count.items,
-    cover: r.items[0]?.product.images[0]?.url ?? null,
+    pieces: kp ? kp.count : r._count.items,
+    cover: photos[0] ?? null,
     // Up to three photos, in reel order, for the card's collage.
-    covers: r.items.map(i => i.product.images[0]?.url).filter(Boolean).slice(0, 3),
-    soldOut: r.items.filter(i => { const d = described.get(i.productId); return d && !d.hidden && !(d.inStock > 0); }).length,
+    covers: photos.slice(0, 3),
+    soldOut: ids.filter(id => { const d = described.get(id); return d && !d.hidden && !(d.inStock > 0); }).length,
     openedWeek: week.get(r.id) ?? 0,
     shortUrl: shortUrlOf(r.shortCode),
     pageUrl: lookUrl(shop?.slug ?? null, r.code),
     opened: stats.get(r.id)?.totalTaps ?? 0
-  }));
+    };
+  });
 }
 
 async function own(clientId: string, id: string) {
@@ -320,9 +354,22 @@ export async function get(clientId: string, id: string) {
     links.statsForMany(clientId, OWNER_MODULE, [r.id])
   ]);
   const shortCode = r.shortCode ?? await ensureShortLink(r, null);
+  const kind = kindOf(r);
+  if (kind) {
+    // Everything of one kind: the pieces it shows right now (the first 12, for the editor's preview) and how many.
+    const [first, count] = await Promise.all([piecesOfKind(clientId, kind, MAX_PIECES), countOfKind(clientId, kind)]);
+    const described = await describePieces(clientId, first.map(f => f.id));
+    return {
+      id: r.id, code: r.code, title: r.title, reelUrl: r.reelUrl, active: r.active, createdAt: r.createdAt,
+      shortUrl: shortUrlOf(shortCode), pageUrl: lookUrl(shop?.slug ?? null, r.code),
+      opened: stats.get(r.id)?.totalTaps ?? 0,
+      kind: kindView(kind), kindCount: count, kindMax: KIND_MAX,
+      pieces: first.map(f => ({ ...described.get(f.id), colour: null })).filter(p => p.productId)
+    };
+  }
   const described = await describePieces(clientId, items.map(i => i.productId));
   return {
-    id: r.id, code: r.code, title: r.title, reelUrl: r.reelUrl, active: r.active, createdAt: r.createdAt,
+    id: r.id, code: r.code, title: r.title, reelUrl: r.reelUrl, active: r.active, createdAt: r.createdAt, kind: null,
     shortUrl: shortUrlOf(shortCode), pageUrl: lookUrl(shop?.slug ?? null, r.code),
     opened: stats.get(r.id)?.totalTaps ?? 0,
     // A colour the piece no longer comes in (renamed, or its last variant removed) falls back to none, so the reel
@@ -353,17 +400,27 @@ export async function nextTitle(clientId: string) {
   return `Reel ${n + 1}`;
 }
 
+/** A kind the shop chose: null for none (hand-picked), else one of its own active Settings entries -- or refused. */
+async function readKind(clientId: string, raw: unknown): Promise<Kind | null> {
+  if (raw == null) return null;
+  const k = await checkKind(clientId, raw);
+  if (!k) fail(400, 'That is not on your lists in Settings, Catalogue (or it was switched off there). Choose another, or add it there first.');
+  return k;
+}
+const kindData = (k: Kind | null) => ({ kindType: k?.type ?? null, kindValue: k?.value ?? null, kindLabel: k?.label ?? null });
+
 export async function create(actor: Actor, body: any) {
   await needShop(actor.clientId);
   const title = checkTitle(body?.title);
   const reelUrl = checkReelUrl(body?.reelUrl);
-  const pieces = await checkPieces(actor.clientId, readPieces(body?.pieces));
+  const kind = await readKind(actor.clientId, body?.kind);
+  const pieces = kind ? [] : await checkPieces(actor.clientId, readPieces(body?.pieces));
   let made: { id: string; clientId: string; code: string; shortCode: string | null } | null = null;
   for (let attempt = 0; attempt < 5 && !made; attempt++) {
     try {
       made = await prisma.$transaction(async tx => {
         const r = await tx.reelLink.create({
-          data: { clientId: actor.clientId, code: newCode(), title, reelUrl, createdById: actor.id },
+          data: { clientId: actor.clientId, code: newCode(), title, reelUrl, createdById: actor.id, ...kindData(kind) },
           select: { id: true, clientId: true, code: true, shortCode: true }
         });
         await writeItems(tx, r.id, pieces);
@@ -384,11 +441,15 @@ export async function update(actor: Actor, id: string, body: any) {
   const r = await own(actor.clientId, id);
   const title = body?.title !== undefined ? checkTitle(body.title) : r.title;
   const reelUrl = body?.reelUrl !== undefined ? checkReelUrl(body.reelUrl) : r.reelUrl;
-  const pieces = body?.pieces !== undefined ? await checkPieces(actor.clientId, readPieces(body.pieces)) : null;
+  // kind: { type, value } makes it "everything of one kind"; kind: null makes it hand-picked again (pieces needed).
+  const kind = body?.kind !== undefined ? await readKind(actor.clientId, body.kind) : undefined;
+  const handPicked = kind === null || (kind === undefined && !kindOf(r));
+  const pieces = handPicked && (body?.pieces !== undefined || kind === null) ? await checkPieces(actor.clientId, readPieces(body?.pieces)) : null;
   await prisma.$transaction(async tx => {
     // Locked first, so two people saving the same reel link at once leave one whole list, never a mix of both.
     await tx.$queryRaw`SELECT id FROM reel_links WHERE id = ${r.id} FOR UPDATE`;
-    await tx.reelLink.update({ where: { id: r.id }, data: { title, reelUrl } });
+    await tx.reelLink.update({ where: { id: r.id }, data: { title, reelUrl, ...(kind !== undefined ? kindData(kind) : {}) } });
+    if (kind) await writeItems(tx, r.id, []);
     if (pieces) await writeItems(tx, r.id, pieces);
   });
   return get(actor.clientId, r.id);
@@ -404,6 +465,7 @@ export async function addPieces(actor: Actor, body: any) {
     return create(actor, { title: body?.title || await nextTitle(actor.clientId), pieces: incoming });
   }
   const r = await own(actor.clientId, String(body.reelLinkId));
+  if (kindOf(r)) fail(400, `"${r.title}" shows everything that is ${r.kindLabel || r.kindValue}, so pieces are not added to it one by one. Give the pieces that kind, or add them to another reel link.`);
   await prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM reel_links WHERE id = ${r.id} FOR UPDATE`;
     const have = await tx.reelLinkItem.findMany({ where: { reelLinkId: r.id }, orderBy: { position: 'asc' } });
@@ -469,11 +531,16 @@ export async function forShopper(clientId: string, raw: unknown) {
   if (!CODE_SHAPE.test(code)) return null;
   const r = await prisma.reelLink.findFirst({
     where: { code, clientId },
-    select: { title: true, active: true, deletedAt: true, reelUrl: true, items: { orderBy: { position: 'asc' }, select: { colour: true, product: { select: { productCode: true } } } } }
+    select: { title: true, active: true, deletedAt: true, reelUrl: true, kindType: true, kindValue: true, kindLabel: true, items: { orderBy: { position: 'asc' }, select: { colour: true, product: { select: { productCode: true } } } } }
   });
   if (!r) return null;
   if (!r.active || r.deletedAt) return { available: false as const, title: null, pieces: [], reel: null };
-  return { available: true as const, title: r.title, reel: instagramPlayer(r.reelUrl), pieces: r.items.map(i => ({ productCode: i.product.productCode, colour: i.colour })) };
+  // Everything of one kind: whatever is of that kind right now.
+  const kind = kindOf(r);
+  const pieces = kind
+    ? (await piecesOfKind(clientId, kind, KIND_MAX)).map(p => ({ productCode: p.productCode, colour: null as string | null }))
+    : r.items.map(i => ({ productCode: i.product.productCode, colour: i.colour }));
+  return { available: true as const, title: r.title, reel: instagramPlayer(r.reelUrl), pieces };
 }
 
 /**
@@ -482,15 +549,24 @@ export async function forShopper(clientId: string, raw: unknown) {
  */
 export async function bioForShopper(clientId: string, limit = 40) {
   const rows = await prisma.reelLink.findMany({
-    where: { clientId, active: true, deletedAt: null, purpose: 'REEL', items: { some: { product: ELIGIBLE_PRODUCT } } },
+    where: { clientId, active: true, deletedAt: null, purpose: 'REEL', OR: [{ items: { some: { product: ELIGIBLE_PRODUCT } } }, { kindType: { not: null } }] },
     orderBy: { createdAt: 'desc' },
     take: limit,
     select: {
-      code: true, title: true,
+      code: true, title: true, kindType: true, kindValue: true, kindLabel: true,
       items: { where: { product: ELIGIBLE_PRODUCT }, orderBy: { position: 'asc' }, select: { colour: true, product: { select: { productCode: true } } } }
     }
   });
-  return rows.map(r => ({ code: r.code, title: r.title, pieces: r.items.map(i => ({ productCode: i.product.productCode, colour: i.colour })) }));
+  const out: { code: string; title: string; pieces: { productCode: string; colour: string | null }[] }[] = [];
+  for (const r of rows) {
+    const kind = kindOf(r);
+    const pieces = kind
+      ? (await piecesOfKind(clientId, kind, MAX_PIECES)).map(p => ({ productCode: p.productCode, colour: null as string | null }))
+      : r.items.map(i => ({ productCode: i.product.productCode, colour: i.colour }));
+    // A kind with nothing in it just now is not shown (it comes back when a piece of that kind does).
+    if (pieces.length) out.push({ code: r.code, title: r.title, pieces });
+  }
+  return out;
 }
 
 // ── Picks for one customer (ScaleEzy CRM's "Send picks", 20 Nov 2026) ─────────────────────────

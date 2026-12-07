@@ -5676,6 +5676,12 @@ model ReelLink {
   purpose    String  @default("REEL")
   customerId String? @map("customer_id")
   sentByName String? @map("sent_by_name")
+  /// "Everything of one kind" (7 Dec 2026): a Settings -> Catalogue list (OCCASION, DESIGN_TYPE, WEAVE, ...) and one of
+  /// its values. Set: the pieces are worked out when the page is opened (no reel_link_items). Null: hand-picked pieces.
+  kindType   String? @map("kind_type")
+  kindValue  String? @map("kind_value")
+  /// The value's label when it was chosen, so the link still finds products if the entry is renamed or removed.
+  kindLabel  String? @map("kind_label")
 
   createdById String?   @map("created_by_id")
   createdAt   DateTime  @default(now()) @map("created_at")
