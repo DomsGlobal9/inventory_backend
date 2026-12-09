@@ -134,6 +134,26 @@ async function main() {
   check('  ...and its pieces can still be moved (they are still somewhere)', mvA.status < 300 && await onShelf(floor2.id, dupatta.variantId) === 2, brief(mvA));
   await rulesHold(dupatta.variantId, 'dupatta');
 
+  console.log('\nE. REFILL THE FLOOR: FABRIC KEPT BY LENGTH, PIECES BY COUNT');
+  const backArea = data(await owner.post(`/locations/${LOC}/spots`, { kind: 'AREA', code: `FB${STAMP % 100000}`, isShopFloor: false }));
+  const back = data(await owner.post(`/locations/${LOC}/spots`, { parentId: backArea.id, kind: 'SHELF', code: '1' }));
+  const georgette = await item('Georgette', 550, 'METRE');     // 5.5 m
+  const blouse = await item('Blouse', 5);
+  await owner.post('/putaway', { locationId: LOC, variantId: georgette.variantId, spotId: floor.id, quantity: 50 });    // 0.5 m on the floor
+  await owner.post('/putaway', { locationId: LOC, variantId: georgette.variantId, spotId: back.id, quantity: 500 });   // 5 m in the back
+  await owner.post('/putaway', { locationId: LOC, variantId: blouse.variantId, spotId: floor.id, quantity: 1 });
+  await owner.post('/putaway', { locationId: LOC, variantId: blouse.variantId, spotId: back.id, quantity: 4 });
+  const lineOf = (r: any, v: string) => (data(r)?.lines ?? []).filter((l: any) => l.variantId === v).reduce((t: number, l: any) => t + l.quantity, 0);
+  const r1 = await owner.get(`/locations/${LOC}/refill`);
+  check('default: carry 1.5 m of georgette (0.5 m on the floor, 2 m wanted), not 1.5 cm', r1.status === 200 && lineOf(r1, georgette.variantId) === 150, brief(r1));
+  check('  ...and 1 blouse (1 on the floor, 2 wanted): pieces keep their own number', lineOf(r1, blouse.variantId) === 1, brief(r1));
+  check('  ...the screen is told the shop sells fabric, and the 2 m used', data(r1)?.sellsFabric === true && data(r1)?.minFabricCm === 200, JSON.stringify({ s: data(r1)?.sellsFabric, m: data(r1)?.minFabricCm }));
+  const r2 = await owner.get(`/locations/${LOC}/refill`, { params: { minMetres: 1 } });
+  check('keep 1 m of fabric: carry 0.5 m of georgette', lineOf(r2, georgette.variantId) === 50, brief(r2));
+  const r3 = await owner.get(`/locations/${LOC}/refill`, { params: { minMetres: 0.1 } });
+  check('keep 0.1 m: refused in words (at least 0.25 m)', r3.status === 400 && /0\.25/.test(msg(r3)), brief(r3));
+  await rulesHold(georgette.variantId, 'georgette');
+
   console.log('\nD. THE WHOLE TEST AREA AFTER ALL OF IT');
   for (const v of [silk, saree, kurti, dupatta]) await rulesHold(v.variantId, `item ${v.variantId.slice(0, 6)}`);
 }

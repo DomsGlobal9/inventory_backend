@@ -18,15 +18,22 @@ import { compareWalk, walkKeys, WalkKey } from './addresses';
  */
 
 export const DEFAULT_MIN_ON_FLOOR = 2;
+/** Fabric sold by the metre is kept on the floor by length: 2 m by default, stored as cm (9 Dec). */
+export const DEFAULT_MIN_FABRIC_CM = 200;
 const MAX_LINES = 300;
 const DAY = 24 * 60 * 60 * 1000;
 
 type SpotRow = { id: string; parentId: string | null; walkOrder: number; address: string; name: string | null; isShopFloor: boolean; active: boolean };
 
-export async function refillList(clientId: string, locationId: string, minOnFloorRaw?: unknown) {
+export async function refillList(clientId: string, locationId: string, minOnFloorRaw?: unknown, minMetresRaw?: unknown) {
   const minOnFloor = minOnFloorRaw === undefined || minOnFloorRaw === '' ? DEFAULT_MIN_ON_FLOOR : Number(minOnFloorRaw);
   if (!Number.isInteger(minOnFloor) || minOnFloor < 1 || minOnFloor > 1000) {
     throw badRequest('Keep at least 1 to 1000 pieces on the floor.');
+  }
+  // Pieces and fabric are never compared with the same number: 2 pieces is not 2 cm of silk.
+  const minFabricCm = minMetresRaw === undefined || minMetresRaw === '' ? DEFAULT_MIN_FABRIC_CM : Math.round(Number(minMetresRaw) * 100);
+  if (!Number.isFinite(minFabricCm) || minFabricCm < 25 || minFabricCm > 100000) {
+    throw badRequest('Keep at least 0.25 to 1000 metres of each fabric on the floor.');
   }
   const location = await prisma.stockLocation.findFirst({ where: { id: locationId, clientId }, select: { id: true, name: true } });
   if (!location) throw notFound('That location was not found.');
@@ -40,7 +47,8 @@ export async function refillList(clientId: string, locationId: string, minOnFloo
   // Pieces can only be moved onto a shelf that is in use and has nothing inside it.
   const usable = (s: SpotRow) => s.active && !parents.has(s.id);
   const floorShelves = spots.filter(s => s.isShopFloor && usable(s));
-  const base = { location: { id: location.id, name: location.name }, minOnFloor };
+  const sellsFabric = (await prisma.product.count({ where: { clientId, soldBy: 'METRE', trashedAt: null } })) > 0;
+  const base = { location: { id: location.id, name: location.name }, minOnFloor, minFabricCm, sellsFabric };
   if (floorShelves.length === 0) return { ...base, usesFloorShelves: false, lines: [] as RefillLine[] };
 
   const spotById = new Map(spots.map(s => [s.id, s]));
@@ -60,7 +68,8 @@ export async function refillList(clientId: string, locationId: string, minOnFloo
     else v.back.push({ spotId: r.spotId, quantity: r.quantity });
     byVariant.set(r.variantId, v);
   }
-  const wanted = [...byVariant.entries()].filter(([, v]) => v.floor < minOnFloor && v.back.length > 0);
+  // Below either minimum for now; each item is checked against its own unit's minimum below, once its unit is known.
+  const wanted = [...byVariant.entries()].filter(([, v]) => v.floor < Math.max(minOnFloor, minFabricCm) && v.back.length > 0);
   if (wanted.length === 0) return { ...base, usesFloorShelves: true, lines: [] as RefillLine[] };
   const ids = wanted.map(([id]) => id);
 
@@ -102,9 +111,11 @@ export async function refillList(clientId: string, locationId: string, minOnFloo
     // Retired products are not put back on display.
     if (variant.product.trashedAt || variant.product.status === 'ARCHIVED' || variant.product.status === 'TRASHED') continue;
 
+    const target = variant.product.soldBy === 'METRE' ? minFabricCm : minOnFloor;
+    if (v.floor >= target) continue;
     const backTotal = v.back.reduce((t, b) => t + b.quantity, 0);
     const carryable = Math.max(0, backTotal - (heldOf.get(variantId) ?? 0));
-    let toCarry = Math.min(minOnFloor - v.floor, carryable);
+    let toCarry = Math.min(target - v.floor, carryable);
     if (toCarry <= 0) continue;
 
     const already = [...v.floorShelves].filter(f => usable(spotById.get(f.spotId)!)).sort((a, b) => b.quantity - a.quantity)[0]?.spotId;

@@ -85,7 +85,7 @@ router.get('/locations/:locationId/labels', requirePermission('shelf:manage'), a
 // What to carry from the back room to the shop floor before the floor runs out. Suggests; moves nothing.
 router.get('/locations/:locationId/refill', requirePermission('shelf:putaway'), async (req, res) => {
   try {
-    res.json({ success: true, data: await refillList(clientOf(req), param(req, 'locationId'), req.query.min) });
+    res.json({ success: true, data: await refillList(clientOf(req), param(req, 'locationId'), req.query.min, req.query.minMetres) });
   } catch (error) { return fail(res, error, 'Could not make the refill list.'); }
 });
 
