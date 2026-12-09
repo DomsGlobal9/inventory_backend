@@ -566,9 +566,10 @@ export class PhotoJobRunner {
     try {
       // More photos of the same saree: the pallu and border are copied from them, not guessed.
       // A photo the shop marked as the pallu / border / work goes as { image, part } so the studio copies it, not guesses
-      // (9 Dec). Only once the catalog service takes that shape: CATALOG_SAREE_PARTS=1. Until then plain links, as before.
+      // (9 Dec). The catalog service takes that shape since a91e445 went live (9 Dec); on by default, in the code (owner:
+      // "do in backend only, no Render"). CATALOG_SAREE_PARTS=0 would send plain links again, as before.
       let sareeExtras: (string | { image: string; part: string })[] = job.extraSourceUrls ?? [];
-      if (process.env.CATALOG_SAREE_PARTS === '1' && job.extraSourceImageIds?.length) {
+      if (process.env.CATALOG_SAREE_PARTS !== '0' && job.extraSourceImageIds?.length) {
         const rows = await prisma.productImage.findMany({ where: { id: { in: job.extraSourceImageIds } }, select: { id: true, slot: true } });
         sareeExtras = (job.extraSourceUrls ?? []).map((url, i) => {
           const part = rows.find(r => r.id === job.extraSourceImageIds[i])?.slot;
