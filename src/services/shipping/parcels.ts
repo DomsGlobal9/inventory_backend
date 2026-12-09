@@ -172,6 +172,14 @@ const LABEL_SELECT = {
   }
 } as const;
 
+/** Who the label is addressed to: the "Name · phone" first line of an order's own address, else the buyer. */
+export function receiverOf(o: { shippingAddress?: string | null; customerName?: string | null; customerPhone?: string | null; customer?: { name?: string | null; phone?: string | null } | null }) {
+  const lines = String(o.shippingAddress || '').split('\n');
+  const who = /^(.{2,80}) · (\+?[0-9 ]{7,16})$/.exec(lines[0] ?? '');
+  if (who) return { name: who[1], phone: who[2], address: lines.slice(1).join('\n') || null };
+  return { name: o.customerName || o.customer?.name || null, phone: o.customerPhone || o.customer?.phone || null, address: o.shippingAddress || null };
+}
+
 async function labelsOf(clientId: string, rows: any[]) {
   const shop = await prisma.clientSettings.findUnique({
     where: { clientId },
@@ -190,11 +198,9 @@ async function labelsOf(clientId: string, rows: any[]) {
     return {
       parcel: parcelView(d),
       orderNumber: o.orderNumber,
-      to: {
-        name: o.customerName || o.customer?.name || null,
-        phone: o.customerPhone || o.customer?.phone || null,
-        address: o.shippingAddress || null
-      },
+      // An address chosen for this order (9 Dec) starts "Name · phone": that person receives it -- a gift goes to them,
+      // and it is THEIR number the courier rings -- so they are the label's name and phone, not the buyer's.
+      to: receiverOf(o),
       from: {
         name: shop?.businessName || o.location?.name || null,
         // The store's own address and phone first, as on the bill.

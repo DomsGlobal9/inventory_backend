@@ -83,6 +83,21 @@ async function main() {
   check('once it has left the shop the address is locked', got.locked === true && r.status === 409 && /left the shop/.test(r.data?.message ?? ''), r.data);
   await prisma.customerAddress.delete({ where: { id: saved.id } });
 
+  // ---- the address slip goes to whoever receives it: a gift's receiver, else the buyer
+  const courier = await prisma.shopCourier.findFirst({ where: { clientId: C, active: true, needsNumber: true }, select: { id: true } });
+  const g = await freshOrder(1);
+  await owner.put(`/shipping/orders/${g.id}/address`, { name: 'Lakshmi', phone: '9000012345', line: '22 Temple Street, Tirupati', pincode: '517501' });
+  await owner.post('/dispatches', { salesOrderId: g.id, items: [{ salesOrderItemId: g.itemId, quantity: 1 }], courier: { courierId: courier!.id, trackingNumber: `G${Date.now().toString().slice(-8)}` } });
+  const gd = await prisma.dispatch.findFirst({ where: { salesOrderId: g.id }, select: { id: true } });
+  const gl: any = await parcels.label(C, gd!.id);
+  check("a gift's slip is addressed to the receiver (name and phone)", gl?.to?.name === 'Lakshmi' && /9000012345/.test(gl?.to?.phone ?? '') && /Temple Street/.test(gl?.to?.address ?? '') && !/Lakshmi/.test(gl?.to?.address ?? ''), gl?.to);
+  const nOrder = await freshOrder(1);
+  await owner.post('/dispatches', { salesOrderId: nOrder.id, items: [{ salesOrderItemId: nOrder.itemId, quantity: 1 }], courier: { courierId: courier!.id, trackingNumber: `N${Date.now().toString().slice(-8)}` } });
+  const nd = await prisma.dispatch.findFirst({ where: { salesOrderId: nOrder.id }, select: { id: true } });
+  const nl: any = await parcels.label(C, nd!.id);
+  const buyer = await prisma.customer.findUnique({ where: { id: ids.customerId }, select: { name: true } });
+  check('an ordinary slip is addressed to the buyer', nl?.to?.name === buyer?.name && /Gandhi Road/.test(nl?.to?.address ?? ''), nl?.to);
+
   console.log(fails ? `\n${passes} passed | ${fails} FAILED` : `\nALL ${passes} PASSED`);
 }
 main().catch(e => { console.error('ERROR', e); fails++; }).finally(() => prisma.$disconnect().then(() => process.exit(fails ? 1 : 0)));
