@@ -30,6 +30,7 @@ import shelvesRoutes from './shelves.routes';
 import offerRoutes from './offer.routes';
 import pricingRoutes from './pricing.routes';
 import dispatchRoutes from './dispatch.routes';
+import shippingRoutes from './shipping.routes';
 import logisticsRoutes from './logistics.routes';
 import roleRoutes from './role.routes';
 import brandingRoutes from './branding.routes';
@@ -230,6 +231,8 @@ router.use('/counter-sales', hideCost, counterSaleRoutes);
 router.use('/offers', offerRoutes);
 router.use('/pricing', pricingRoutes);
 router.use('/dispatches', hideCost, dispatchRoutes);
+// Shops without ScaleEzy Logistics ship themselves (9 Dec): couriers, tracking, delivered, labels, an order's address.
+router.use('/shipping', shippingRoutes);
 // Couriers, and who carried each dispatch (Settings → Couriers; the order page's Parcels).
 router.use('/logistics', logisticsRoutes);
 // Roles: what a job is allowed to do, composed by the shop from the platform's catalogue.
