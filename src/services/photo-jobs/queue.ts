@@ -217,6 +217,18 @@ export class PhotoJobQueue {
    * deleted its sizes a minute ago is better than refusing all four and making them work out
    * which one was the problem.
    */
+  /*
+   * Is this month's photo limit reached? (owner 9 Dec: "when the monthly limit is reached it's not warning, just
+   * showing a line"). The screens warn BEFORE the press. Views count against the shop's allowance and ScaleEzy's limit
+   * for its key; product photos only against ScaleEzy's limit. null = not reached.
+   */
+  async limitState(clientId: string): Promise<{ views: string | null; shots: string | null }> {
+    const own = await tryOnUsageService.assertWithinLimit(clientId).then(() => null, () => "This month's photo allowance for your shop is used up.");
+    const key = await catalogMonthlyLimit(clientId).catch(() => null);
+    const studio = key?.reached ? "This month's photo limit is reached." : null;
+    return { views: own ?? studio, shots: studio };
+  }
+
   async enqueue(req: EnqueueRequest): Promise<{ made: any[]; refused: Refusal[]; waiting: string | null }> {
     const product = await prisma.product.findFirst({
       where: { id: req.productId, clientId: req.clientId },

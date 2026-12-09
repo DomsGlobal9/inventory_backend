@@ -24,6 +24,7 @@ router.post('/:id/cancel', requirePermission('tryon:generate'), photoJobsControl
 
 router.get('/', requirePermission('product:view'), photoJobsController.list.bind(photoJobsController));
 router.get('/notices', requirePermission('product:view'), photoJobsController.notices.bind(photoJobsController));
+router.get('/limit', requirePermission('product:view'), photoJobsController.limit.bind(photoJobsController));
 router.post('/seen', requirePermission('product:view'), photoJobsController.seen.bind(photoJobsController));
 
 export default router;

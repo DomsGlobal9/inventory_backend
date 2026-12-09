@@ -94,6 +94,15 @@ export class PhotoJobsController {
   }
 
   /** What is happening now, and what happened recently, for one product's Images tab. */
+  /** GET /photo-jobs/limit: { views, shots } -- the words when this month's limit is reached, null when not (9 Dec). */
+  async limit(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.status(200).json({ success: true, data: await photoJobQueue.limitState((req as any).clientId as string) });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async list(req: Request, res: Response, next: NextFunction) {
     try {
       const clientId = (req as any).clientId as string;
