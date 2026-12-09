@@ -359,6 +359,24 @@ export function studioWords(data: { code?: unknown; error?: unknown; details?: a
 }
 
 /** Writes down how it ended. Tolerates the row having been deleted with its product. */
+/*
+ * "Extra photo 2 shows a different saree" (owner 9 Dec: "even if they are from the same saree we uploaded, we shouldn't
+ * stop"). The studio's same-saree check takes a pallu or border close-up for another saree. The shop says it is this
+ * saree, so the job never stops on it: the photo it named (or all the extras, if it named none) is left out and the job
+ * goes straight back in line -- the studio charges nothing for a refusal. Each try has fewer extras, so it ends. The
+ * shop is told which photo was left out, in the finished job's message (kept across the retry by claimNext).
+ */
+const LEFT_OUT = 'Made without ';
+export function mismatchedExtra(raw: unknown): { which: number | null } | null {
+  let data: any = raw;
+  if (typeof raw === 'string') { try { data = JSON.parse(raw); } catch { data = { error: raw }; } }
+  const code = String(data?.code ?? data?.error?.code ?? '');
+  const text = typeof data?.error === 'string' ? data.error : typeof data?.message === 'string' ? data.message : '';
+  if (code !== 'SAREE_EXTRA_MISMATCH' && !/SAREE_EXTRA_MISMATCH/.test(typeof raw === 'string' ? raw : '')) return null;
+  const n = Number(data?.details?.[0]?.extra) || Number((/Extra photo (\d)/.exec(text) ?? [])[1]) || null;
+  return { which: n };
+}
+
 async function finish(id: string, status: string, message: string | null) {
   try {
     await prisma.photoJob.update({
@@ -392,8 +410,8 @@ export class PhotoJobRunner {
       ? Prisma.sql`AND j."client_id" IN (${Prisma.join(ONLY_CLIENTS)})`
       : Prisma.empty;
 
-    const rows = await prisma.$queryRaw<{ id: string }[]>`
-      SELECT j."id" FROM "photo_jobs" j
+    const rows = await prisma.$queryRaw<{ id: string; message: string | null }[]>`
+      SELECT j."id", j."message" FROM "photo_jobs" j
       WHERE j."status" = 'QUEUED'
         AND (j."not_before" IS NULL OR j."not_before" <= now())
         -- Only the kinds this code knows. Found live 26 Nov 2026: during Render's switch-over the OLD instance's worker
@@ -415,7 +433,8 @@ export class PhotoJobRunner {
       data: {
         status: 'RUNNING',
         notBefore: null,
-        message: null,
+        // A "Made without extra photo N" note stays until the job finishes and says it.
+        message: rows[0].message?.startsWith(LEFT_OUT) ? rows[0].message : null,
         startedAt: new Date(),
         heartbeatAt: new Date(),
         attempts: { increment: 1 }
@@ -458,6 +477,27 @@ export class PhotoJobRunner {
           message: `${why} Nothing was made or charged. It tries again by itself at ${at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}.` }
       }).catch(() => undefined);
       console.warn(`[photo-jobs] ${job.id}: wait and try again at ${at.toISOString()}:`, String(typeof raw === 'string' ? raw : JSON.stringify(raw ?? '')).slice(0, 300));
+      return true;
+    };
+
+    // The studio took an extra photo for another saree: left out, and straight back in line (see mismatchedExtra).
+    const retryWithout = async (m: { which: number | null }) => {
+      const ids = [...(job.extraSourceImageIds ?? [])], urls = [...(job.extraSourceUrls ?? [])];
+      if (!urls.length) return false;
+      const idx = m.which && m.which <= urls.length ? m.which - 1 : null;
+      const said = idx === null ? 'the extra photos' : `extra photo ${idx + 1}`;
+      const before = job.message?.startsWith(LEFT_OUT) ? job.message.split(':')[0] + ` and ${said}` : `${LEFT_OUT}${said}`;
+      await prisma.photoJob.update({
+        where: { id: job.id },
+        data: {
+          status: 'QUEUED', notBefore: null, startedAt: null, heartbeatAt: null, finishedAt: null, cancelRequested: false,
+          attempts: Math.max(0, job.attempts - 1),
+          extraSourceImageIds: idx === null ? [] : ids.filter((_, i) => i !== idx),
+          extraSourceUrls: idx === null ? [] : urls.filter((_, i) => i !== idx),
+          message: `${before}: the photo studio took it for a different saree. Nothing was charged for that try.`
+        }
+      }).catch(() => undefined);
+      console.warn(`[photo-jobs] ${job.id}: studio said ${said} is another saree; trying again without it`);
       return true;
     };
 
@@ -583,6 +623,8 @@ export class PhotoJobRunner {
 
       if (!upstream.ok || !upstream.body) {
         const text = await upstream.text().catch(() => '');
+        const mismatch = mismatchedExtra(text);
+        if (mismatch && await retryWithout(mismatch)) return;
         const verdict = refusalKind(upstream.status, text);
         // Busy, or a daily / short-burst limit: not a failure. The job waits and tries again by itself.
         if (verdict.kind === 'WAIT' && await waitAgain(verdict.why, verdict.waitMs, `HTTP ${upstream.status}: ${text}`)) return;
@@ -620,7 +662,8 @@ export class PhotoJobRunner {
       let buffer = '';
       let upstreamError: string | null = null;
       let upstreamRaw: string | null = null;   // the far end's own words, for the console
-      let upstreamWait: ReturnType<typeof streamErrorKind> | null = null;   // "not now" (busy, a limit) or a real failure
+      let upstreamWait: ReturnType<typeof streamErrorKind> | null = null;
+      let upstreamMismatch: { which: number | null } | null = null;   // "extra photo N is another saree": try without it   // "not now" (busy, a limit) or a real failure
 
       // The same three traps the browser reader had to get right: keepalive comment lines that
       // are not events, a frame split across two network chunks, and views arriving one at a
@@ -684,6 +727,7 @@ export class PhotoJobRunner {
               upstreamError = studioWords(data);
               upstreamRaw = typeof data.error === 'string' ? data.error : JSON.stringify(data);
               upstreamWait = streamErrorKind(data);
+              upstreamMismatch = mismatchedExtra(data);
               break reading;
             } else if (data.type === 'COMPLETE') {
               break reading;
@@ -702,6 +746,10 @@ export class PhotoJobRunner {
       const nothingMade = viewsSaved === 0 && shotsSaved === 0;
       if (stalled && nothingMade && await waitAgain('The photo studio stopped answering.', 3 * 60_000, 'stalled before the first photo')) return;
       if (upstreamError && nothingMade && upstreamWait?.kind === 'WAIT' && await waitAgain(upstreamWait.why, upstreamWait.waitMs, upstreamRaw)) return;
+      if (upstreamMismatch && nothingMade && await retryWithout(upstreamMismatch)) {
+        void usage.record(job.clientId, { failed: true, colour: isColour });
+        return;
+      }
 
       if (stalled) {
         void usage.record(job.clientId, { failed: true, colour: isColour });
@@ -739,6 +787,7 @@ export class PhotoJobRunner {
       void usage.record(job.clientId, { completed: true, viewsGenerated: viewsSaved, colour: isColour });
       // The views first; then the product shots, only where something about them is worth saying.
       const notes: string[] = [];
+      if (job.message?.startsWith(LEFT_OUT)) notes.push(job.message.split('. ')[0] + '.');
       if (viewsSaved < job.viewsTotal) notes.push(`${viewsSaved} of ${job.viewsTotal} views were made. Run it again if you want the rest.`);
       if (job.productShots && shotsSaved < PRODUCT_SHOTS.length) {
         notes.push(`${shotsSaved} of ${PRODUCT_SHOTS.length} product photos were made. Run it again for new ones.`);
