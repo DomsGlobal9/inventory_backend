@@ -64,6 +64,19 @@ async function main() {
   job = await run(job.id);
   check('no extras left: ends (FAILED), no endless loop', job.status === 'FAILED', job.status);
 
+  // 5. a photo marked as the pallu goes as { image, part }; an unmarked one stays a plain link (on by default, 9 Dec)
+  const anyImg = await prisma.productImage.findFirst({ where: { productId: product.id }, select: { id: true } })
+    ?? await prisma.productImage.findFirst({ where: { product: { clientId: C } }, select: { id: true } });
+  const pallu = await prisma.productImage.create({ data: { productId: product.id, url: 'https://example.invalid/pallu.jpg', imageType: 'GALLERY', slot: 'pallu', storagePath: `${C}/mismatch-test/pallu.jpg` } });
+  let j5 = await make(0);
+  j5 = await prisma.photoJob.update({ where: { id: j5.id }, data: { extraSourceImageIds: [pallu.id, anyImg?.id ?? 'none'], extraSourceUrls: ['https://example.invalid/pallu.jpg', 'https://example.invalid/plain.jpg'] } });
+  answer = () => new Response(JSON.stringify({ error: 'stop here' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+  sent = null;
+  await run(j5.id);
+  check('a pallu-marked extra is sent as { image, part: "pallu" }, an unmarked one as a plain link',
+    JSON.stringify(sent?.sareeExtras) === JSON.stringify([{ image: 'https://example.invalid/pallu.jpg', part: 'pallu' }, 'https://example.invalid/plain.jpg']), sent?.sareeExtras);
+  await prisma.productImage.delete({ where: { id: pallu.id } });
+
   await prisma.photoJob.deleteMany({ where: { clientId: C, jobKey: { startsWith: 'mismatch-test-' } } });
   console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
 }
