@@ -18,7 +18,8 @@ const name = z.string().trim().max(80, 'A name can be at most 80 characters.').o
 const colour = z.string().trim().max(24, 'A colour can be at most 24 characters.').optional().nullable();
 const capacity = z.number({ error: (iss) => (iss.input === undefined ? undefined : 'Capacity is a number of pieces.') }).int('Capacity is a whole number of pieces.').min(1, 'Capacity is at least 1 piece.').max(100000, 'Capacity can be at most 100000 pieces.').optional().nullable();
 const walkOrder = z.number({ error: (iss) => (iss.input === undefined ? undefined : 'Walking order is a number.') }).int('Walking order is a whole number.').min(0, 'Walking order cannot be below 0.').max(1_000_000, 'That walking order number is too big.');
-const pieces = z.number({ error: (iss) => (iss.input === undefined ? undefined : 'Quantity must be a number.') })
+// Missing altogether gets a sentence too (it showed zod's "expected number, received undefined", 9 Dec).
+const pieces = z.number({ error: (iss) => (iss.input === undefined ? 'Say how many.' : 'Quantity must be a number.') })
   .int('Quantity must be a whole number of pieces.').min(1, 'Quantity must be at least 1.').max(100000, 'That is too many pieces at once.');
 
 export const createSpotSchema = z.object({

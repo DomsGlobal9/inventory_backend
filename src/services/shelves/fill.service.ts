@@ -65,9 +65,14 @@ async function fillTargets(db: Prisma.TransactionClient | typeof prisma, clientI
  */
 async function notShelvedSummary(clientId: string, locationId: string) {
   const [[sums], [odd]] = await Promise.all([
-    prisma.$queryRaw<{ waiting: bigint | null; items: bigint }[]>`
-      SELECT COALESCE(SUM(s.quantity - COALESCE(shelved, 0)), 0) AS waiting, COUNT(*) AS items
+    // Pieces and fabric (stored in cm) are summed apart: 18.5 m of silk is not "1,850 pieces" (shelf check 9 Dec).
+    prisma.$queryRaw<{ waiting: bigint | null; cm: bigint | null; items: bigint }[]>`
+      SELECT COALESCE(SUM(CASE WHEN p.sold_by = 'METRE' THEN 0 ELSE s.quantity - COALESCE(shelved, 0) END), 0) AS waiting,
+             COALESCE(SUM(CASE WHEN p.sold_by = 'METRE' THEN s.quantity - COALESCE(shelved, 0) ELSE 0 END), 0) AS cm,
+             COUNT(*) AS items
       FROM inventory_stocks s
+      JOIN inventory_product_variants v ON v.id = s.variant_id
+      JOIN inventory_products p ON p.id = v.product_id
       LEFT JOIN (
         SELECT variant_id, location_id, SUM(quantity) AS shelved FROM spot_stocks
         WHERE client_id = ${clientId} AND location_id = ${locationId} GROUP BY variant_id, location_id
@@ -85,6 +90,7 @@ async function notShelvedSummary(clientId: string, locationId: string) {
   ]);
   return {
     piecesWaiting: Number(sums?.waiting ?? 0),
+    cmWaiting: Number(sums?.cm ?? 0),
     itemsWaiting: Number(sums?.items ?? 0),
     needStockCheck: Number(odd?.items ?? 0)
   };
@@ -171,7 +177,7 @@ export const fillService = {
       state: state.state,
       alreadyOnIt: rows.map(r => ({
         variantId: r.variantId, title: r.variant.product.title, sku: r.variant.sku,
-        colour: r.variant.colorName, size: r.variant.size, quantity: r.quantity
+        colour: r.variant.colorName, size: r.variant.size, quantity: r.quantity, soldBy: r.variant.product.soldBy ?? 'PIECE'
       })),
       heldBySomeoneElse,
       userName: userName ?? null

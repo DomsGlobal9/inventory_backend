@@ -118,14 +118,24 @@ export const spotService = {
   /** The whole tree of a location, in walking order, with how much each spot and its branch holds. */
   async tree(clientId: string, locationId: string) {
     const location = await locationOf(clientId, locationId);
-    const [spots, stock] = await Promise.all([
+    // Pieces and fabric are never added together: a metre product's stock is centimetres. "pieces" counts whole
+    // things only; fabric sold by the metre is summed on its own ("cm", shown as metres), so a shelf with 3 sarees
+    // and 18.5 m of silk reads "3 pieces · 18.50 m", not "1,853 pieces" (shelf check 9 Dec).
+    const [spots, rowsBySpot] = await Promise.all([
       prisma.storageSpot.findMany({ where: { clientId, locationId } }),
-      prisma.spotStock.groupBy({ by: ['spotId'], where: { clientId, locationId }, _sum: { quantity: true }, _count: { variantId: true } })
+      prisma.spotStock.findMany({ where: { clientId, locationId }, select: { spotId: true, variantId: true, quantity: true, variant: { select: { product: { select: { soldBy: true } } } } } })
     ]);
-    const held = new Map(stock.map(s => [s.spotId, { pieces: s._sum.quantity ?? 0, items: s._count.variantId }]));
+    const metre = (soldBy: unknown) => soldBy === 'METRE';
+    const held = new Map<string, { pieces: number; items: number; cm: number }>();
+    for (const r of rowsBySpot) {
+      const h = held.get(r.spotId) ?? { pieces: 0, items: 0, cm: 0 };
+      if (metre(r.variant.product.soldBy)) h.cm += r.quantity; else h.pieces += r.quantity;
+      h.items += 1;
+      held.set(r.spotId, h);
+    }
     const keys = walkKeys(spots);
-    type Node = ReturnType<typeof shapeSpot> & { branchPieces: number; children: Node[] };
-    const nodes = new Map<string, Node>(spots.map(s => [s.id, { ...shapeSpot({ ...s, ...held.get(s.id) }), branchPieces: 0, children: [] }]));
+    type Node = ReturnType<typeof shapeSpot> & { cm: number; branchPieces: number; branchCm: number; children: Node[] };
+    const nodes = new Map<string, Node>(spots.map(s => { const h = held.get(s.id); return [s.id, { ...shapeSpot({ ...s, pieces: h?.pieces, items: h?.items }), cm: h?.cm ?? 0, branchPieces: 0, branchCm: 0, children: [] }]; }));
     const roots: Node[] = [];
     const sorted = [...spots].sort((a, b) => compareWalk({ walkKey: keys.get(a.id)!, address: a.address }, { walkKey: keys.get(b.id)!, address: b.address }));
     for (const s of sorted) {
@@ -133,27 +143,23 @@ export const spotService = {
       if (s.parentId && nodes.has(s.parentId)) nodes.get(s.parentId)!.children.push(node);
       else roots.push(node);
     }
-    const sum = (n: Node): number => (n.branchPieces = n.pieces + n.children.reduce((t, c) => t + sum(c), 0));
+    const sum = (n: Node): void => { n.children.forEach(sum); n.branchPieces = n.pieces + n.children.reduce((t, c) => t + c.branchPieces, 0); n.branchCm = n.cm + n.children.reduce((t, c) => t + c.branchCm, 0); };
     roots.forEach(sum);
 
     /*
      * Not on a shelf is worked out item by item, each at zero or more. Summed over the whole location, one
      * item oversold to -3 by the till hid 3 pieces of every other item waiting to be put away (26 Oct review).
      */
-    const [official, rows, shelvedRows] = await Promise.all([
-      prisma.inventoryStock.aggregate({ where: { clientId, locationId }, _sum: { quantity: true } }),
-      prisma.inventoryStock.findMany({ where: { clientId, locationId }, select: { variantId: true, quantity: true } }),
-      prisma.spotStock.groupBy({ by: ['variantId'], where: { clientId, locationId }, _sum: { quantity: true } })
-    ]);
-    const shelvedOf = new Map(shelvedRows.map(r => [r.variantId, r._sum.quantity ?? 0]));
-    const shelved = stock.reduce((t, s) => t + (s._sum.quantity ?? 0), 0);
-    const notShelved = rows.reduce((t, r) => t + Math.max(0, r.quantity - (shelvedOf.get(r.variantId) ?? 0)), 0);
-    return {
-      location,
-      spots: roots,
-      count: spots.length,
-      pieces: { total: official._sum.quantity ?? 0, onShelves: shelved, notShelved }
-    };
+    const rows = await prisma.inventoryStock.findMany({ where: { clientId, locationId }, select: { variantId: true, quantity: true, variant: { select: { product: { select: { soldBy: true } } } } } });
+    const shelvedOf = new Map<string, number>();
+    for (const r of rowsBySpot) shelvedOf.set(r.variantId, (shelvedOf.get(r.variantId) ?? 0) + r.quantity);
+    const totals = { total: 0, onShelves: 0, notShelved: 0, cm: { total: 0, onShelves: 0, notShelved: 0 } };
+    for (const r of rows) {
+      const t = metre(r.variant.product.soldBy) ? totals.cm : totals;
+      const shelvedHere = shelvedOf.get(r.variantId) ?? 0;
+      t.total += r.quantity; t.onShelves += shelvedHere; t.notShelved += Math.max(0, r.quantity - shelvedHere);
+    }
+    return { location, spots: roots, count: spots.length, pieces: totals };
   },
 
   async create(clientId: string, locationId: string, input: CreateSpotInput, userId: string | null) {

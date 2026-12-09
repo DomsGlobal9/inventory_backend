@@ -69,7 +69,7 @@ export async function refillList(clientId: string, locationId: string, minOnFloo
       where: { clientId, id: { in: ids } },
       select: {
         id: true, sku: true, colorName: true, hexCode: true, size: true,
-        product: { select: { id: true, title: true, status: true, trashedAt: true, isService: true } },
+        product: { select: { id: true, title: true, status: true, trashedAt: true, isService: true, soldBy: true } },
         images: { orderBy: [{ isPrimary: 'desc' }, { orderIndex: 'asc' }], take: 1, select: { url: true } }
       }
     }),
@@ -127,6 +127,7 @@ export async function refillList(clientId: string, locationId: string, minOnFloo
         hexCode: variant.hexCode,
         size: variant.size,
         imageUrl: variant.images[0]?.url ?? null,
+        soldBy: variant.product.soldBy ?? 'PIECE',
         from: { spotId: fromSpot.id, address: fromSpot.address, name: fromSpot.name },
         to: to ? { spotId: to.id, address: to.address, name: to.name } : null,
         quantity: n,
@@ -152,7 +153,7 @@ export async function refillList(clientId: string, locationId: string, minOnFloo
 
 export type RefillLine = {
   variantId: string; productId: string; title: string; sku: string;
-  colorName: string | null; hexCode: string | null; size: string | null; imageUrl: string | null;
+  colorName: string | null; hexCode: string | null; size: string | null; imageUrl: string | null; soldBy: string;
   from: { spotId: string; address: string; name: string | null };
   to: { spotId: string; address: string; name: string | null } | null;
   quantity: number; onFloor: number; inBackRoom: number; soldLast7Days: number;

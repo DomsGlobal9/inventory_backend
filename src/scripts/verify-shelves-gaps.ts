@@ -109,11 +109,14 @@ async function main() {
 
   console.log('\nG. THE "NOT ON A SHELF" TOTAL');
   const tree = data(await owner.get(`/locations/${LOC}/spots`));
-  const rows = await prisma.inventoryStock.findMany({ where: { clientId: C, locationId: LOC }, select: { variantId: true, quantity: true } });
+  // Pieces and fabric are counted apart (9 Dec): a metre product's stock is centimetres and never joins "pieces".
+  const rows = await prisma.inventoryStock.findMany({ where: { clientId: C, locationId: LOC }, select: { variantId: true, quantity: true, variant: { select: { product: { select: { soldBy: true } } } } } });
   const shelvedRows = await prisma.spotStock.groupBy({ by: ['variantId'], where: { clientId: C, locationId: LOC }, _sum: { quantity: true } });
   const shelvedOf = new Map(shelvedRows.map(r => [r.variantId, r._sum.quantity ?? 0]));
-  const expected = rows.reduce((t, r) => t + Math.max(0, r.quantity - (shelvedOf.get(r.variantId) ?? 0)), 0);
+  const waiting = (metre: boolean) => rows.filter(r => (r.variant.product.soldBy === 'METRE') === metre).reduce((t, r) => t + Math.max(0, r.quantity - (shelvedOf.get(r.variantId) ?? 0)), 0);
+  const expected = waiting(false), expectedCm = waiting(true);
   check(`"not on a shelf" counts each item's waiting pieces, ignoring A at -1 (expected ${expected})`, tree?.pieces?.notShelved === expected, JSON.stringify(tree?.pieces));
+  check(`  ...and fabric waiting is counted on its own, in cm (expected ${expectedCm})`, tree?.pieces?.cm?.notShelved === expectedCm, JSON.stringify(tree?.pieces));
 
   console.log('\nH. WRONG FIELD TYPES IN PLAIN WORDS');
   const h1 = await owner.post('/move', { locationId: LOC, variantId: 123, fromSpotId: shelf.id, quantity: 1 });

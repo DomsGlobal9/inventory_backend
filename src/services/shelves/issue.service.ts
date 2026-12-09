@@ -33,7 +33,7 @@ export const shelfIssueService = {
         id: i.id, kind: i.kind, status: i.status, quantity: i.quantity, message: i.message, createdAt: i.createdAt,
         // The address it had when this happened, and where that shelf is now if it still exists.
         address: i.address, spot: i.spot, location: i.location,
-        item: { variantId: i.variant.id, title: i.variant.product.title, sku: i.variant.sku, size: i.variant.size, colorName: i.variant.colorName },
+        item: { variantId: i.variant.id, title: i.variant.product.title, sku: i.variant.sku, size: i.variant.size, colorName: i.variant.colorName, soldBy: i.variant.product.soldBy ?? 'PIECE' },
         resolvedAt: i.resolvedAt, resolvedBy: i.resolvedBy, resolutionNote: i.resolutionNote
       })),
       total, open, page, pages: Math.max(1, Math.ceil(total / size))

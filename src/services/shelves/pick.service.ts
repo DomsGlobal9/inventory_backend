@@ -16,6 +16,7 @@ const variantSelect = {
     select: {
       title: true,
       isService: true,
+      soldBy: true,
       images: { where: { variantId: null }, orderBy: [{ isPrimary: 'desc' as const }, { orderIndex: 'asc' as const }], take: 1, select: { url: true } }
     }
   },
@@ -25,7 +26,8 @@ const variantSelect = {
 const describe = (v: any) => ({
   variantId: v.id, title: v.product.title, sku: v.sku, code: v.variantCode, barcode: v.barcode,
   colorName: v.colorName, hexCode: v.hexCode, size: v.size,
-  imageUrl: v.images[0]?.url ?? v.product.images[0]?.url ?? null
+  imageUrl: v.images[0]?.url ?? v.product.images[0]?.url ?? null,
+  soldBy: v.product.soldBy ?? 'PIECE'   // quantities are base units (cm for a metre product)
 });
 
 async function locationOf(clientId: string, locationId: unknown) {
@@ -152,7 +154,9 @@ export const pickService = {
       stops: walk,
       notShelved,
       short,
-      pieces: lines.reduce((t, l) => t + l.quantity, 0)
+      // pieces and fabric apart (fabric's quantity is cm)
+      pieces: lines.reduce((t, l: any) => t + (l.item?.soldBy === 'METRE' ? 0 : l.quantity), 0),
+      cm: lines.reduce((t, l: any) => t + (l.item?.soldBy === 'METRE' ? l.quantity : 0), 0)
     };
   },
 

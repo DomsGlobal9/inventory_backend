@@ -19,7 +19,7 @@ const variantSelect = {
   id: true, sku: true, variantCode: true, barcode: true, colorName: true, hexCode: true, size: true, clientId: true,
   product: {
     select: {
-      id: true, title: true, productCode: true, status: true, trashedAt: true,
+      id: true, title: true, productCode: true, status: true, trashedAt: true, soldBy: true,
       images: { where: { variantId: null }, orderBy: [{ isPrimary: 'desc' as const }, { orderIndex: 'asc' as const }], take: 1, select: { url: true } }
     }
   },
@@ -40,6 +40,8 @@ const describe = (v: VariantRow) => ({
   hexCode: v.hexCode,
   size: v.size,
   imageUrl: v.images[0]?.url ?? v.product.images[0]?.url ?? null,
+  // How it is sold: quantities are in its base unit (a metre product counts centimetres), the screens show metres.
+  soldBy: v.product.soldBy ?? 'PIECE',
   // Still found, and marked: pieces of a retired product are still somewhere on a shelf.
   archived: v.product.status === 'ARCHIVED' || v.product.status === 'TRASHED' || !!v.product.trashedAt
 });
@@ -221,7 +223,9 @@ export const shelfStockService = {
       select: { quantity: true, variant: { select: variantSelect } },
       orderBy: { updatedAt: 'desc' }
     });
-    const total = rows.reduce((t, r) => t + r.quantity, 0);
+    // Pieces and fabric apart: "total" counts pieces, "cm" the fabric (shown as metres). Capacity is in pieces.
+    const total = rows.reduce((t, r) => t + (r.variant.product.soldBy === 'METRE' ? 0 : r.quantity), 0);
+    const cm = rows.reduce((t, r) => t + (r.variant.product.soldBy === 'METRE' ? r.quantity : 0), 0);
     return {
       spot: {
         id: spot.id, address: spot.address, name: spot.name, kind: spot.kind, colour: spot.colour, capacity: spot.capacity,
@@ -229,6 +233,7 @@ export const shelfStockService = {
         holdsStock: spot._count.children === 0
       },
       total,
+      cm,
       overCapacity: !!spot.capacity && total > spot.capacity,
       items: rows.map(r => ({ ...describe(r.variant), quantity: r.quantity }))
     };
