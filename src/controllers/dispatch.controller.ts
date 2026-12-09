@@ -12,9 +12,10 @@ export const createDispatch = async (req: Request, res: Response) => {
     /*
      * A shop on ScaleEzy Logistics sends orders out by packing them (Shelves -> Pick: box, weight, Packed), which is
      * what tells Logistics to book the courier. Sending one out here would leave a parcel nobody books -- refused,
-     * saying where to go instead (28 Oct 2026).
+     * saying where to go instead (28 Oct 2026). Except the customer collecting it at the shop (9 Dec): nothing is
+     * sent, so Logistics has no part in it, and without this a Logistics shop could not hand an order over at all.
      */
-    if (await onLogistics(clientId)) {
+    if (courier?.method !== 'PICKUP' && await onLogistics(clientId)) {
       return res.status(409).json({ success: false, message: 'This shop ships with ScaleEzy Logistics. Pick and pack the order (Shelves → Pick) so Logistics books the courier.' });
     }
     /*

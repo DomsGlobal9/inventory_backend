@@ -2,6 +2,8 @@ import { prisma } from '../../lib/prisma';
 import { literal } from '../../utils/likeText';
 import { badRequest, notFound, conflict } from '../../utils/httpError';
 import { usable, trackingFor } from './couriers';
+import { receiverOf } from './receiver';
+export { receiverOf } from './receiver';
 import { paymentSummary } from '../payments/payment-rules';
 import { toMinor } from '../pricing/money';
 
@@ -171,14 +173,6 @@ const LABEL_SELECT = {
     }
   }
 } as const;
-
-/** Who the label is addressed to: the "Name · phone" first line of an order's own address, else the buyer. */
-export function receiverOf(o: { shippingAddress?: string | null; customerName?: string | null; customerPhone?: string | null; customer?: { name?: string | null; phone?: string | null } | null }) {
-  const lines = String(o.shippingAddress || '').split('\n');
-  const who = /^(.{2,80}) · (\+?[0-9 ]{7,16})$/.exec(lines[0] ?? '');
-  if (who) return { name: who[1], phone: who[2], address: lines.slice(1).join('\n') || null };
-  return { name: o.customerName || o.customer?.name || null, phone: o.customerPhone || o.customer?.phone || null, address: o.shippingAddress || null };
-}
 
 async function labelsOf(clientId: string, rows: any[]) {
   const shop = await prisma.clientSettings.findUnique({

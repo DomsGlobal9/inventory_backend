@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import axios from 'axios';
 import { prisma } from '../lib/prisma';
 import { parcels, orderAddress, PICKUP_NAME } from '../services/shipping';
+import * as logistics from '../services/logistics/parcels';
 import { salesOrderService } from '../services/sales-order.service';
 
 if (!/localhost:55433/.test(process.env.DATABASE_URL || '')) { console.error('refusing: LOCAL database only'); process.exit(1); }
@@ -97,6 +98,51 @@ async function main() {
   const nl: any = await parcels.label(C, nd!.id);
   const buyer = await prisma.customer.findUnique({ where: { id: ids.customerId }, select: { name: true } });
   check('an ordinary slip is addressed to the buyer', nl?.to?.name === buyer?.name && /Gandhi Road/.test(nl?.to?.address ?? ''), nl?.to);
+
+  // ---- With ScaleEzy Logistics ON (9 Dec): only a collect is handed over by hand; a gift goes to Logistics
+  //      with the receiver's name and phone. Switched on just for this part and off again whatever happens.
+  const wasOn = await logistics.isOn(C);
+  const packed: string[] = [];
+  const store = await prisma.stockLocation.findUnique({ where: { id: ids.locationId }, select: { address: true, phone: true } });
+  try {
+    if (!wasOn) await prisma.moduleSubscription.create({ data: { clientId: C, module: 'logistics', enabledBy: 'verify-ship-without-logistics' } });
+    // Packing needs the store's own address and phone (the courier picks up there); give the test store one if it has none.
+    if (!store?.address?.trim() || !store?.phone?.trim()) {
+      await prisma.stockLocation.update({ where: { id: ids.locationId }, data: { address: store?.address?.trim() || '1 Test Road, Vijayawada 520001', phone: store?.phone?.trim() || '+919848011111' } });
+    }
+    const q = await freshOrder(1);
+    const dtdc = await prisma.shopCourier.findFirst({ where: { clientId: C, active: true, needsNumber: true }, select: { id: true } });
+    const byHand = await owner.post('/dispatches', { salesOrderId: q.id, items: [{ salesOrderItemId: q.itemId, quantity: 1 }], courier: { courierId: dtdc!.id, trackingNumber: `L${Date.now().toString().slice(-8)}` } });
+    check('Logistics on: sending by courier by hand is still refused', byHand.status === 409 && /Pick and pack/.test(byHand.data?.message ?? ''), byHand.data);
+    const collect = await owner.post('/dispatches', { salesOrderId: q.id, items: [{ salesOrderItemId: q.itemId, quantity: 1 }], courier: { method: 'PICKUP' } });
+    const cd = await prisma.dispatch.findFirst({ where: { salesOrderId: q.id }, select: { id: true, status: true, courierName: true } });
+    const forLogistics = cd ? await prisma.logisticsParcel.count({ where: { dispatchId: cd.id } }) : -1;
+    check('Logistics on: the customer collecting at the shop is allowed, delivered at once, nothing for Logistics', collect.status === 201 && cd?.status === 'DELIVERED' && cd?.courierName === PICKUP_NAME && forLogistics === 0, { status: collect.status, cd, forLogistics });
+
+    const gift = await freshOrder(1);
+    await owner.put(`/shipping/orders/${gift.id}/address`, { name: 'Lakshmi', phone: '9000012345', line: '22 Temple Street, Tirupati', pincode: '517501' });
+    const lp: any = await logistics.pack(C, { id: null, name: 'Verify' }, { salesOrderId: gift.id, weightKg: 0.6, lengthCm: 30, breadthCm: 25, heightCm: 5, items: [{ salesOrderItemId: gift.itemId, quantity: 1 }] });
+    const row = await prisma.logisticsParcel.findFirst({ where: { salesOrderId: gift.id }, select: { id: true, payload: true } });
+    if (row) packed.push(row.id);
+    const cust: any = (row?.payload as any)?.customer;
+    check('Logistics on: a gift goes to Logistics with the receiver\'s name, phone and address', cust?.name === 'Lakshmi' && /9000012345/.test(cust?.phone ?? '') && /Temple Street/.test(cust?.address?.text ?? '') && !/Lakshmi/.test(cust?.address?.text ?? '') && cust?.address?.pincode === '517501', { lp: !!lp, cust });
+
+    const plain = await freshOrder(1);
+    await logistics.pack(C, { id: null, name: 'Verify' }, { salesOrderId: plain.id, weightKg: 0.6, lengthCm: 30, breadthCm: 25, heightCm: 5, items: [{ salesOrderItemId: plain.itemId, quantity: 1 }] });
+    const row2 = await prisma.logisticsParcel.findFirst({ where: { salesOrderId: plain.id }, select: { id: true, payload: true } });
+    if (row2) packed.push(row2.id);
+    const buyer2 = await prisma.customer.findUnique({ where: { id: ids.customerId }, select: { name: true } });
+    const c2: any = (row2?.payload as any)?.customer;
+    check('Logistics on: an ordinary order goes to Logistics with the buyer\'s name and address', c2?.name === buyer2?.name && /Gandhi Road/.test(c2?.address?.text ?? ''), c2);
+  } finally {
+    // the packed stand-ins leave Logistics' list (their dispatches stay as ordinary sent parcels), then switch off
+    if (packed.length) {
+      await prisma.moduleEvent.deleteMany({ where: { clientId: C, module: 'logistics', rowId: { in: packed } } });
+      await prisma.logisticsParcel.deleteMany({ where: { id: { in: packed } } });
+    }
+    if (!wasOn) await prisma.moduleSubscription.deleteMany({ where: { clientId: C, module: 'logistics' } });
+    await prisma.stockLocation.update({ where: { id: ids.locationId }, data: { address: store?.address ?? null, phone: store?.phone ?? null } });
+  }
 
   console.log(fails ? `\n${passes} passed | ${fails} FAILED` : `\nALL ${passes} PASSED`);
 }

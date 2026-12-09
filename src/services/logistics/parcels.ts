@@ -8,6 +8,7 @@ import { toMinor } from '../pricing/money';
 import { collectPayment } from '../order-payments';
 import * as shopifyUpdates from '../shopify-orders/updates';
 import { moduleSubscriptions } from '../module-outbox';
+import { receiverOf } from '../shipping/receiver';
 
 /**
  * Packing for ScaleEzy Logistics (28 Oct).
@@ -152,11 +153,13 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
   // Checked before anything moves: Logistics cannot book a parcel with nowhere to go.
   const order = await prisma.salesOrder.findFirst({
     where: { id: salesOrderId, clientId, deletedAt: null },
-    select: { id: true, shippingAddress: true, customerPhone: true, customer: { select: { phone: true } }, location: { select: { name: true, address: true, phone: true } } }
+    select: { id: true, shippingAddress: true, customerName: true, customerPhone: true, customer: { select: { name: true, phone: true } }, location: { select: { name: true, address: true, phone: true } } }
   });
   if (!order) throw notFound('That order was not found.');
-  if (!order.shippingAddress?.trim()) throw badRequest('This order has no delivery address. Add it on the order, then pack it.');
-  if (!(order.customerPhone || order.customer?.phone)) throw badRequest('This order has no phone number for the courier. Add it on the order, then pack it.');
+  // The person who receives it (a gift's receiver, else the buyer): their address and the number the courier rings.
+  const to = receiverOf(order);
+  if (!to.address) throw badRequest('This order has no delivery address. Add it on the order, then pack it.');
+  if (!to.phone) throw badRequest('This order has no phone number for the courier. Add it on the order, then pack it.');
   // The pickup: the courier comes to this store, so Logistics needs its address and phone.
   if (!order.location.address?.trim() || !order.location.phone?.trim()) {
     throw badRequest(`${order.location.name} has no ${!order.location.address?.trim() ? 'address' : 'phone number'} saved, so the courier cannot be sent to pick up. Add it in Settings → Stock locations, then pack.`);
@@ -218,7 +221,10 @@ async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispa
       hsn_code: it.hsnCode ?? null
     };
   });
-  const address = o.shippingAddress?.trim() ?? '';
+  // Logistics prints the label and the courier rings from this: the person who RECEIVES it (9 Dec: a gift to
+  // Lakshmi must say Lakshmi and her number, not the buyer's). email stays the buyer's -- they placed the order.
+  const to = receiverOf(o);
+  const address = to.address ?? '';
   return {
     parcel_id: null as string | null,
     order_number: o.orderNumber,
@@ -227,8 +233,8 @@ async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispa
     channel: o.channel,
     pickup: { location_id: o.location.id, name: o.location.name, address: o.location.address ?? null, phone: o.location.phone ?? null },
     customer: {
-      name: o.customerName || o.customer?.name || null,
-      phone: o.customerPhone || o.customer?.phone || null,
+      name: to.name,
+      phone: to.phone,
       email: o.customer?.email ?? null,
       // As the shop wrote it: one block of text. The pincode is picked out when there is one.
       address: { text: address, pincode: PINCODE.exec(address)?.[0] ?? null }
