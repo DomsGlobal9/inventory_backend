@@ -68,6 +68,7 @@ router.post('/:productId/images', requirePermission('product:update'), imageCont
 router.get('/:productId/images', requirePermission('product:view'), imageController.getByProduct);
 router.patch('/images/:id', requirePermission('product:update'), imageController.update);
 router.post('/images/:id/rotate', requirePermission('product:update'), imageController.rotate.bind(imageController));
+router.post('/images/:id/part', requirePermission('product:update'), imageController.setPart.bind(imageController));
 router.delete('/images/:id', requirePermission('product:update'), imageController.delete); // Direct access for deletion since ID is globally unique
 
 export default router;

@@ -23,6 +23,9 @@ const MAX_QUEUED_PER_CLIENT = 10;
 
 /** Photographs of one piece that goes with the garment: sent as references, never made into views. */
 const PIECE_SLOTS = ['blouse', 'top', 'top-front', 'top-back', 'bottom'];
+/** A photo the shop marked as one part of the saree (9 Dec): sent as an extra (pallu first), never as the whole saree. */
+const PART_ORDER = ['pallu', 'border', 'work'];
+const partRank = (slot?: string | null) => { const i = PART_ORDER.indexOf(slot ?? ''); return i < 0 ? PART_ORDER.length : i; };
 
 /** A colour a job could not be made for, and why -- in words the shop is shown as written. */
 export interface Refusal { colour: string; why: string; }
@@ -61,7 +64,9 @@ const MAX_QUEUED_SHOTS_PER_CLIENT = 100;
  * this colour, of the garment, not the main one), or by default the colour's other own photos. Up to 3.
  */
 function extrasFor(colour: ColourGroup, sourceId: string, ticked: string[] | null | undefined): { ok: true; images: { id: string; url: string }[] } | { ok: false; why: string } {
-  const own = colour.images.filter(i => !i.generated && !(i.slot && PIECE_SLOTS.includes(i.slot)) && i.id !== sourceId);
+  const own = colour.images.filter(i => !i.generated && !(i.slot && PIECE_SLOTS.includes(i.slot)) && i.id !== sourceId)
+    // The marked pallu first, then border and work, then the rest as before (a stable sort keeps their order).
+    .sort((a, b) => partRank(a.slot) - partRank(b.slot));
   if (ticked == null) return { ok: true, images: own.slice(0, MAX_EXTRAS).map(i => ({ id: i.id, url: i.url })) };
   const ids = [...new Set(ticked)].filter(id => id !== sourceId);
   if (ids.length > MAX_EXTRAS) return { ok: false, why: `Tick at most ${MAX_EXTRAS} extra photos besides the main one.` };
@@ -142,7 +147,8 @@ function sourceForViews(colour: ColourGroup) {
    * failing and nothing said. Old rows have no slot, so the previous order still applies to them,
    * minus anything now known to be a blouse.
    */
-  const notBlouse = own.filter(i => i.slot !== 'blouse');
+  // A photo marked as the pallu, border or work is a part, not the whole saree (9 Dec); used only if nothing else.
+  const notBlouse = [...own.filter(i => i.slot !== 'blouse' && !PART_ORDER.includes(i.slot ?? '')), ...own.filter(i => PART_ORDER.includes(i.slot ?? ''))];
   return own.find(i => i.slot === 'saree' || i.slot === 'full-dress')
     ?? notBlouse.find(i => i.imageType === 'RAW_UPLOAD')
     ?? notBlouse.find(i => i.isPrimary)

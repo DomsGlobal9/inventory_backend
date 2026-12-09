@@ -328,6 +328,39 @@ export class ImageService {
     return updated;
   }
 
+  /*
+   * Which part of the saree a shop photo shows (owner 9 Dec, "add pallu photo mark"): the catalog studio otherwise
+   * guesses the pallu. Kept in `slot` (plain text, meant to grow). One photo is stored once with a row per size, so the
+   * mark goes on every row of that photo; a colour has one pallu photo, so marking another moves the mark. Only the
+   * shop's own photos -- never a generated view, a blouse piece or the main drape.
+   */
+  async setImagePart(id: string, clientId: string, part: string | null) {
+    const PARTS = ['pallu', 'border', 'work'];
+    if (part !== null && !PARTS.includes(part)) throw { statusCode: 400, message: 'Choose pallu, border or work, or nothing.' };
+    const image = await imageRepository.findById(id, clientId);
+    if (!image || !image.productId) throw { statusCode: 404, message: 'Image not found' };
+    if (image.generated) throw { statusCode: 400, message: 'Mark one of your own photos, not a view the studio made.' };
+    if (image.slot && !PARTS.includes(image.slot)) throw { statusCode: 400, message: 'This photo is marked as the main saree or a piece already. Mark another photo of this saree.' };
+    const productId = image.productId;
+    // Every row of the same photo (same file), whichever size it sits on.
+    const sameFile = { productId, ...(image.storagePath ? { storagePath: image.storagePath } : { url: image.url }) };
+    await prisma.$transaction(async (tx) => {
+      if (part === 'pallu') {
+        // The colour this photo belongs to: its variant's colour (a photo with no colour counts for the whole product).
+        const v = image.variantId ? await tx.productVariant.findUnique({ where: { id: image.variantId }, select: { colorName: true } }) : null;
+        const sameColour = v?.colorName
+          ? (await tx.productVariant.findMany({ where: { productId, colorName: { equals: v.colorName, mode: 'insensitive' } }, select: { id: true } })).map(x => x.id)
+          : null;
+        await tx.productImage.updateMany({
+          where: { productId, slot: 'pallu', NOT: sameFile, ...(sameColour ? { variantId: { in: sameColour } } : { variantId: null }) },
+          data: { slot: null }
+        });
+      }
+      await tx.productImage.updateMany({ where: sameFile, data: { slot: part } });
+    });
+    return { part };
+  }
+
   async deleteImage(id: string, clientId: string) {
     const image = await imageRepository.findById(id, clientId);
     if (!image) throw { statusCode: 404, message: "Image not found" };

@@ -525,7 +525,17 @@ export class PhotoJobRunner {
 
     try {
       // More photos of the same saree: the pallu and border are copied from them, not guessed.
-      const extras = job.extraSourceUrls?.length ? { sareeExtras: job.extraSourceUrls } : {};
+      // A photo the shop marked as the pallu / border / work goes as { image, part } so the studio copies it, not guesses
+      // (9 Dec). Only once the catalog service takes that shape: CATALOG_SAREE_PARTS=1. Until then plain links, as before.
+      let sareeExtras: (string | { image: string; part: string })[] = job.extraSourceUrls ?? [];
+      if (process.env.CATALOG_SAREE_PARTS === '1' && job.extraSourceImageIds?.length) {
+        const rows = await prisma.productImage.findMany({ where: { id: { in: job.extraSourceImageIds } }, select: { id: true, slot: true } });
+        sareeExtras = (job.extraSourceUrls ?? []).map((url, i) => {
+          const part = rows.find(r => r.id === job.extraSourceImageIds[i])?.slot;
+          return part && ['pallu', 'border', 'work'].includes(part) ? { image: url, part } : url;
+        });
+      }
+      const extras = sareeExtras.length ? { sareeExtras } : {};
       const upstream = await catalogTryOnService.streamGenerateCatalog(shotsOnly
         ? {
           // A saree's 3 product photos only: no model, so no modelId; its own front view where it has one.

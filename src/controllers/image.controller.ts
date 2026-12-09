@@ -59,6 +59,17 @@ export class ImageController {
     }
   }
 
+  /** Mark which part of the saree a photo shows: { part: 'pallu' | 'border' | 'work' | null } (9 Dec). */
+  async setPart(req: Request, res: Response, next: NextFunction) {
+    try {
+      const clientId = (req as any).clientId as string;
+      const part = req.body?.part ?? null;
+      res.status(200).json({ success: true, data: await imageService.setImagePart(req.params.id as string, clientId, part) });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /** Turn the shop's own photo a quarter to the right, 1-3 times (30 Nov 2026). Body: { turns }. */
   async rotate(req: Request, res: Response, next: NextFunction) {
     try {
