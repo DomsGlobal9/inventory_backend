@@ -20,6 +20,14 @@ import { holdsEverything } from '../config/permissions';
  * PERMISSIONS entry and the route swaps to requirePermission -- a small change, made on
  * purpose.
  */
+/** The same gate with words for what was refused (9 Dec: bulk delete forever said "logo and letterhead"). */
+export const ownerOnly = (message: string): RequestHandler => (req: Request, res: Response, next: NextFunction) => {
+  const user = (req as any).user;
+  if (!user || !user.id) return res.status(401).json({ success: false, message: 'Unauthorized: User context missing' });
+  if (!holdsEverything(user.permissions, user.roles)) return res.status(403).json({ success: false, message });
+  next();
+};
+
 export const requireAccountOwner: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
   const user = (req as any).user;
 

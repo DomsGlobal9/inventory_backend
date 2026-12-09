@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { ownerOnly } from '../middleware/owner.middleware';
 import { productController } from '../controllers/product.controller';
 import { variantController } from '../controllers/variant.controller';
 import { imageController } from '../controllers/image.controller';
@@ -35,6 +36,10 @@ router.patch('/:id', requirePermission('product:update'), productController.upda
 // exists -- the same permission the single-product Publish button needs.
 router.post('/bulk-status', requirePermission('product:update'), productController.bulkStatus);
 router.post('/bulk-sell-online', requirePermission('product:update'), productController.bulkSellOnline);
+// Many at once (9 Dec). Bin and Restore: the same permission as one product. Delete forever: the shop owner only.
+router.post('/bulk-trash', requirePermission('product:delete'), productController.bulkTrash.bind(productController));
+router.post('/bulk-restore', requirePermission('product:delete'), productController.bulkRestore.bind(productController));
+router.post('/bulk-delete-forever', ownerOnly('Only the shop owner can delete products forever. Ask them, or move the products to the Trash.'), productController.bulkDeleteForever.bind(productController));
 
 router.post('/:id/archive', requirePermission('product:delete'), productController.archive);
 router.post('/:id/restore', requirePermission('product:delete'), productController.restore);

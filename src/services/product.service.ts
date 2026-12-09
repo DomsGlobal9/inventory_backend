@@ -451,6 +451,85 @@ export class ProductService {
 
     return deleted;
   }
+
+  /*
+   * Many products at once (owner 9 Dec: "there is a gap, we can't delete bulk products"). Bin and Restore reuse the
+   * single-product steps, so every rule they have (a supplier's pieces on credit, what may be restored) still holds;
+   * one that cannot move is named with the reason and the rest go ahead.
+   */
+  async bulkTrash(clientId: string, ids: string[]) {
+    return this.eachOf(clientId, ids, (id) => this.trashProduct(id, clientId));
+  }
+
+  async bulkRestore(clientId: string, ids: string[]) {
+    return this.eachOf(clientId, ids, (id) => this.restoreProduct(id, clientId));
+  }
+
+  private async eachOf(clientId: string, ids: string[], step: (id: string) => Promise<unknown>) {
+    const found = await prisma.product.findMany({ where: { id: { in: ids }, clientId }, select: { id: true, title: true } });
+    let done = 0;
+    const kept: { id: string; title: string; why: string }[] = [];
+    for (const p of found) {
+      try { await step(p.id); done++; }
+      catch (e: any) { kept.push({ id: p.id, title: p.title, why: e?.message || 'It could not be changed.' }); }
+    }
+    for (const id of ids) if (!found.some(p => p.id === id)) kept.push({ id, title: '', why: 'Not found in this shop.' });
+    return { done, kept };
+  }
+
+  /*
+   * Delete forever, many at once, by the shop owner (agreed 9 Dec). Looser than the single delete on purpose: no 7 days
+   * in the bin, and stock and its history go with the product -- the owner was left asking for a database delete for 39
+   * products that each had one opening piece. What is never deleted: a product on a bill (sales records keep every
+   * line; a return hangs off its bill line) or on a purchase order or goods receipt, cloth held for a stitching order
+   * in the boutique app, and a supplier's pieces on credit. It must be in the bin first, so nothing live vanishes in
+   * one tap. Photos go too, files included (paths read before the rows go).
+   */
+  async deleteForeverMany(clientId: string, ids: string[]) {
+    const found = await prisma.product.findMany({
+      where: { id: { in: ids }, clientId },
+      select: { id: true, title: true, status: true, variants: { select: { id: true } } }
+    });
+    const kept: { id: string; title: string; why: string }[] = [];
+    for (const id of ids) if (!found.some(p => p.id === id)) kept.push({ id, title: '', why: 'Not found in this shop.' });
+    let deleted = 0, photos = 0;
+    const paths: string[] = [];
+    for (const p of found) {
+      const vids = p.variants.map(v => v.id);
+      const why = await (async () => {
+        if (p.status !== 'TRASHED') return 'Move it to the Trash first.';
+        if (vids.length && await prisma.salesOrderItem.count({ where: { variantId: { in: vids } } })) return 'It is on a bill, so it stays for your sales records.';
+        if (vids.length && (await prisma.purchaseOrderItem.count({ where: { variantId: { in: vids } } }) || await prisma.purchaseReceiptItem.count({ where: { variantId: { in: vids } } })))
+          return 'It is on a purchase order, so it stays for your supplier records.';
+        if (vids.length && await prisma.boutiqueReservation.count({ where: { clientId, variantId: { in: vids }, status: 'ACTIVE' } }))
+          return 'Cloth of it is kept for a stitching order in your boutique app.';
+        try { await refuseIfOnCredit(prisma as any, clientId, { variantIds: vids }); } catch (e: any) { return e?.message || 'A supplier has pieces of it on credit.'; }
+        return null;
+      })();
+      if (why) { kept.push({ id: p.id, title: p.title, why }); continue; }
+
+      const images = await prisma.productImage.findMany({ where: { OR: [{ productId: p.id }, { variantId: { in: vids } }] }, select: { storagePath: true } });
+      const tellBoutique = await beforeProductDelete(clientId, p.id);
+      // Rows that would refuse the delete (they do not cascade) go first, in the same transaction as the product.
+      await prisma.$transaction(async (tx) => {
+        if (vids.length) {
+          for (const t of ['inventory_events', 'inventory_stock_count_items', 'inventory_stocks', 'inventory_transfers', 'spot_stocks']) {
+            await tx.$executeRawUnsafe(`DELETE FROM ${t} WHERE variant_id::text = ANY($1::text[])`, vids);
+          }
+        }
+        await tx.product.delete({ where: { id: p.id } });
+      }, { maxWait: 15000, timeout: 60000 });
+      await tellBoutique();
+      deleted++;
+      photos += images.length;
+      for (const i of images) if (i.storagePath) paths.push(i.storagePath);
+    }
+    for (let i = 0; i < paths.length; i += 100) {
+      const { error } = await supabase.storage.from('inventory-images').remove(paths.slice(i, i + 100));
+      if (error) console.error(`[products] ${paths.length} photo file(s) of deleted products not removed:`, error.message);
+    }
+    return { deleted, photos, kept };
+  }
 }
 
 export const productService = new ProductService();

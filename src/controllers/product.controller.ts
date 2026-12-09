@@ -101,6 +101,30 @@ export class ProductController {
     }
   }
 
+  /** Bin, restore or delete forever many products at once (9 Dec). Up to 500 ids, all text. */
+  private bulkIds(req: Request, res: Response): string[] | null {
+    const ids = (req.body ?? {}).ids;
+    if (!Array.isArray(ids) || ids.length === 0) { res.status(400).json({ success: false, message: 'Choose at least one product.' }); return null; }
+    if (ids.length > 500) { res.status(400).json({ success: false, message: 'Choose at most 500 products at a time.' }); return null; }
+    if (!ids.every((id: unknown) => typeof id === 'string')) { res.status(400).json({ success: false, message: 'Product ids must be text.' }); return null; }
+    return [...new Set(ids as string[])];
+  }
+
+  async bulkTrash(req: Request, res: Response, next: NextFunction) {
+    try { const ids = this.bulkIds(req, res); if (!ids) return; res.json({ success: true, data: await productService.bulkTrash((req as any).clientId, ids) }); }
+    catch (error) { next(error); }
+  }
+
+  async bulkRestore(req: Request, res: Response, next: NextFunction) {
+    try { const ids = this.bulkIds(req, res); if (!ids) return; res.json({ success: true, data: await productService.bulkRestore((req as any).clientId, ids) }); }
+    catch (error) { next(error); }
+  }
+
+  async bulkDeleteForever(req: Request, res: Response, next: NextFunction) {
+    try { const ids = this.bulkIds(req, res); if (!ids) return; res.json({ success: true, data: await productService.deleteForeverMany((req as any).clientId, ids) }); }
+    catch (error) { next(error); }
+  }
+
   async bulkStatus(req: Request, res: Response, next: NextFunction) {
     try {
       const clientId = (req as any).clientId as string;
