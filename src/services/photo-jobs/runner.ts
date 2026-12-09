@@ -663,7 +663,10 @@ export class PhotoJobRunner {
       let upstreamError: string | null = null;
       let upstreamRaw: string | null = null;   // the far end's own words, for the console
       let upstreamWait: ReturnType<typeof streamErrorKind> | null = null;
-      let upstreamMismatch: { which: number | null } | null = null;   // "extra photo N is another saree": try without it   // "not now" (busy, a limit) or a real failure
+      let upstreamMismatch: { which: number | null } | null = null;
+      // Catalog 5e7e422: an untagged extra that looks like another saree is left out there and the job goes on; it says
+      // which in COMPLETE.extrasIgnored (1-based place in sareeExtras). Told to the shop like our own retry note.
+      let extrasIgnored: number[] = [];   // "extra photo N is another saree": try without it   // "not now" (busy, a limit) or a real failure
 
       // The same three traps the browser reader had to get right: keepalive comment lines that
       // are not events, a frame split across two network chunks, and views arriving one at a
@@ -730,6 +733,7 @@ export class PhotoJobRunner {
               upstreamMismatch = mismatchedExtra(data);
               break reading;
             } else if (data.type === 'COMPLETE') {
+              if (Array.isArray(data.extrasIgnored)) extrasIgnored = data.extrasIgnored.map((x: any) => Number(x?.extra)).filter((n: number) => n > 0);
               break reading;
             }
           }
@@ -788,6 +792,7 @@ export class PhotoJobRunner {
       // The views first; then the product shots, only where something about them is worth saying.
       const notes: string[] = [];
       if (job.message?.startsWith(LEFT_OUT)) notes.push(job.message.split('. ')[0] + '.');
+      if (extrasIgnored.length) notes.push(`${LEFT_OUT}extra photo${extrasIgnored.length === 1 ? '' : 's'} ${extrasIgnored.join(' and ')}: ${extrasIgnored.length === 1 ? 'it looks' : 'they look'} like a different saree to the photo studio.`);
       if (viewsSaved < job.viewsTotal) notes.push(`${viewsSaved} of ${job.viewsTotal} views were made. Run it again if you want the rest.`);
       if (job.productShots && shotsSaved < PRODUCT_SHOTS.length) {
         notes.push(`${shotsSaved} of ${PRODUCT_SHOTS.length} product photos were made. Run it again for new ones.`);
