@@ -44,7 +44,8 @@ export const createImageSchema = z.object({
    * A closed list, because these are the slots the form offers; anything else is a typo, and a
    * typo here silently costs a generation.
    */
-  slot: z.enum(['saree', 'blouse', 'full-dress', 'top', 'top-front', 'top-back', 'bottom']).optional(),
+  // pallu / border / work: a part of the saree (9 Dec: Add product's own Pallu box), sent to the studio as that part.
+  slot: z.enum(['saree', 'blouse', 'full-dress', 'top', 'top-front', 'top-back', 'bottom', 'pallu', 'border', 'work']).optional(),
   orderIndex: z.number().int().default(0),
   storagePath: z.string().optional(),
   fileName: z.string().optional(),
