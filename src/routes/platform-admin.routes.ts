@@ -81,7 +81,9 @@ consoleRouter.put('/clients/:clientId/boutique', async (req, res) => {
     const clientId = String(req.params.clientId);
     if (!(await ourClient(clientId))) return notOurs(res);
     // handOver: the boutique app runs this whole shop (every product becomes the boutique's; 24 Nov, Swathy Reddy).
-    res.json({ success: true, data: await boutique.enableForClient(clientId, String(req.body?.tenant ?? ''), req.body?.shopName ? String(req.body.shopName).slice(0, 120) : null, { handOver: req.body?.handOver === true }) });
+    const r = await boutique.enableForClient(clientId, String(req.body?.tenant ?? ''), req.body?.shopName ? String(req.body.shopName).slice(0, 120) : null, { handOver: req.body?.handOver === true });
+    if (!r.already) await (await import('../services/client-modules')).boutiqueLinkChanged(clientId, adminBy(req));
+    res.json({ success: true, data: r });
   } catch (e) { boutiqueFail(res, e); }
 });
 // One-switch onboarding (26 Nov 2026, PLAN-onboarding-modules.md): the client's modules in one place, and how each
@@ -222,7 +224,9 @@ consoleRouter.post('/clients/:clientId/boutique/hand-over', async (req, res) => 
 consoleRouter.delete('/clients/:clientId/boutique', async (req, res) => {
   try {
     if (!(await ourClient(String(req.params.clientId)))) return notOurs(res);
-    res.json({ success: true, data: await boutique.disableForClient(String(req.params.clientId)) });
+    const r = await boutique.disableForClient(String(req.params.clientId));
+    if (r.changed) await (await import('../services/client-modules')).boutiqueLinkChanged(String(req.params.clientId), adminBy(req));
+    res.json({ success: true, data: r });
   } catch (e) { boutiqueFail(res, e); }
 });
 consoleRouter.post('/clients/:clientId/assume', assumeClient);

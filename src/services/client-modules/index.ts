@@ -148,23 +148,75 @@ export async function setModules(clientId: string, change: Change) {
   await syncCrmFeed(clientId, after.crm && after.inventory, change.by);
 
   // 4. Tell the modules with a door: every one ON gets the picture; one switched OFF is told it is off.
-  const told: Module[] = [];
-  for (const m of DOORS) {
-    const action = after[m] ? 'connect' : turnedOff.includes(m) ? 'disconnect' : null;
-    if (!action) continue;
-    await prisma.moduleConnect.upsert({
-      where: { clientId_module: { clientId, module: m } },
-      create: { clientId, module: m, action, version, status: 'PENDING' },
-      update: { action, version, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), lockedAt: null, lastError: null, answer: undefined, doneAt: null }
-    });
-    told.push(m);
-  }
+  const told = await queueDoors(clientId, version, m => after[m] ? 'connect' : turnedOff.includes(m) ? 'disconnect' : null);
   const { kick } = await import('./connect');
   kick(clientId, { by: change.by, source: change.source, changed: { on: turnedOn, off: turnedOff } });
   const now = await state(clientId);
   // The owner hears of it, in one email: what is new and how to open it, what is off (kept), and every app now.
   if (!change.quiet) void tellOwner(clientId, turnedOn, turnedOff, now.modules).catch(e => console.error('[modules] owner email:', e?.message ?? e));
   return { ...now, told, changed: { on: turnedOn, off: turnedOff } };
+}
+
+/** Every module with a door that `action` names is queued to be told this version (./connect.ts sends it). */
+async function queueDoors(clientId: string, version: number, action: (m: Module) => 'connect' | 'disconnect' | null) {
+  const told: Module[] = [];
+  for (const m of DOORS) {
+    const a = action(m);
+    if (!a) continue;
+    await prisma.moduleConnect.upsert({
+      where: { clientId_module: { clientId, module: m } },
+      create: { clientId, module: m, action: a, version, status: 'PENDING' },
+      update: { action: a, version, status: 'PENDING', attempts: 0, nextAttemptAt: new Date(), lockedAt: null, lastError: null, answer: undefined, doneAt: null }
+    });
+    told.push(m);
+  }
+  return told;
+}
+
+/**
+ * The boutique account was linked or unlinked by the Console's own Boutique routes, which do not go through setModules
+ * (10 Dec 2026, for CRM): written down in the client's modules, and every module with a door that is on is told the new
+ * picture, with a higher version. Without it CRM would go on trusting a link that is gone.
+ */
+export async function boutiqueLinkChanged(clientId: string, by: By) {
+  const tenant = await boutiqueTenantOf(clientId);
+  const on = tenant !== null, byText = by ? `${by.name ?? by.userId}` : null;
+  const before = await state(clientId);
+  const version = await prisma.$transaction(async tx => {
+    await tx.clientModule.upsert({
+      where: { clientId_module: { clientId, module: 'boutique' } },
+      create: { clientId, module: 'boutique', on, changedBy: byText, source: 'console' },
+      update: { on, changedAt: new Date(), changedBy: byText, source: 'console' }
+    });
+    return (await tx.platformClient.upsert({
+      where: { clientId }, create: { clientId, name: before.name.slice(0, 200), version: 1, createdBy: by?.userId ?? null }, update: { version: { increment: 1 } }
+    })).version;
+  });
+  const told = await queueDoors(clientId, version, m => before.on[m] ? 'connect' : null);
+  const { kick } = await import('./connect');
+  kick(clientId, { by, source: 'console', changed: { on: on ? ['boutique'] : [], off: on ? [] : ['boutique'] } });
+  return { version, told };
+}
+
+/** The Boutique app account (CRM-B tenant) linked to this client now, or null: never linked, or unlinked. */
+export async function boutiqueTenantOf(clientId: string): Promise<string | null> {
+  const l = await prisma.boutiqueLink.findUnique({ where: { clientId }, select: { tenant: true, unlinkedAt: true } });
+  return l && !l.unlinkedAt ? l.tenant : null;
+}
+
+/**
+ * Which shop is this boutique account? For CRM, which the Boutique app calls by its account name only (10 Dec 2026).
+ * Answered only for a shop that has CRM: switched on in its modules, or, for a shop older than that record, with CRM's
+ * feed on. A tenant can move to another shop (services/boutique absorb), so the caller must not keep this for long.
+ */
+export async function crmShopOfTenant(tenantIn: string) {
+  const tenant = String(tenantIn ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]{1,62}$/.test(tenant)) return null;
+  const l = await prisma.boutiqueLink.findUnique({ where: { tenant }, select: { clientId: true, unlinkedAt: true } });
+  if (!l || l.unlinkedAt) return null;
+  const rec = await prisma.clientModule.findUnique({ where: { clientId_module: { clientId: l.clientId, module: 'crm' } }, select: { on: true } });
+  const crm = rec ? rec.on : !!(await prisma.moduleSubscription.findUnique({ where: { clientId_module: { clientId: l.clientId, module: 'crm' } }, select: { clientId: true } }));
+  return crm ? { clientId: l.clientId, tenant, active: true as const } : null;
 }
 
 async function syncCrmFeed(clientId: string, want: boolean, by: By) {
@@ -182,11 +234,12 @@ async function syncCrmFeed(clientId: string, want: boolean, by: By) {
 /** The whole picture sent to every module (the agreed body, 26 Nov 2026). */
 export async function pictureOf(clientId: string, extra: { by?: By; source?: Source | string; changed?: { on: Module[]; off: Module[] } } = {}) {
   const s = await state(clientId);
-  const [settings, login, client, stores] = await Promise.all([
+  const [settings, login, client, stores, boutiqueTenant] = await Promise.all([
     prisma.clientSettings.findUnique({ where: { clientId }, select: { businessName: true } }),
     prisma.user.findFirst({ where: { clientId, roles: { some: { role: { name: 'SUPER_ADMIN' } } } }, orderBy: { createdAt: 'asc' }, select: { name: true, email: true, phone: true } }),
     prisma.platformClient.findUnique({ where: { clientId }, select: { owner: true } }),
-    s.on.inventory ? prisma.stockLocation.findMany({ where: { clientId, active: true }, select: { id: true, code: true, name: true }, orderBy: { createdAt: 'asc' } }) : Promise.resolve([])
+    s.on.inventory ? prisma.stockLocation.findMany({ where: { clientId, active: true }, select: { id: true, code: true, name: true }, orderBy: { createdAt: 'asc' } }) : Promise.resolve([]),
+    boutiqueTenantOf(clientId)
   ]);
   return {
     clientId, version: s.version, at: new Date().toISOString(),
@@ -194,6 +247,8 @@ export async function pictureOf(clientId: string, extra: { by?: By; source?: Sou
     // The owner's login here; for a client with none (a boutique made by the Boutique app), the owner it named.
     owner: login ? { name: login.name ?? 'Owner', email: login.email ?? null, phone: login.phone ?? null } : ((client?.owner as any) ?? null),
     stores, modules: s.modules,
+    // The Boutique app account linked to this shop (10 Dec 2026): CRM knows the shop from it when the Boutique app calls.
+    boutiqueTenant,
     changed: extra.changed ?? { on: [], off: [] },
     // Every module switched OFF and still off, read from the records each time (26 Nov 2026, the joint round with
     // CRM): `changed` says only what this version changed and is lost on a resend after a restart, a "Tell it now",

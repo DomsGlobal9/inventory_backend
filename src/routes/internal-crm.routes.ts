@@ -22,6 +22,7 @@ import { isAuditNoise } from '../services/audit-feed.service';
 import { pruneAuditLogs } from '../services/security-log';
 import { respondWithError } from '../utils/respondWithError';
 import { badRequest } from '../utils/httpError';
+import { crmShopOfTenant } from '../services/client-modules';
 import { forCrm as bagForCrm } from '../services/online-shop/saved-bag';
 import { customerSchema } from '../validations/customer.schema';
 
@@ -46,6 +47,20 @@ const clientIdOf = (req: Request) => String(req.params.clientId);
 const fail = (res: Response, status: number, message: string) => res.status(status).json({ success: false, message });
 
 router.use((req, res, next) => service(req)?.scopes?.includes('modules:crm') ? next() : fail(res, 403, 'This service may not do that (needs modules:crm).'));
+
+/**
+ * Which shop is this boutique account? (10 Dec 2026: the Boutique app calls CRM by its account name only.) No shop is
+ * named, so a key made for one shop may ask only about that shop. One answer for "not linked", "unlinked" and "does not
+ * use CRM": CRM is not told about a shop it does not serve.
+ */
+router.get('/boutique-accounts/:tenant', async (req, res) => {
+  try {
+    const found = await crmShopOfTenant(String(req.params.tenant));
+    const own = service(req).clientId;
+    if (!found || (own && own !== found.clientId)) return fail(res, 404, 'No shop with CRM is linked to this boutique account.');
+    res.set('Cache-Control', 'no-store').json({ success: true, data: found });
+  } catch (error) { return respondWithError(res, error, { status: 500 }); }
+});
 
 /** The shop named in the address: switched on for CRM, and the token's own shop when it names one. */
 const shop = async (req: Request, res: Response, next: NextFunction) => {
