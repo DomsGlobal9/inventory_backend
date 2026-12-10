@@ -30,7 +30,8 @@ async function main() {
   let n = 0;
   const product = async (title: string, extra: any = {}) => prisma.product.create({ data: { clientId: C, productCode: `P${STAMP}-${++n}`, slug: `p${STAMP}-${n}`, title, category: 'WOMEN' as any, productType: 'READY_TO_WEAR' as any, dressType: 'Saree', basePrice: 1000, status: 'ACTIVE' as any, ...extra } });
   const variant = async (productId: string, colorName: string, reorderLevel: number, costPrice = 100) => prisma.productVariant.create({ data: { productId, clientId: C, colorName, size: 'Free', variantCode: `V${STAMP}-${++n}`, sku: `S${STAMP}-${n}`, sellingPrice: 1000, costPrice, reorderLevel } as any });
-  const stock = (variantId: string, quantity: number, locationId = main.id) => prisma.inventoryStock.create({ data: { clientId: C, variantId, locationId, quantity, reservedQty: 0 } });
+  // Each once had plenty: low stock is only for what came down to its number (10 Dec 2026, lib/lowStock).
+  const stock = async (variantId: string, quantity: number, locationId = main.id) => { await prisma.inventoryStock.create({ data: { clientId: C, variantId, locationId, quantity, reservedQty: 0 } }); await prisma.productVariant.update({ where: { id: variantId }, data: { mostStock: 100000 } as any }); };
   const shopper = await prisma.customer.create({ data: { clientId: C, customerCode: `C-${STAMP}`, name: 'Asha', phone: '+919000000201' } });
 
   // ── Catalogue and stock at Main ─────────────────────────────────────────────────────────────────

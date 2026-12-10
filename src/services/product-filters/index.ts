@@ -55,7 +55,7 @@ export const NOT_SET = '__none';
 type Row = {
   pid: string; title: string; code: string; created: Date; type: string | null; fabric: string | null; craft: string | null; brand: string | null;
   soldby: string | null; kind: string | null; sell: boolean; online: boolean; st: string;
-  vid: string | null; sku: string | null; barcode: string | null; colour: string | null; price: number; qty: number; level: number;
+  vid: string | null; sku: string | null; barcode: string | null; colour: string | null; price: number; qty: number; level: number; most: number;
 };
 type Variant = Row & { fam: string; stock: 'in' | 'low' | 'out'; photos: 'with' | 'without' };
 
@@ -88,7 +88,7 @@ export async function filterProducts(clientId: string, query: ProductFilterQuery
              p.sold_by AS soldby, p.kind, p.sell_in_shop AS sell, p.sell_online AS online, p.status::text AS st,
              v.id AS vid, v.sku, v.barcode, v.color_name AS colour,
              (COALESCE(NULLIF(v.selling_price, 0), p.base_price, 0) * CASE p.sold_by WHEN 'METRE' THEN 100 WHEN 'KILOGRAM' THEN 1000 ELSE 1 END)::float AS price,
-             COALESCE(s.qty, 0)::int AS qty, COALESCE(v.reorder_level, 0)::int AS level
+             COALESCE(s.qty, 0)::int AS qty, COALESCE(v.reorder_level, 0)::int AS level, COALESCE(v.most_stock, 0)::int AS most
       FROM inventory_products p
       LEFT JOIN inventory_product_variants v ON v.product_id = p.id
       LEFT JOIN (SELECT variant_id, SUM(quantity) AS qty FROM inventory_stocks WHERE client_id = ${clientId} GROUP BY variant_id) s ON s.variant_id = v.id
@@ -104,7 +104,7 @@ export async function filterProducts(clientId: string, query: ProductFilterQuery
   const variants: Variant[] = rows.map(r => ({
     ...r,
     fam: colourFamily(r.colour) ?? NOT_SET,
-    stock: r.qty <= 0 ? 'out' : isLowStock(r.qty, r.level) ? 'low' : 'in',
+    stock: r.qty <= 0 ? 'out' : isLowStock(r.qty, r.level, r.most) ? 'low' : 'in',
     photos: hasPhoto.has(r.pid) ? 'with' : 'without'
   }));
 

@@ -731,6 +731,9 @@ model ProductVariant {
   lastReceivedAt    DateTime? @map("last_received_at")
   lastMovementAt    DateTime? @map("last_movement_at")
   reorderLevel      Int       @default(0) @map("reorder_level")
+  /// The most pieces of it any one store ever held, kept by the database (trigger note_most_stock). Low stock is only for
+  /// what came down to its number: see lib/lowStock.
+  mostStock Int @default(0) @map("most_stock")
   reorderQty        Int?      @map("reorder_qty")
 
   barcode String? @unique
@@ -2646,6 +2649,9 @@ model ClientSettings {
   /// The most a person may take off by hand at the till, as a percentage of what is being
   /// discounted, without offer:manual_discount_unlimited. Null means no limit.
   manualDiscountMaxPercent Decimal? @map("manual_discount_max_percent") @db.Decimal(5, 2)
+
+  /// Warn when a product comes down to this many pieces (10 Dec 2026). 0 = never. New products start with it.
+  lowStockAt Int @default(5) @map("low_stock_at")
 
   /// Fabrics by the metre (13 Nov 2026, PLAN-fabrics.md). Off: nothing changes anywhere. On: products can be
   /// sold by Metre or Packet in Inventory and the online shop (the POS till gets them once it understands units).

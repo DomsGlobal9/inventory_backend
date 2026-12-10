@@ -1,3 +1,4 @@
+import { onceHadPlenty } from '../lib/lowStock';
 import { PurchaseOrderStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { purchaseOrderService } from './purchase-order.service';
@@ -116,7 +117,7 @@ export class ReorderService {
       where: { clientId, reorderLevel: { gt: 0 } },
       select: {
         id: true, sku: true, size: true, colorName: true,
-        reorderLevel: true, reorderQty: true, averageCost: true, lastPurchaseCost: true, costPrice: true,
+        reorderLevel: true, mostStock: true, reorderQty: true, averageCost: true, lastPurchaseCost: true, costPrice: true,
         product: { select: { title: true, status: true, soldBy: true } },
         stocks: { where: location ? { locationId: location.id } : {}, select: { quantity: true } },
         // Whether it has been held anywhere at all, and whether it is switched off for this
@@ -157,6 +158,9 @@ export class ReorderService {
 
       const currentStock = variant.stocks.reduce((sum, s) => sum + s.quantity, 0);
       if (currentStock > variant.reorderLevel) continue;
+      // One of a kind, or only ever a few: nobody buys "four more" of it (lib/lowStock). Never stocked at all is different:
+      // that is an item waiting for its first order, and is still suggested.
+      if (variant.mostStock > 0 && !onceHadPlenty(variant.reorderLevel, variant.mostStock)) continue;
       const onOrder = onOrderBy.get(variant.id) ?? 0;
       const profile = variant.locationProfiles[0];
       // Switched off for this store in the item's store settings: not sold here, so not bought for it.

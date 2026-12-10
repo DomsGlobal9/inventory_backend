@@ -153,6 +153,7 @@ export class InventoryRepository {
         AND p.status IN ('ACTIVE', 'ARCHIVED')
         AND p.is_service = false
         AND COALESCE(s.qty, 0) <= v.reorder_level
+        AND v.most_stock > GREATEST(v.reorder_level, 1)  -- lib/lowStock: only what came down to its number
       ORDER BY (COALESCE(s.qty, 0)::float / GREATEST(v.reorder_level, 1)) ASC
     `;
   }

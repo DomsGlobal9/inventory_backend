@@ -1,5 +1,5 @@
 import { prisma } from '../lib/prisma';
-import { isLowStock, lowStockSql, outOfStockSql } from '../lib/lowStock';
+import { isLowStock, lowStockSql, onceHadPlenty, outOfStockSql } from '../lib/lowStock';
 import { UNIT_COST, PRICED_NOT_COSTED, inventoryValueFor } from '../lib/inventoryValuation';
 import { TransactionType, Prisma } from '@prisma/client';
 
@@ -202,8 +202,8 @@ export class ReportService {
     // both -- an item that has run out needs reordering more than one that is merely low -- but
     // the COUNT and VALUE of low stock are only the low ones, so this figure and the dashboard
     // tile say the same thing.
-    const needsReorder = scoped.filter((v: any) => v.quantity <= v.reorderLevel);
-    const actualLowStock = scoped.filter((v: any) => isLowStock(v.quantity, v.reorderLevel));
+    const needsReorder = scoped.filter((v: any) => v.quantity <= v.reorderLevel && onceHadPlenty(v.reorderLevel, v.mostStock));
+    const actualLowStock = scoped.filter((v: any) => isLowStock(v.quantity, v.reorderLevel, v.mostStock));
     const outOfStockCount = scoped.filter((v: any) => v.quantity <= 0).length;
 
     let lowStockValue = 0;

@@ -26,7 +26,8 @@ async function main() {
   const product = (clientId: string, title: string, extra: any = {}) => prisma.product.create({ data: { clientId, productCode: `PF${STAMP}-${++n}`, slug: `pf${STAMP}-${n}`, title, category: 'WOMEN' as any, productType: 'READY_TO_WEAR' as any, basePrice: 1000, status: 'ACTIVE' as any, ...extra } });
   const variant = (clientId: string, productId: string, colorName: string | null, sellingPrice: number | null, reorderLevel = 2, extra: any = {}) =>
     prisma.productVariant.create({ data: { productId, clientId, colorName, size: 'Free', variantCode: `PV${STAMP}-${++n}`, sku: `PSKU${STAMP}-${n}`, sellingPrice, costPrice: 100, reorderLevel, ...extra } as any });
-  const stock = (variantId: string, quantity: number) => prisma.inventoryStock.create({ data: { clientId: C, variantId, locationId: loc.id, quantity, reservedQty: 0 } });
+  // Each once had plenty: low stock is only for what came down to its number (10 Dec 2026, lib/lowStock).
+  const stock = async (variantId: string, quantity: number) => { await prisma.inventoryStock.create({ data: { clientId: C, variantId, locationId: loc.id, quantity, reservedQty: 0 } }); await prisma.productVariant.update({ where: { id: variantId }, data: { mostStock: 100000 } as any }); };
 
   // ── The shop ────────────────────────────────────────────────────────────────────────────────────
   // A: Saree, Silk, brand Weave. Navy ₹900 in stock (10), Crimson ₹6,000 SOLD OUT.

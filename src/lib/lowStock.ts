@@ -23,7 +23,14 @@ import { Prisma } from '@prisma/client';
  * Anything that needs this must call it rather than re-deriving it, which is the only thing
  * that stops the two definitions growing back.
  */
-export function isLowStock(quantityOnHand: number, reorderLevel: number | null | undefined): boolean {
+/**
+ * Was there ever more of it than its number? (10 Dec 2026, the owner: "some shops have one piece of each; we should not
+ * warn".) Everything below asks this first: a piece that started at 1 did not run low, and when it is sold it is simply
+ * sold. Bought again in quantity, it counts from then on. `most` is ProductVariant.mostStock.
+ */
+export const onceHadPlenty = (reorderLevel: number | null | undefined, most: number | null | undefined) => (most ?? 0) > Math.max(reorderLevel ?? 0, 1);
+
+export function isLowStock(quantityOnHand: number, reorderLevel: number | null | undefined, most: number | null | undefined): boolean {
   const level = reorderLevel ?? 0;
   // Not tracked. Out of stock is a different state, raised separately.
   if (level <= 0) return false;
@@ -38,7 +45,7 @@ export function isLowStock(quantityOnHand: number, reorderLevel: number | null |
    * "reorder soon", out is "you are losing sales now" -- and one number blurring them serves
    * neither.
    */
-  return quantityOnHand > 0 && quantityOnHand <= level;
+  return quantityOnHand > 0 && quantityOnHand <= level && onceHadPlenty(level, Math.max(most ?? 0, quantityOnHand));
 }
 
 /**
@@ -49,17 +56,19 @@ export function isLowStock(quantityOnHand: number, reorderLevel: number | null |
  * two excluded untracked variants and two did not, none excluded zero. `qty` is the expression
  * for on-hand units in that query; `v` must be the variant table's alias.
  */
+export const onceHadPlentySql = Prisma.sql`v.most_stock > GREATEST(v.reorder_level, 1)`;
 export const lowStockSql = (qty: Prisma.Sql) =>
-  Prisma.sql`(${qty} > 0 AND v.reorder_level > 0 AND ${qty} <= v.reorder_level)`;
+  Prisma.sql`(${qty} > 0 AND v.reorder_level > 0 AND ${qty} <= v.reorder_level AND ${onceHadPlentySql})`;
 
-/** Nothing on hand. Counted beside low stock, never inside it. */
+
+/** Nothing on hand. Counted beside low stock, never inside it. A list of what to buy again adds onceHadPlentySql. */
 export const outOfStockSql = (qty: Prisma.Sql) => Prisma.sql`(${qty} <= 0)`;
 
 /**
  * The number a low-stock badge should compare against, or null when the variant is not
  * tracked. Useful where a screen wants to show "3 / 5" rather than just a colour.
  */
-export function lowStockThreshold(reorderLevel: number | null | undefined): number | null {
+export function lowStockThreshold(reorderLevel: number | null | undefined, most: number | null | undefined): number | null {
   const level = reorderLevel ?? 0;
-  return level > 0 ? level : null;
+  return level > 0 && onceHadPlenty(level, most) ? level : null;
 }

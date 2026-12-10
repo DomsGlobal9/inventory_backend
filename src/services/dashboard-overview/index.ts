@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
-import { lowStockSql, outOfStockSql } from '../../lib/lowStock';
+import { lowStockSql, onceHadPlentySql, outOfStockSql } from '../../lib/lowStock';
 import { inventoryValueFor, UNIT_COST } from '../../lib/inventoryValuation';
 import { grants, holdsEverything } from '../../config/permissions';
 
@@ -171,7 +171,7 @@ async function stockPart(clientId: string, locationId: string | undefined, money
   // Published and sold out here: sales being lost right now, so first on the restocking list. Drafts
   // with nothing yet are not on sale and are left to the Products page.
   prisma.$queryRaw<{ product_id: string; title: string; colour: string | null; size: string | null; level: number }[]>(Prisma.sql`
-    SELECT p.id AS product_id, p.title, v.color_name AS colour, v.size, v.reorder_level AS level ${base} AND p.status::text = 'ACTIVE' AND ${outOfStockSql(qty)}
+    SELECT p.id AS product_id, p.title, v.color_name AS colour, v.size, v.reorder_level AS level ${base} AND p.status::text = 'ACTIVE' AND ${outOfStockSql(qty)} AND ${onceHadPlentySql}
     ORDER BY p.title, v.color_name LIMIT ${NEED_LIST}`),
   // What it is worth, the same figure as the Inventory value tile; only for somebody allowed money.
   money ? inventoryValueFor(clientId, locationId) : Promise.resolve(null),

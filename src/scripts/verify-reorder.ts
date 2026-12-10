@@ -60,7 +60,7 @@ async function main() {
   const variant = await prisma.productVariant.findFirst({
     where: { clientId, product: { soldBy: 'PIECE' as any, status: 'ACTIVE' as any, trashedAt: null } },
     orderBy: { createdAt: 'asc' },
-    select: { id: true, sku: true, reorderLevel: true, reorderQty: true, stocks: { select: { quantity: true } } }
+    select: { id: true, sku: true, reorderLevel: true, reorderQty: true, mostStock: true, stocks: { select: { quantity: true } } }
   });
   if (!supplier || !variant) throw new Error('Test tenant needs a supplier and a variant');
 
@@ -70,14 +70,16 @@ async function main() {
   // than moving stock -- reversible, and it leaves the ledger untouched.
   const originalLevel = variant.reorderLevel;
   const originalQty = variant.reorderQty;
+  // It once had plenty: low stock is only for what came down to its number (10 Dec 2026, lib/lowStock).
+  const originalMost = variant.mostStock;
   await prisma.productVariant.update({
     where: { id: variant.id },
-    data: { reorderLevel: stock + 20, reorderQty: null }
+    data: { reorderLevel: stock + 20, reorderQty: null, mostStock: stock + 1000 }
   });
   restore = async () => {
     await prisma.productVariant.update({
       where: { id: variant.id },
-      data: { reorderLevel: originalLevel, reorderQty: originalQty }
+      data: { reorderLevel: originalLevel, reorderQty: originalQty, mostStock: originalMost }
     });
   };
 

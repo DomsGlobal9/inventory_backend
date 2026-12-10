@@ -44,6 +44,8 @@ async function main() {
   const SILK = `${S}-SK`, BTN = `${S}-BT`;
   await call('PUT', `/items/${SILK}`, { name: 'Kanchi silk', kind: 'FABRIC', unit: 'METER', sellingPrice: 450, reorderLevel: 10 });
   await call('PUT', `/items/${BTN}`, { name: 'Shell button', category: 'EMBELLISHMENT', unit: 'PIECE', sellingPrice: 5, reorderLevel: 5 });
+  // It once had plenty: low stock is only for what came down to its number (10 Dec 2026, lib/lowStock).
+  await prisma.productVariant.updateMany({ where: { sku: { in: [SILK, BTN] } }, data: { mostStock: 100000 } });
   await call('POST', '/movements', { itemCode: SILK, kind: 'PURCHASE', quantity: 2 });
   await call('POST', '/movements', { itemCode: BTN, kind: 'PURCHASE', quantity: 1 });
   const s1 = (await call('POST', '/suppliers', { name: 'Ravi Silks', phone: '9849012345' })).data;

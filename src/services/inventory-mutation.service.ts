@@ -329,7 +329,8 @@ export class InventoryMutationService {
         variantId,
         locationId,
         newLocationQty,
-        variant.reorderLevel
+        variant.reorderLevel,
+        Math.max(variant.mostStock ?? 0, oldLocationQty, newLocationQty)
       );
 
       // 6. Tell any connected storefront.

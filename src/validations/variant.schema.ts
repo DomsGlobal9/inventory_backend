@@ -25,7 +25,8 @@ const variantFields = z.object({
 /** A new variant: no quantity means 0, no reorder level means 5. */
 export const createVariantSchema = variantFields.extend({
   quantity: z.number().int().min(0).default(0),
-  reorderLevel: z.number().int().min(0).default(5)
+  // Not sent: the shop's own number (Settings, Low stock warning).
+  reorderLevel: z.number().int().min(0).optional()
 });
 
 /** An edit: only what is sent changes (no defaults here). */

@@ -49,7 +49,7 @@ const call = async (method: string, path: string, body?: unknown, locationId = s
 
 async function variant(productId: string, sku: string, reorderLevel: number, cost = 500) {
   return prisma.productVariant.create({
-    data: { clientId: SHOP, productId, sku: `${sku}-${STAMP}`, variantCode: `VC-${sku}-${STAMP}`, size: 'Free', colorName: sku, sellingPrice: 1000, costPrice: cost, reorderLevel }
+    data: { clientId: SHOP, productId, sku: `${sku}-${STAMP}`, variantCode: `VC-${sku}-${STAMP}`, size: 'Free', colorName: sku, sellingPrice: 1000, costPrice: cost, reorderLevel, mostStock: 1000 } // once had plenty (lib/lowStock)
   });
 }
 

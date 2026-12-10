@@ -14,7 +14,7 @@ import { PrismaClient } from '@prisma/client';
 dotenv.config();
 
 const prisma = new PrismaClient();
-const BASE = 'http://localhost:4006/api/v1';
+const BASE = process.env.TEST_API_URL || 'http://localhost:4006/api/v1';
 const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_jwt_key_v1';
 // Platform-admin tokens use a deliberately distinct iss/aud pair from client tokens
 // (see AuthService.generatePlatformAdminToken) but the SAME signing secret.
@@ -62,7 +62,7 @@ async function run() {
   await test('onboard client returns clientId + generated credentials', async () => {
     // Onboarding is POST /admin/clients (see platform-admin.routes.ts), not /admin/onboard.
     const r = await admin.post('/admin/clients', {
-      companyName: company, adminName: 'E2E Owner', adminEmail
+      companyName: company, adminName: 'E2E Owner', adminEmail, sells: 'BOTH', ownerPhone: `9${String(stamp).slice(-9)}` // both asked of every new shop since 27 Nov
     });
     assert(r.status === 201, `got ${r.status}: ${JSON.stringify(r.data).slice(0, 250)}`);
     const d = unwrap(r);

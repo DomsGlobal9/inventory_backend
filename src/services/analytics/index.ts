@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
-import { lowStockSql, outOfStockSql } from '../../lib/lowStock';
+import { lowStockSql, onceHadPlentySql, outOfStockSql } from '../../lib/lowStock';
 import { inventoryValueFor, UNIT_COST, PRICED_NOT_COSTED } from '../../lib/inventoryValuation';
 import { KINDS } from '../../lib/units';
 
@@ -287,7 +287,7 @@ export async function runningLowPage(clientId: string, q: { locationId?: unknown
   if (!['soonest', 'fewest', 'name'].includes(sort)) throw problem('Sort by earliest stock-out, lowest stock, or name.');
   const here = store ? Prisma.sql`AND s.location_id = ${store.id}` : Prisma.empty;
   // Always both, so the Low and Sold out tabs can show their counts; the state picks which rows go back.
-  const which = Prisma.sql`((p.status::text IN ('ACTIVE', 'DRAFT') AND ${lowStockSql(Prisma.sql`s.quantity`)}) OR (p.status::text = 'ACTIVE' AND ${outOfStockSql(Prisma.sql`s.quantity`)}))`;
+  const which = Prisma.sql`((p.status::text IN ('ACTIVE', 'DRAFT') AND ${lowStockSql(Prisma.sql`s.quantity`)}) OR (p.status::text = 'ACTIVE' AND ${outOfStockSql(Prisma.sql`s.quantity`)} AND (s.quantity < 0 OR ${onceHadPlentySql})))`;
   const [rows, stores] = await Promise.all([
     prisma.$queryRaw<{ variant_id: string; location_id: string; qty: number; level: number; product_id: string; title: string; colour: string | null; size: string | null; sku: string | null; sold_by: string | null }[]>(Prisma.sql`
       SELECT s.variant_id, s.location_id, s.quantity AS qty, v.reorder_level AS level, p.id AS product_id, p.title, v.color_name AS colour, v.size, v.sku, p.sold_by

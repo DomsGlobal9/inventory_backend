@@ -91,7 +91,7 @@ async function main() {
   const variant = await prisma.productVariant.create({
     data: {
       clientId: CLIENT, productId: product.id, sku, variantCode: `VC-COSTV-${STAMP}`, size: 'Free', colorName: 'Red',
-      sellingPrice: 1200, costPrice: Number(COST), averageCost: Number(COST), lastPurchaseCost: Number(COST), reorderLevel: 5
+      sellingPrice: 1200, costPrice: Number(COST), averageCost: Number(COST), lastPurchaseCost: Number(COST), reorderLevel: 5, mostStock: 1000 // once had plenty (lib/lowStock)
     }
   });
   created.variantId = variant.id;

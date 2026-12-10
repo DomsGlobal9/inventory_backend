@@ -41,6 +41,8 @@ async function main() {
   const link = await call('POST', '/link', { shopName: 'Retail More Test' });
   const clientId = link.data.clientId as string;
   await call('PUT', `/items/${S}-BL`, { name: 'Ready blouse', category: 'FINISHED', unit: 'PIECE', sellingPrice: 1499, sellInShop: true, reorderLevel: 5 });
+  // It once had plenty: low stock is only for what came down to its number (10 Dec 2026, lib/lowStock).
+  await prisma.productVariant.updateMany({ where: { sku: { in: [`${S}-BL`] } }, data: { mostStock: 100000 } });
   await call('POST', '/movements', { itemCode: `${S}-BL`, kind: 'PURCHASE', quantity: 2, unitCost: 900 });
 
   console.log('\nREPORTS');

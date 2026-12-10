@@ -170,6 +170,7 @@ export class InventoryService {
         select: {
           id: true,
           reorderLevel: true,
+          mostStock: true,
           stocks: { select: { locationId: true, quantity: true } },
           // Only when the sort needs them: this pulls every matching variant, unpaginated, and
           // six more columns across a large catalogue is not free.
@@ -187,7 +188,7 @@ export class InventoryService {
       let computed = candidates.map((v: any) => {
         const qty = onHand(v.stocks);
         const cost = isCostSort ? unitCostOf(v, v.product?.basePrice).unitCost : 0;
-        return { id: v.id, qty, reorderLevel: v.reorderLevel, cost, value: qty * cost };
+        return { id: v.id, qty, reorderLevel: v.reorderLevel, mostStock: v.mostStock, cost, value: qty * cost };
       });
 
       if (isLowStockView) {
@@ -201,11 +202,11 @@ export class InventoryService {
          * A merchant using the filter to decide what to reorder soon saw a list of what had
          * already run out.
          */
-        computed = computed.filter(v => v.qty > 0 && isLowStock(v.qty, v.reorderLevel));
+        computed = computed.filter(v => v.qty > 0 && isLowStock(v.qty, v.reorderLevel, v.mostStock));
       } else if (isHealthyView) {
         // In stock, and not low. A variant nobody tracks counts as healthy once it has
         // stock -- the alternative is a Healthy filter that hides most of a new catalogue.
-        computed = computed.filter(v => v.qty > 0 && !isLowStock(v.qty, v.reorderLevel));
+        computed = computed.filter(v => v.qty > 0 && !isLowStock(v.qty, v.reorderLevel, v.mostStock));
       }
 
       if (sortBy === 'quantity') {
@@ -257,7 +258,7 @@ export class InventoryService {
         inventoryStatus = 'ARCHIVED';
       } else if (qty <= 0) {
         inventoryStatus = 'OUT_OF_STOCK';
-      } else if (isLowStock(qty, v.reorderLevel)) {
+      } else if (isLowStock(qty, v.reorderLevel, v.mostStock)) {
         inventoryStatus = 'LOW_STOCK';
       }
 
@@ -314,7 +315,7 @@ export class InventoryService {
         // showed "Low Stock 10" until the refetch landed -- a row contradicting itself, on the
         // screen whose whole job is telling you what is running out.
         reorderLevel: v.reorderLevel ?? null,
-        lowStockThreshold: lowStockThreshold(v.reorderLevel),
+        lowStockThreshold: lowStockThreshold(v.reorderLevel, v.mostStock),
         updatedAt: v.updatedAt
       };
     });

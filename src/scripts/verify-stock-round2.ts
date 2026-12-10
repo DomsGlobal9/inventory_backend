@@ -81,7 +81,7 @@ async function main() {
     data: { clientId: SHOP, productCode: `PRD-S2-${STAMP}`, title: 'Round Two Saree', slug: `s2-${STAMP}`, category: 'WOMEN', productType: 'READY_TO_WEAR', basePrice: 1000, status: 'ACTIVE' }
   });
   const mk = (sku: string, reorderLevel: number) => prisma.productVariant.create({
-    data: { clientId: SHOP, productId: product.id, sku: `${sku}-${STAMP}`, variantCode: `VC-${sku}-${STAMP}`, size: 'Free', colorName: sku, sellingPrice: 1000, costPrice: 500, reorderLevel }
+    data: { clientId: SHOP, productId: product.id, sku: `${sku}-${STAMP}`, variantCode: `VC-${sku}-${STAMP}`, size: 'Free', colorName: sku, sellingPrice: 1000, costPrice: 500, reorderLevel, mostStock: 1000 } // once had plenty (lib/lowStock)
   });
   const A = await mk('A', 3), B = await mk('B', 3), C = await mk('C', 5);
   const receive = (v: { id: string }, qty: number, loc = store.id) => inventoryMutationService.applyMovement({

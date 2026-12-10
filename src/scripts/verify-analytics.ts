@@ -39,7 +39,8 @@ async function main() {
     const v = await prisma.productVariant.create({ data: { clientId: C, productId: p.id, sku: `${code}-${S}`, variantCode: `V${code}-${S}`, size: 'Free', colorName: 'Red', sellingPrice: o.price, ...(o.cost != null ? { costPrice: o.cost } : {}), reorderLevel: o.level } as any });
     return { p, v };
   };
-  const stock = (v: { id: string }, loc: { id: string }, quantity: number, reservedQty = 0) => prisma.inventoryStock.create({ data: { clientId: C, variantId: v.id, locationId: loc.id, quantity, reservedQty } as any });
+  // Each once had plenty: low stock is only for what came down to its number (10 Dec 2026, lib/lowStock).
+  const stock = async (v: { id: string }, loc: { id: string }, quantity: number, reservedQty = 0) => { await prisma.inventoryStock.create({ data: { clientId: C, variantId: v.id, locationId: loc.id, quantity, reservedQty } as any }); await prisma.productVariant.update({ where: { id: v.id }, data: { mostStock: 100000 } as any }); };
   const P1 = await product('P1', { title: 'Kanchi saree', dressType: 'Saree', price: 1000, cost: 600, level: 5 });
   const P2 = await product('P2', { title: 'Silk fabric', soldBy: 'METRE', kind: 'FABRIC', price: 4.5, cost: 3, level: 1000 });
   const P3 = await product('P3', { title: 'Bridal lehenga', dressType: 'Lehenga', price: 5000, cost: 2000, level: 2 });

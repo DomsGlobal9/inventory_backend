@@ -62,6 +62,7 @@ export const getAlerts = async (req: Request, res: Response) => {
             hexCode: true,
             size: true,
             reorderLevel: true,
+            mostStock: true,
             productId: true,
             product: { select: { title: true, soldBy: true } }
           }
@@ -101,8 +102,8 @@ export const getAlerts = async (req: Request, res: Response) => {
      * the same rule applied on the way out, so an alert raised before that existed cannot linger.
      */
     const current = alerts.filter(alert => {
-      if (!alert.isResolved && alert.type === 'LOW_STOCK' && alert.variant && alert.currentQuantity != null) {
-        return InventoryAlertService.targetFor(alert.currentQuantity, alert.variant.reorderLevel)?.type === 'LOW_STOCK';
+      if (!alert.isResolved && ['LOW_STOCK', 'OUT_OF_STOCK'].includes(alert.type) && alert.variant && alert.currentQuantity != null) {
+        return InventoryAlertService.targetFor(alert.currentQuantity, alert.variant.reorderLevel, alert.variant.mostStock)?.type === alert.type;
       }
       return true;
     });
@@ -113,7 +114,7 @@ export const getAlerts = async (req: Request, res: Response) => {
     const formattedAlerts = current.map(alert => {
       const level = alert.variant?.reorderLevel ?? alert.threshold;
       const live = alert.type === 'LOW_STOCK' && !alert.isResolved && alert.currentQuantity != null
-        ? InventoryAlertService.targetFor(alert.currentQuantity, level)
+        ? InventoryAlertService.targetFor(alert.currentQuantity, level, alert.variant?.mostStock)
         : null;
       return {
         id: alert.id,

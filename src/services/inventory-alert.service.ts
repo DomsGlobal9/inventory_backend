@@ -1,5 +1,5 @@
 import { InventoryAlertType, InventoryAlertSeverity, Prisma } from '@prisma/client';
-import { isLowStock } from '../lib/lowStock';
+import { isLowStock, onceHadPlenty } from '../lib/lowStock';
 import { runTransaction } from '../lib/txRetry';
 
 type AlertTarget = { type: InventoryAlertType; severity: InventoryAlertSeverity; title: string; message: string };
@@ -12,11 +12,14 @@ export class InventoryAlertService {
    * A reorder level of 0 (or less) means "not tracked": never low, only out of stock -- the same
    * answer lib/lowStock gives the Inventory Overview badge, so the two cannot disagree.
    */
-  static targetFor(currentQuantity: number, reorderLevel: number | null | undefined): AlertTarget | null {
+  static targetFor(currentQuantity: number, reorderLevel: number | null | undefined, most: number | null | undefined): AlertTarget | null {
+    // The last of a few pieces was sold: it shows Sold out on its own, and nobody is called to it (lib/lowStock). Below
+    // nothing is a wrong count, and always said.
+    if (currentQuantity === 0 && !onceHadPlenty(reorderLevel, most)) return null;
     if (currentQuantity <= 0) {
       return { type: 'OUT_OF_STOCK', severity: 'CRITICAL', title: 'Out of Stock', message: 'This variant is out of stock at this location.' };
     }
-    if (isLowStock(currentQuantity, reorderLevel)) {
+    if (isLowStock(currentQuantity, reorderLevel, most)) {
       return { type: 'LOW_STOCK', severity: 'WARNING', title: 'Low Stock', message: `Stock is low (${currentQuantity} remaining). Reorder level is ${reorderLevel}.` };
     }
     return null;
@@ -56,7 +59,7 @@ export class InventoryAlertService {
     await db.$queryRaw`SELECT id FROM inventory_product_variants WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
 
     const [variants, stocks, open] = await Promise.all([
-      db.productVariant.findMany({ where: { clientId, id: { in: ids } }, select: { id: true, reorderLevel: true } }),
+      db.productVariant.findMany({ where: { clientId, id: { in: ids } }, select: { id: true, reorderLevel: true, mostStock: true } }),
       db.inventoryStock.findMany({ where: { clientId, variantId: { in: ids } }, select: { variantId: true, locationId: true, quantity: true } }),
       db.inventoryAlert.findMany({
         where: { clientId, variantId: { in: ids }, isResolved: false, type: { in: ['LOW_STOCK', 'OUT_OF_STOCK'] } },
@@ -65,6 +68,7 @@ export class InventoryAlertService {
     ]);
 
     const levelOf = new Map<string, number>(variants.map((v: any) => [v.id, v.reorderLevel]));
+    const mostOf = new Map<string, number>(variants.map((v: any) => [v.id, v.mostStock]));
     const openAt = new Map<string, any>(open.map((a: any) => [`${a.variantId}|${a.locationId}`, a]));
 
     const resolve: string[] = [];
@@ -77,7 +81,7 @@ export class InventoryAlertService {
       const key = `${s.variantId}|${s.locationId}`;
       const existing = openAt.get(key);
       openAt.delete(key);
-      const target = InventoryAlertService.targetFor(s.quantity, level);
+      const target = InventoryAlertService.targetFor(s.quantity, level, mostOf.get(s.variantId));
       if (!target) {
         if (existing) resolve.push(existing.id);
       } else if (!existing) {
@@ -120,10 +124,12 @@ export class InventoryAlertService {
     variantId: string,
     locationId: string,
     currentQuantity: number,
-    reorderLevel: number
+    reorderLevel: number,
+    /** The most one store ever held of it, this change included. */
+    most: number
   ) {
     // Determine target alert state based on V1 location rules
-    const target = InventoryAlertService.targetFor(currentQuantity, reorderLevel);
+    const target = InventoryAlertService.targetFor(currentQuantity, reorderLevel, most);
     const targetType = target?.type ?? null;
     const targetSeverity = target?.severity ?? null;
     const title = target?.title ?? '';

@@ -84,6 +84,7 @@ export class ProductRepository {
                 take: 1
               },
               reorderLevel: true,
+              mostStock: true,
               stocks: { select: { quantity: true } },
               // Per variant, so the list can say how many SIZES AND COLOURS have no
               // photograph rather than only whether the product has any at all. A saree with
@@ -138,7 +139,7 @@ export class ProductRepository {
       // variant with a reorder level of 0 -- meaning "do not chase me about this one" -- as low
       // the moment it reaches zero stock, which is a different state raised separately.
       const lowStockVariants = product.variants.filter((v) =>
-        isLowStock(v.stocks.reduce((acc: number, s: any) => acc + s.quantity, 0), v.reorderLevel)
+        isLowStock(v.stocks.reduce((acc: number, s: any) => acc + s.quantity, 0), v.reorderLevel, v.mostStock)
       ).length;
       
       const variantsWithoutImages = product.variants.filter((v: any) => (v._count?.images ?? 0) === 0).length;
@@ -264,7 +265,7 @@ export class ProductRepository {
     const variantCount = product.variants.length;
     const totalUnits = product.variants.reduce((sum, v) => sum + v.stocks.reduce((acc: number, s: any) => acc + s.quantity, 0), 0);
     const lowStockVariants = product.variants.filter((v) =>
-      isLowStock(v.stocks.reduce((acc: number, s: any) => acc + s.quantity, 0), v.reorderLevel)
+      isLowStock(v.stocks.reduce((acc: number, s: any) => acc + s.quantity, 0), v.reorderLevel, v.mostStock)
     ).length;
 
     // Exclude the raw variants array from the response to keep it clean, just send summary

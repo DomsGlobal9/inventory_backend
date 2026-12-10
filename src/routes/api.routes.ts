@@ -35,6 +35,7 @@ import logisticsRoutes from './logistics.routes';
 import roleRoutes from './role.routes';
 import brandingRoutes from './branding.routes';
 import fabricsRoutes from './fabrics.routes';
+import lowStockRoutes from './low-stock.routes';
 import boutiqueLinkRoutes from './boutique-link.routes';
 import shopSetupRoutes from './shop-setup.routes';
 import productImportRoutes from './product-import.routes';
@@ -182,6 +183,7 @@ router.use('/analytics', hideCost, analyticsRoutes);
 router.use('/branding', brandingRoutes);
 // Fabrics by the metre: the shop's switch and defaults (PLAN-fabrics.md).
 router.use('/fabrics', fabricsRoutes);
+router.use('/low-stock', lowStockRoutes);
 // The owner links a boutique to this shop (one-time code) or unlinks it.
 router.use('/boutique-link', boutiqueLinkRoutes);
 // "Set up your shop": what it sells and its details (PLAN-onboarding-setup.md).

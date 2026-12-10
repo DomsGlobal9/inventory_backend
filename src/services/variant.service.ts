@@ -13,6 +13,8 @@ import { conflict } from '../utils/httpError';
 import { isLive, notLiveReason } from '../utils/product-state-machine';
 import { markProductForShopify } from './shopify-products/dirty';
 import { isMeasured } from '../lib/units';
+import { isLowStock } from '../lib/lowStock';
+import { levelForNew, lowStockAtOf } from './low-stock.service';
 
 /** A variant's size, colour or price changed: its product's Shopify copy (if any) is re-sent. */
 async function shopifyFollowVariants(variantIds: string[]) {
@@ -172,7 +174,7 @@ export class VariantService {
       colorName: data.colorName,
       hexCode: data.hexCode,
       // Cloth by the metre: the usual 5 would mean 5 cm, so a length starts at 10 m (PLAN-fabrics decision 5).
-      reorderLevel: isMeasured((product as any)?.soldBy) && (data.reorderLevel ?? 5) === 5 ? 1000 : data.reorderLevel,
+      reorderLevel: levelForNew(data.reorderLevel, await lowStockAtOf(clientId), isMeasured((product as any)?.soldBy)),
       sellingPrice: data.sellingPrice,
       costPrice: data.costPrice
     };
@@ -227,6 +229,7 @@ export class VariantService {
       return { ...v, sku };
     });
 
+    const shopLevel = await lowStockAtOf(clientId);
     const results = await Promise.allSettled(
       prepared.map(async (v) => {
         try {
@@ -243,7 +246,7 @@ export class VariantService {
             size: v.size,
             colorName: v.colorName,
             hexCode: v.hexCode,
-            reorderLevel: isMeasured((product as any)?.soldBy) && (v.reorderLevel ?? 5) === 5 ? 1000 : v.reorderLevel,
+            reorderLevel: levelForNew(v.reorderLevel, shopLevel, isMeasured((product as any)?.soldBy)),
             // Accepted by bulkCreateVariantSchema and then silently dropped here, so a
             // catalogue imported with costs and prices arrived with neither.
             sellingPrice: v.sellingPrice,
@@ -643,7 +646,8 @@ export class VariantService {
           : variant.product?.basePrice ? Number(variant.product.basePrice)
           : null,
         averageCost: Number(variant.averageCost || 0),
-        isLowStock: stock <= reorderLevel
+        // Run out, or low by the one rule (lib/lowStock).
+        isLowStock: stock <= 0 || isLowStock(stock, reorderLevel, variant.mostStock)
       };
     });
 

@@ -1,3 +1,4 @@
+import { lowStockAtOf } from './low-stock.service';
 import crypto from 'crypto';
 import { isTestOrigin } from './product-photos';
 import { Prisma } from '@prisma/client';
@@ -591,6 +592,7 @@ class ProductImportService {
     if (!location) throw { statusCode: 400, message: 'This shop has no stock location, so imported stock has nowhere to go.' };
 
     const swatches = await this.swatchesFor(clientId);
+    const shopLevel = await lowStockAtOf(clientId);
 
     // Group again, this time to write.
     const groups = new Map<string, { key: string; isExisting: boolean; rows: ImportRow[] }>();
@@ -730,7 +732,7 @@ class ProductImportService {
                 ...(swatches.get(this.normaliseKey(row.color) ?? '') ? { hexCode: swatches.get(this.normaliseKey(row.color)!)! } : {}),
                 ...(this.num(row.sellingPrice) !== undefined ? { sellingPrice: toStored(this.num(row.sellingPrice)!) } : {}),
                 ...(this.num(row.costPrice) !== undefined ? { costPrice: toStored(this.num(row.costPrice)!) } : {}),
-                reorderLevel: this.num(row.reorderLevel) ?? 5
+                reorderLevel: this.num(row.reorderLevel) ?? shopLevel
               },
               select: { id: true }
             });

@@ -92,7 +92,7 @@ async function main() {
   made.supplierId = supplier.id;
   const product = await prisma.product.create({ data: { clientId: CLIENT, productCode: `PRD-DT-${STAMP}`, title: `DT Saree ${STAMP}`, slug: `dt-saree-${STAMP}`, category: 'WOMEN', basePrice: 3000, status: 'ACTIVE', productType: 'READY_TO_WEAR' } });
   made.productId = product.id;
-  const v = await prisma.productVariant.create({ data: { clientId: CLIENT, productId: product.id, sku: `DT-${STAMP}-Red`, variantCode: `VC-DT-${STAMP}`, size: 'Free', colorName: 'Red', sellingPrice: 3000, reorderLevel: 5 } });
+  const v = await prisma.productVariant.create({ data: { clientId: CLIENT, productId: product.id, sku: `DT-${STAMP}-Red`, variantCode: `VC-DT-${STAMP}`, size: 'Free', colorName: 'Red', sellingPrice: 3000, reorderLevel: 5, mostStock: 1000 } });
   made.variantIds.push(v.id);
   await prisma.supplierProduct.create({ data: { clientId: CLIENT, supplierId: supplier.id, variantId: v.id, costPrice: 1500, isPreferred: true } as any });
 
@@ -287,7 +287,7 @@ async function edges(ctx: { admin: any; sales: any; main: any; B: any; supplier:
   const product = await prisma.product.create({ data: { clientId: CLIENT, productCode: `PRD-DTG-${STAMP}`, title: `DTG Saree ${STAMP}`, slug: `dtg-saree-${STAMP}`, category: 'WOMEN', basePrice: 900, status: 'ACTIVE', productType: 'READY_TO_WEAR' } });
   made.extraProductIds.push(product.id);
   const mkVariant = async (tag: string, extra: any = {}, productId = product.id) => {
-    const v = await prisma.productVariant.create({ data: { clientId: CLIENT, productId, sku: `DTG-${STAMP}-${tag}`, variantCode: `VC-DTG-${STAMP}-${tag}`, size: 'Free', colorName: tag, sellingPrice: 900, reorderLevel: 5, ...extra } });
+    const v = await prisma.productVariant.create({ data: { clientId: CLIENT, productId, sku: `DTG-${STAMP}-${tag}`, variantCode: `VC-DTG-${STAMP}-${tag}`, size: 'Free', colorName: tag, sellingPrice: 900, reorderLevel: 5, mostStock: 1000, ...extra } });
     made.variantIds.push(v.id);
     return v;
   };

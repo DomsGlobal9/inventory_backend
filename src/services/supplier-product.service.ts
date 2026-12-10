@@ -142,7 +142,7 @@ export class SupplierProductService {
         variant: {
           select: {
             id: true, sku: true, size: true, colorName: true, barcode: true,
-            averageCost: true, reorderLevel: true, reorderQty: true,
+            averageCost: true, reorderLevel: true, mostStock: true, reorderQty: true,
             // variantCode and the three price fields are here for the "order this from
             // them" button on the supplier page. Without a selling price to compare
             // against, the purchase order form cannot tell anyone they are about to buy
