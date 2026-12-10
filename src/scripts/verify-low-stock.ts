@@ -8,6 +8,7 @@
  *   E. the shop's number: moves the products that follow it, not the one with its own; 0 = never; new products start with it
  *   F. one product's own number, and back to the shop's; cloth by the metre is left alone
  *   G. who may change it, and what is refused
+ *   H. a product deleted forever leaves no warning behind
  *   DATABASE_URL=<local> DIRECT_URL=<local> VERIFY_API_URL=http://localhost:4067/api/v1 npx tsx src/scripts/verify-low-stock.ts
  */
 import axios from 'axios';
@@ -111,6 +112,18 @@ async function main() {
     r = await call('PATCH', '/low-stock', { at: 3 }, shop.tokens.SALES); check('a salesperson cannot change it', r.status === 403, r);
     check('nor somebody signed out', (await call('PATCH', '/low-stock', { at: 3 }, 'x')).status === 401);
     check('the shop is still on 5', (await call('GET', '/low-stock')).data?.at === 5);
+
+    console.log('H. A PRODUCT DELETED FOREVER TAKES ITS WARNINGS WITH IT');
+    const gone = await product('Going away', 20), stays = await product('Staying', 20);
+    for (const x of [gone, stays]) await move(x.vid, -17);
+    const note = await prisma.inventoryAlert.create({ data: { clientId: C, type: 'ONLINE_ORDER', severity: 'INFO', title: 'New order', message: 'One order' } as any });
+    await prisma.inventoryAlertRead.create({ data: { alertId: (await prisma.inventoryAlert.findFirstOrThrow({ where: { variantId: gone.vid, isResolved: false } })).id, userId: (await prisma.user.findFirstOrThrow({ where: { clientId: C } })).id } });
+    await call('POST', '/products/bulk-trash', { ids: [gone.pid] });
+    r = await call('POST', '/products/bulk-delete-forever', { ids: [gone.pid] }); check('it is deleted, though its warning was read', r.status === 200 && !(await prisma.product.findUnique({ where: { id: gone.pid } })), r);
+    const left = await prisma.inventoryAlert.findMany({ where: { clientId: C, isResolved: false }, select: { type: true, variantId: true, id: true } });
+    check('no warning is left without its product', !left.some(a => !a.variantId && /STOCK/.test(a.type)), left);
+    check("the other product's warning, and the online order, stay", left.some(a => a.variantId === stays.vid) && left.some(a => a.id === note.id), left);
+    const bell = await call('GET', '/inventory/alerts'); check('the bell names a product on every stock warning', bell.status === 200 && ((l: any[]) => l.length > 0 && l.every(a => a.variantName))((Array.isArray(bell.data) ? bell.data : Object.values(bell.data ?? {}).flat()).filter((a: any) => /STOCK/.test(a?.type))), bell.data);
   } finally { await shop.remove().catch(() => undefined); await other.remove().catch(() => undefined); }
 }
 main().catch(e => { bad++; console.error('  FAIL the test stopped ::', e?.message ?? e); }).finally(async () => {

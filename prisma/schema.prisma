@@ -2406,7 +2406,7 @@ model InventoryAlert {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  variant  ProductVariant?      @relation(fields: [variantId], references: [id])
+  variant  ProductVariant?      @relation(fields: [variantId], references: [id], onDelete: Cascade)
   location StockLocation?       @relation(fields: [locationId], references: [id])
   reads    InventoryAlertRead[]
 
