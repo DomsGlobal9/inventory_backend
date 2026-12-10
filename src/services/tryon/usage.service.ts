@@ -49,14 +49,16 @@ export interface UsageSummary {
    *   colourVariants  completed colour runs     = colourCompleted
    *   notCharged      failed + cancelled, colour or not
    *
-   * "Not charged" is what the Gateway does with them (it bills per fully delivered run). It is
-   * NOT what this allowance does: `generations` below still counts failures, as it always has.
+   * "Not charged" is what the Gateway does with them (it bills per fully delivered run), and since 10 Dec 2026 the
+   * catalog allowance does the same: a run that failed is not counted (the owner's decision).
    */
   catalogs: number;
   colourVariants: number;
   colourFailed: number;
   colourCancelled: number;
   notCharged: number;
+  /** Runs that made only a saree's product photos: shown, never counted against the limit. */
+  productPhotos: number;
   monthlyLimit: number | null;
   remaining: number | null;
   /** True once usage is close enough that the merchant should be told before it bites. */
@@ -86,6 +88,14 @@ const SERVICE_NOUN: Record<TryOnService, string> = {
   CATALOG_TRYON: 'catalogue try-on generations',
   SHOPPER_TRYON: 'shopper try-ons'
 };
+
+/** The runs held to a shop's limit. One place, so the console, the shop and the refusal can never disagree. */
+export const countedOf = (service: TryOnService, completed: number, failed: number) => (service === 'CATALOG_TRYON' ? completed : completed + failed);
+
+/** What a new shop starts with, kept as a row of its own in the limits table: no shop can ever have this id. */
+const NEW_SHOPS = '*new-shops*';
+/** Until ScaleEzy changes it (the owner, 10 Dec 2026). */
+export const NEW_SHOP_DEFAULT = 50;
 
 export class TryOnUsageService {
   /** The shop's own day, so a day's usage matches the day the merchant experienced. */
@@ -160,8 +170,9 @@ export class TryOnUsageService {
   /**
    * This month's usage, and where it stands against the allowance.
    *
-   * Charged generations are `completed` plus `failed`: a failure still consumed GPU time, and
-   * a client retrying a broken run all day is exactly the case an allowance exists to catch.
+   * What is held to the allowance: for the catalog, the runs that finished -- the same ones the Gateway bills (10 Dec
+   * 2026, the owner: failed tries stop counting). A shop retrying a broken run all day is caught instead by the count of
+   * today's failures on the console's Photo limits page. A shopper's try-on keeps counting failures, as before.
    * Cancellations are not counted -- the merchant stopped it deliberately, usually within
    * seconds, and charging for that teaches them not to press stop.
    */
@@ -174,7 +185,7 @@ export class TryOnUsageService {
         where: { clientId, service, day: { startsWith: currentMonth } },
         select: {
           completed: true, failed: true, cancelled: true, viewsGenerated: true,
-          colourCompleted: true, colourFailed: true, colourCancelled: true
+          colourCompleted: true, colourFailed: true, colourCancelled: true, shotsCompleted: true
         }
       }),
       prisma.clientServiceLimit.findUnique({
@@ -191,7 +202,7 @@ export class TryOnUsageService {
     const colourFailed = rows.reduce((a, r) => a + r.colourFailed, 0);
     const colourCancelled = rows.reduce((a, r) => a + r.colourCancelled, 0);
 
-    const generations = completed + failed;
+    const generations = countedOf(service, completed, failed);
     const monthlyLimit = limitRow?.monthlyLimit ?? null;
     const remaining = monthlyLimit === null ? null : Math.max(monthlyLimit - generations, 0);
 
@@ -210,6 +221,7 @@ export class TryOnUsageService {
       colourFailed,
       colourCancelled,
       notCharged: failed + cancelled,
+      productPhotos: rows.reduce((a, r) => a + r.shotsCompleted, 0),
       monthlyLimit,
       remaining,
       approachingLimit:
@@ -262,6 +274,68 @@ export class TryOnUsageService {
       catalogs: Math.max(r.completed - r.colourCompleted, 0),
       colourVariants: r.colourCompleted
     }));
+  }
+
+  /** One run of product photos only. Never throws, like record(). */
+  async recordShots(clientId: string, outcome: { completed?: boolean; failed?: boolean }) {
+    if (!outcome.completed && !outcome.failed) return;
+    try {
+      const day = await this.dayKeyFor(clientId);
+      const done = outcome.completed ? 1 : 0, failed = outcome.failed ? 1 : 0;
+      await prisma.tryOnUsage.upsert({
+        where: { uq_tryon_usage_day: { clientId, service: 'CATALOG_TRYON', day } },
+        create: { clientId, service: 'CATALOG_TRYON', day, shotsCompleted: done, shotsFailed: failed },
+        update: { shotsCompleted: { increment: done }, shotsFailed: { increment: failed } }
+      });
+    } catch (error) {
+      console.error(`[TryOnUsage] could not count product photos for ${clientId}; the photos are unaffected`, error);
+    }
+  }
+
+  /** What a new shop starts with: a number, or null for no limit. */
+  async newShopDefault(): Promise<number | null> {
+    const row = await prisma.clientServiceLimit.findUnique({ where: { uq_client_service_limit: { clientId: NEW_SHOPS, service: 'CATALOG_TRYON' } }, select: { monthlyLimit: true } });
+    return row ? row.monthlyLimit : NEW_SHOP_DEFAULT;
+  }
+
+  /** Changes what NEW shops start with. No shop that exists is touched. */
+  async setNewShopDefault(monthlyLimit: number | null, updatedByAdmin: string) {
+    await this.setMonthlyLimit(NEW_SHOPS, monthlyLimit, updatedByAdmin);
+    return this.newShopDefault();
+  }
+
+  /** A shop just made gets the starting limit, written on the shop itself, so changing the default later never moves it. */
+  async startNewShop(clientId: string) {
+    const monthlyLimit = await this.newShopDefault();
+    if (monthlyLimit === null) return;
+    await prisma.clientServiceLimit.createMany({ data: [{ clientId, service: 'CATALOG_TRYON', monthlyLimit, updatedByAdmin: 'new shop' }], skipDuplicates: true });
+  }
+
+  /** Every shop's month on one page: used, limit, left, product photos, failures (and today's, to notice a stuck shop). */
+  async everyShop() {
+    const today = todayKey('Asia/Kolkata'), month = today.slice(0, 7);
+    const [tenants, settings, clients, rows, limits, newShops] = await Promise.all([
+      prisma.user.findMany({ distinct: ['clientId'], select: { clientId: true } }),
+      prisma.clientSettings.findMany({ select: { clientId: true, businessName: true } }),
+      prisma.platformClient.findMany({ select: { clientId: true, name: true } }),
+      prisma.tryOnUsage.findMany({ where: { service: 'CATALOG_TRYON', day: { startsWith: month } }, select: { clientId: true, day: true, completed: true, failed: true, shotsCompleted: true } }),
+      prisma.clientServiceLimit.findMany({ where: { service: 'CATALOG_TRYON' }, select: { clientId: true, monthlyLimit: true } }),
+      this.newShopDefault()
+    ]);
+    const limitOf = new Map(limits.map(l => [l.clientId, l.monthlyLimit]));
+    const nameOf = (id: string) => settings.find(s => s.clientId === id)?.businessName || clients.find(c => c.clientId === id)?.name || id;
+    const list = tenants.map(({ clientId }) => {
+      const name = nameOf(clientId);
+      const mine = rows.filter(r => r.clientId === clientId), sum = (f: (r: typeof rows[number]) => number) => mine.reduce((t, r) => t + f(r), 0);
+      const used = countedOf('CATALOG_TRYON', sum(r => r.completed), sum(r => r.failed)), limit = limitOf.get(clientId) ?? null;
+      return {
+        clientId, name, used, limit, left: limit === null ? null : Math.max(limit - used, 0),
+        productPhotos: sum(r => r.shotsCompleted), failed: sum(r => r.failed), failedToday: sum(r => (r.day === today ? r.failed : 0))
+      };
+    });
+    // The busiest first; a shop that has made nothing, by name.
+    list.sort((a, b) => b.used - a.used || a.name.localeCompare(b.name));
+    return { month, newShops, shops: list };
   }
 
   /** Sets or clears a client's monthly allowance. Null clears it. */

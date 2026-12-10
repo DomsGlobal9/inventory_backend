@@ -84,7 +84,7 @@ async function serviceLevel() {
   eq('failed is still every failure (1 + 1)', s.failed, 2);
   eq('cancelled is still every cancellation (1 + 1)', s.cancelled, 2);
   eq('views are still all views (4+4+3+4+4)', s.viewsGenerated, 19);
-  eq('generations against the allowance unchanged: completed + failed', s.generations, 7);
+  eq('held to the allowance: the finished runs only (10 Dec 2026)', s.generations, 5);
   eq('four-view catalogs = 5 - 2', (s as any).catalogs, 3);
   eq('colour variants = 2', (s as any).colourVariants, 2);
   eq('colour failed = 1, colour cancelled = 1', [(s as any).colourFailed, (s as any).colourCancelled], [1, 1]);

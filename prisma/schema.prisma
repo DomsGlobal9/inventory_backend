@@ -3425,6 +3425,11 @@ model TryOnUsage {
   colourFailed    Int @default(0) @map("colour_failed")
   colourCancelled Int @default(0) @map("colour_cancelled")
 
+  /// Runs that made ONLY a saree's product photos (no model): counted to be seen, never part of the numbers above and
+  /// never held to the shop's limit (10 Dec 2026).
+  shotsCompleted Int @default(0) @map("shots_completed")
+  shotsFailed    Int @default(0) @map("shots_failed")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 

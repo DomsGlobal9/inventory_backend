@@ -9,6 +9,7 @@ import { forgetIdentity, forgetClientIdentities } from '../lib/identityCache';
 import { AuthService } from './auth.service';
 import { seedRolesForClient } from './rbac-seed.service';
 import { seedCatalogDefaultsForClient } from './catalog-seed.service';
+import { tryOnUsageService } from './tryon';
 import { supportTicketService } from './support-ticket.service';
 import { buildUnifiedAuditFeed } from './audit-feed.service';
 import { encryptCredential, decryptCredential } from '../lib/credentialEncryption';
@@ -357,6 +358,8 @@ export class PlatformAdminService {
 
     const roleIds = await seedRolesForClient(clientId);
     await seedCatalogDefaultsForClient(clientId);
+    // Its monthly photo limit (Console, Photo limits). A shop is never refused because this could not be written.
+    await tryOnUsageService.startNewShop(clientId).catch(e => console.error(`[onboard] the starting photo limit of ${clientId} was not set:`, e?.message ?? e));
 
     // Every stock movement requires a locationId, and a freshly onboarded client had NO
     // locations at all -- so their very first product silently lost its opening stock:
@@ -549,7 +552,16 @@ export class PlatformAdminService {
 
     // A connected boutique loses its items too: say so before anyone confirms.
     const boutiqueLink = await prisma.boutiqueLink.findFirst({ where: { clientId, unlinkedAt: null }, select: { tenant: true } });
-    return { clientId, users, products, variants, orders, payments, purchaseOrders, locations, suppliers, transactions, offers, offerUses, shopifyOrdersWaiting, boutiqueAccount: boutiqueLink?.tenant ?? null };
+    // Signs that somebody works here today (the owner, 10 Dec 2026: "warn before deleting"), and who else is told.
+    const [settings, lastOrder, lastSeen, shop, doors] = await Promise.all([
+      prisma.clientSettings.findUnique({ where: { clientId }, select: { businessName: true } }),
+      prisma.salesOrder.findFirst({ where: { clientId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
+      prisma.user.aggregate({ where: { clientId }, _max: { lastLoginAt: true, lastActiveAt: true } }),
+      prisma.onlineShop.findUnique({ where: { clientId }, select: { isLive: true } }),
+      import('./client-modules').then(async cm => (await cm.doorsKnowing(clientId)).map(m => cm.LABEL[m]))
+    ]);
+    const seen = [lastSeen._max.lastLoginAt, lastSeen._max.lastActiveAt].filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+    return { shopName: settings?.businessName?.trim() || null, lastOrderAt: lastOrder?.createdAt ?? null, lastSeenAt: seen, shopIsLive: shop?.isLive === true, alsoSwitchedOff: doors, clientId, users, products, variants, orders, payments, purchaseOrders, locations, suppliers, transactions, offers, offerUses, shopifyOrdersWaiting, boutiqueAccount: boutiqueLink?.tenant ?? null };
   }
 
   /**
@@ -571,7 +583,7 @@ export class PlatformAdminService {
    * The delete order is children before parents. Getting it wrong produces a foreign-key error
    * and a rollback, which is the correct failure -- noisy and harmless, never partial.
    */
-  async deleteClientCompletely(clientId: string, confirmation: string) {
+  async deleteClientCompletely(clientId: string, confirmation: string, by: { userId: string; name?: string | null } | null = null) {
     // Belt and braces with the route's own check. This function erases a tenant; it should be
     // impossible to call it by accident from anywhere, including a future caller of our own.
     if (confirmation !== clientId) {
@@ -615,6 +627,8 @@ export class PlatformAdminService {
       throw Object.assign(new Error('No such client, or it has already been deleted'), { statusCode: 404 });
     }
     const boutiqueWas = await prisma.boutiqueLink.findUnique({ where: { clientId } });
+    // What CRM and POS will be told, read while there is still something to read.
+    const goodbyes = await (await import('./client-modules')).goodbyeRows(clientId, by);
 
     // Read before deleting: once the rows are gone so are the storage paths, and the images
     // would sit in Supabase forever with nothing pointing at them.
@@ -836,10 +850,16 @@ export class PlatformAdminService {
           `Deletion is incomplete -- rolled back, nothing was removed. Rows remain in: ${detail}.`
         );
       }
+
+      // With the delete or not at all: a shop erased here is never left switched on in CRM or POS.
+      if (goodbyes.length) await tx.moduleConnect.createMany({ data: goodbyes });
     }, {
       maxWait: 20_000,
       timeout: 120_000
     });
+
+    // Said now; if CRM or POS is away it is said again until they answer.
+    if (goodbyes.length) (await import('./client-modules/connect')).kick(clientId, { by });
 
     // The boutique account stays known as disconnected: the boutique app is told "contact ScaleEzy" instead of
     // quietly getting a new, empty shop. ScaleEzy can enable it again for any client.

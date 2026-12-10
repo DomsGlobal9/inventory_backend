@@ -479,7 +479,7 @@ export const deleteClient = async (req: Request, res: Response) => {
     // record of who asked for it and when.
     console.warn(`[DeleteClient] ${admin?.email ?? 'unknown admin'} is erasing client "${clientId}"`);
 
-    const result = await platformAdminService.deleteClientCompletely(clientId, confirmation);
+    const result = await platformAdminService.deleteClientCompletely(clientId, confirmation, { userId: String(admin?.id ?? 'console'), name: `${admin?.name ?? admin?.email ?? 'ScaleEzy'} (ScaleEzy Console)` });
     console.warn(`[DeleteClient] "${clientId}" erased by ${admin?.email ?? 'unknown admin'}`);
 
     res.json({ success: true, data: result });

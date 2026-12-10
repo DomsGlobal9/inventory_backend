@@ -462,11 +462,13 @@ export async function disableForClient(clientId: string) {
 
 /** Is this id used by anything at all: a login, a shop's settings, a store, a product or a boutique link? */
 export async function clientIdInUse(clientId: string, db: Db | typeof prisma = prisma) {
-  const [links, users, settings, stores, products] = await Promise.all([
+  const [links, users, settings, stores, products, told] = await Promise.all([
     db.boutiqueLink.count({ where: { clientId } }), db.user.count({ where: { clientId } }), db.clientSettings.count({ where: { clientId } }),
-    db.stockLocation.count({ where: { clientId } }), db.product.count({ where: { clientId } })
+    db.stockLocation.count({ where: { clientId } }), db.product.count({ where: { clientId } }),
+    // A deleted shop's id: CRM and POS still know it by that id, so a new shop never gets it.
+    db.moduleConnect.count({ where: { clientId } })
   ]);
-  return links + users + settings + stores + products > 0;
+  return links + users + settings + stores + products + told > 0;
 }
 
 /** Kept for onboarding's older call: the same as enabling from the Console. */

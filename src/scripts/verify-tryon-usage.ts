@@ -21,8 +21,8 @@ const check = (n: string, ok: boolean, d?: string) => {
   check('cancellations are counted separately', s.cancelled === 1, String(s.cancelled));
   // 3 + 4, not 2 x 4. A partial run is recorded as what it produced.
   check('views are what was produced, not four times the runs', s.viewsGenerated === 7, String(s.viewsGenerated));
-  // completed + failed. A cancellation is the merchant stopping deliberately.
-  check('billable generations exclude cancellations', s.generations === 3, String(s.generations));
+  // Only what finished (10 Dec 2026, the owner: failed tries stop counting), the same as the Gateway's bill.
+  check('only finished runs are held to the allowance', s.generations === 2, String(s.generations));
 
   console.log('\nNO LIMIT MEANS NO LIMIT');
   check('an unlimited client has no ceiling', s.monthlyLimit === null && s.remaining === null);
@@ -31,6 +31,7 @@ const check = (n: string, ok: boolean, d?: string) => {
   check('so a generation is allowed', true);
 
   console.log('\nA LIMIT WARNS BEFORE IT BITES');
+  await tryOnUsageService.record(c, { started: true, completed: true, viewsGenerated: 3 });
   await tryOnUsageService.setMonthlyLimit(c, 4, 'suite@scaleezy.com');
   const warned = await tryOnUsageService.summary(c);
   check('3 of 4 is flagged as approaching', warned.approachingLimit === true, `${warned.generations}/${warned.monthlyLimit}`);

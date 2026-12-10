@@ -20,8 +20,9 @@ class Away extends Error {}
 class Refused extends Error { constructor(public status: number, message: string) { super(message); } }
 
 /** Send one module the picture. Throws Away (try later) or Refused (the module said no, in its words). */
-async function send(clientId: string, module: string, action: string, hint: Hint) {
-  const picture = await pictureOf(clientId, hint);
+async function send(clientId: string, module: string, action: string, hint: Hint, goodbye: any = null) {
+  // A deleted client has nothing left to read: its goodbye was written down before it went (index.ts goodbyeRows).
+  const picture = goodbye ? { ...goodbye, at: new Date().toISOString() } : await pictureOf(clientId, hint);
   const by = hint.by ?? null;
   if (module === 'crm') {
     const { callCrm, CrmUnavailable, CrmRefused } = await import('../crm-identity/client');
@@ -74,7 +75,7 @@ export async function runOnce(opts: { onlyClient?: string } = {}) {
       // Written only if the row is still the version we sent (a newer change made meanwhile is sent next).
       const finish = (data: Record<string, unknown>) => prisma.moduleConnect.updateMany({ where: { clientId: row.clientId, module: row.module, version: row.version }, data: { ...data, attempts, lockedAt: null } as any });
       try {
-        const answer = await send(row.clientId, row.module, row.action, hint);
+        const answer = await send(row.clientId, row.module, row.action, hint, (row.answer as any)?.goodbye ?? null);
         await finish({ status: 'DONE', doneAt: new Date(), lastError: null, answer: (answer ?? {}) as any });
         sent++;
       } catch (e: any) {

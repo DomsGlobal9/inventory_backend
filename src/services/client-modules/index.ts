@@ -198,6 +198,30 @@ export async function boutiqueLinkChanged(clientId: string, by: By) {
   return { version, told };
 }
 
+/** The modules with a door that know this client: switched on, or told about it before and not yet told it is off. */
+export async function doorsKnowing(clientId: string): Promise<Module[]> {
+  const [rows, told] = await Promise.all([
+    prisma.clientModule.findMany({ where: { clientId }, select: { module: true, on: true } }),
+    prisma.moduleConnect.findMany({ where: { clientId }, select: { module: true, action: true, status: true } })
+  ]);
+  return DOORS.filter(m => rows.some(r => r.module === m && r.on) || told.some(t => t.module === m && !(t.action === 'disconnect' && t.status === 'DONE')));
+}
+
+/**
+ * The goodbye of a client being deleted (10 Dec 2026, found by CRM: a deleted shop stayed switched on in CRM and POS).
+ * Nothing of the client is left to build the message from once it is gone, so the whole message is written on the row,
+ * in the same transaction as the delete: it is sent, and retried, like any other (./connect.ts). No owner, no stores:
+ * the person's details go with the client. The row stays afterwards, so the id is never given to another shop.
+ */
+export async function goodbyeRows(clientId: string, by: By) {
+  const told = await doorsKnowing(clientId);
+  if (!told.length) return [];
+  const [picture, before] = await Promise.all([pictureOf(clientId, { by, source: 'console' }), prisma.moduleConnect.findMany({ where: { clientId }, select: { version: true } })]);
+  const version = Math.max(picture.version, ...before.map(b => b.version)) + 1;
+  const goodbye = { ...picture, version, owner: null, stores: [], modules: [], boutiqueTenant: null, changed: { on: [], off: picture.modules }, off: [...MODULES] };
+  return told.map(module => ({ clientId, module: module as string, action: 'disconnect', version, status: 'PENDING', answer: { goodbye } as any }));
+}
+
 /** The Boutique app account (CRM-B tenant) linked to this client now, or null: never linked, or unlinked. */
 export async function boutiqueTenantOf(clientId: string): Promise<string | null> {
   const l = await prisma.boutiqueLink.findUnique({ where: { clientId }, select: { tenant: true, unlinkedAt: true } });

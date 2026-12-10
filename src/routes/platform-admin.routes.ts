@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { verifyPlatformAdmin } from '../middleware/platform-admin.middleware';
 import { links, LinkRuleError } from '../services/links';
 import * as platformWhatsApp from '../services/whatsapp/platform';
-import { listTryOnFailures } from '../services/tryon';
+import { listTryOnFailures, tryOnUsageService } from '../services/tryon';
 import { WhatsAppServiceError } from '../services/whatsapp/client';
 import {
   login,
@@ -242,6 +242,20 @@ consoleRouter.delete('/clients/:clientId/service-keys', revokeClientServiceKey);
 // Usage against allowance, and setting that allowance.
 consoleRouter.get('/clients/:clientId/tryon-usage', getClientTryOnUsage);
 consoleRouter.patch('/clients/:clientId/tryon-limit', setClientTryOnLimit);
+// Every shop's photo limit on one page, and what a new shop starts with (10 Dec 2026).
+consoleRouter.get('/photo-limits', async (_req, res, next) => {
+  try {
+    res.json({ success: true, data: await tryOnUsageService.everyShop() });
+  } catch (e) { next(e); }
+});
+consoleRouter.patch('/photo-limits/new-shops', async (req, res) => {
+  try {
+    const raw = req.body?.monthlyLimit, limit = raw === null || raw === '' ? null : Number(raw);
+    if (raw === undefined) return res.status(400).json({ success: false, message: 'Say how many photo sets a month, or no limit.' });
+    res.locals.auditTargetLabel = `new shops start with: ${limit === null ? 'no limit' : limit}`;
+    res.json({ success: true, data: { newShops: await tryOnUsageService.setNewShopDefault(limit, (req as any).platformAdmin?.email ?? 'unknown admin') } });
+  } catch (e: any) { res.status(e?.statusCode ?? 500).json({ success: false, message: e?.statusCode ? e.message : 'That could not be saved just now. Please try again.' }); }
+});
 consoleRouter.post('/sessions/:sessionId/end', endAssumedSession);
 // Managing who can reach this console at all.
 consoleRouter.get('/platform-admins', listPlatformAdmins);

@@ -513,7 +513,10 @@ export class PhotoJobRunner {
     // Product photos only are not charged by the studio (catalog c1650d0, 26 Nov 2026): they take nothing from the
     // shop's allowance and are not counted as generations. Everything else is, as before.
     const shotsOnly = job.kind === 'SHOTS';
-    const usage = shotsOnly ? { record: (_c: string, _o: unknown) => Promise.resolve() } as unknown as typeof tryOnUsageService : tryOnUsageService;
+    // Counted apart, to be seen: never against the shop's limit (10 Dec 2026).
+    const usage = shotsOnly
+      ? { record: (c: string, o: { completed?: boolean; failed?: boolean }) => tryOnUsageService.recordShots(c, o) } as unknown as typeof tryOnUsageService
+      : tryOnUsageService;
 
     // Checked before anything is started, so a shop out of allowance is told rather than charged.
     try {

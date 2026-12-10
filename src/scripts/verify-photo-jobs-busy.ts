@@ -100,6 +100,7 @@ async function main() {
     check('a photo the studio cannot open: ended, says choose another photo (a person must act)', r.status === 'FAILED' && /could not be opened/.test(r.message ?? ''), r);
 
     console.log('\nB2. ASKING FOR PHOTOS WHEN A LIMIT IS ALREADY REACHED (Swathy, 30 Nov: no job was made, nothing could start)');
+    await prisma.clientServiceLimit.deleteMany({ where: { clientId: C } }); // a new shop starts with one (10 Dec 2026)
     await prisma.clientServiceLimit.create({ data: { clientId: C, service: 'CATALOG_TRYON', monthlyLimit: 0, updatedByAdmin: 'verify-photo-jobs-busy' } as any });
     await prisma.product.update({ where: { id: v.productId }, data: { dressType: 'Saree' } as any });
     await prisma.productVariant.update({ where: { id: v.id }, data: { colorName: 'Salmon' } });

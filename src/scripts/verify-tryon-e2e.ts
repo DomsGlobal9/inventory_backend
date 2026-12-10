@@ -250,7 +250,7 @@ async function main() {
       `${beforeBreak.completed} -> ${afterBreak.completed}`);
     // A shop whose key is wrong must not read as "no usage" -- that looks identical to a shop
     // that simply has not used it, and hides a broken integration.
-    check('a broken integration shows as usage, not as silence', afterBreak.generations > beforeBreak.generations);
+    check('a broken integration shows as a failure, not as silence, and uses no allowance', afterBreak.failed > beforeBreak.failed && afterBreak.generations === beforeBreak.generations);
     gateway.setMode('ok');
 
     // ─── LAST MONTH IS NOT THIS MONTH ───────────────────────────────────────
