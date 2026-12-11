@@ -79,7 +79,7 @@ async function main() {
   const pdf = async (id: string, what: string) => { const r = await call('GET', `/shipping/parcels/${id}/${what}`, undefined, 'WAREHOUSE', true); return { status: r.status, isPdf: Buffer.from(r.data).subarray(0, 4).toString() === '%PDF', text: Buffer.from(r.data).toString().slice(0, 300) }; };
 
   try {
-    await fake('set', { deaf: false, down: false, refuse: false, it_rate: '42.00', sr_rate: '50.00' });
+    await fake('set', { deaf: false, down: false, refuse: false, it_rate: '49.56', sr_rate: '50.00' });
     console.log('1. SWITCHED ON, AND THE SHOP\'S BOXES');
     let r = await con('PUT', '/modules', { modules: { logistics: true } }); check('switched on from the Console', r.status === 200, r);
     await direct('PUT', `/inventory/shops/${C}/pickups/${shop.locationId}`, { name: 'Main', postcode: '500001', shiprocket_location: 'Primary', ithink_warehouse_id: 94 });
@@ -137,7 +137,7 @@ async function main() {
     r = await act(g.id, 'failed-delivery', { action: 'return', why: 'Does not want it' }); check('bring it back, with the reason', r.status === 200 && r.data.timeline.some((t: any) => /Does not want it/.test(t.note ?? '')), r);
 
     console.log('6. MORE WEIGHT THAN WAS PACKED');
-    const b1 = (await wallet()).balance, charge = (kg: string) => ({ cost_paise: 2000, packed_kg: '0.7', charged_kg: kg, proof_url: 'https://proof.test/1.jpg', by: 'Asha' });
+    const b1 = (await wallet()).balance, charge = (kg: string) => ({ cost_paise: 2360, packed_kg: '0.7', charged_kg: kg, proof_url: 'https://proof.test/1.jpg', by: 'Asha' });
     await staff('POST', `/parcel/${a.id}/weight-charge`, charge('1.5')); await staff('POST', `/parcel/${s.id}/weight-charge`, charge('1.2'));
     r = await call('GET', '/wallet/weight-charges'); const wa = r.data.find((x: any) => x.order?.number === a.o.number), ws = r.data.find((x: any) => x.order?.number === s.o.number);
     check('both shown: the order, the kilos, the photo, and 3 days to say no', wa?.packedKg === '0.7' && wa.chargedKg === '1.5' && /^https/.test(wa.proofUrl) && wa.canDispute && !!ws, r.data);
@@ -186,6 +186,6 @@ async function main() {
     r = await req(`token=${other.tokens.SUPER_ADMIN}`, 'GET', `/logistics/parcels?orderIds=${a.o.id}`); check('another shop asking for our order\'s parcels gets none', r.status === 200 && r.data.length === 0, r);
 
     const missed = ROUTES.filter(x => !worked.has(x)); check(`EVERY ONE OF THE ${ROUTES.length} APIs WAS CALLED AND WORKED`, !missed.length, missed);
-  } finally { await fake('set', { deaf: false, down: false, refuse: false, it_rate: '42.00', sr_rate: '50.00' }); await shop.remove().catch(() => undefined); await other.remove().catch(() => undefined); }
+  } finally { await fake('set', { deaf: false, down: false, refuse: false, it_rate: '49.56', sr_rate: '50.00' }); await shop.remove().catch(() => undefined); await other.remove().catch(() => undefined); }
 }
 main().catch(e => { bad++; console.error('  FAIL the test stopped ::', e?.stack ?? e); }).finally(async () => { console.log(`\n${good} passed, ${bad} failed`); await prisma.$disconnect(); process.exit(bad ? 1 : 0); });

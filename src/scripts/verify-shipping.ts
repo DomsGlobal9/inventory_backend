@@ -72,7 +72,7 @@ async function main() {
   const noNames = (what: string, v: unknown) => check(`no courier partner is named: ${what}`, !/shiprocket|ithink|razorpay_key|api-key/i.test(JSON.stringify(v)), v);
 
   try {
-    await fake('set', { deaf: false, down: false, refuse: false, it_rate: '42.00', sr_rate: '50.00' });
+    await fake('set', { deaf: false, down: false, refuse: false, it_rate: '49.56', sr_rate: '50.00' });
     console.log('A. ONE SWITCH, BOTH SIDES');
     let r = await con('GET', '/logistics'); check('before: off, and it says so', r.status === 200 && r.data.on === false && r.data.configured === true, r);
     check('the shop has no shipping screens yet', (await call('GET', '')).data.screens === false);
@@ -116,7 +116,7 @@ async function main() {
     { const now = (await call('GET', '/shipping/parcels?tab=to_book', undefined, 'WAREHOUSE')).data; check('it is on the Logistics page at once, even while it is still on its way there', now.parcels.filter((p: any) => p.id === id1).length === 1 && now.total === now.parcels.length, now); }
     r = await reaches(id1, 'WAITING_FOR_COURIER'); check('it lands in Logistics by itself and waits: nothing booked, no courier, no charge', r.data.state === 'WAITING_FOR_COURIER' && !r.data.awb && r.data.can.can_book && r.data.can.can_cancel && r.data.price === null && await money() === '0/0', r.data);
     check('it is under "To book"', (await call('GET', '/shipping/parcels?tab=to_book')).data.parcels.some((p: any) => p.id === id1) && (await call('GET', '/shipping/summary')).data.tabs.to_book === 1);
-    r = await prices(id1); const opts = r.data.options; check('every courier with its price, cheapest first: (42 + 10) + 18% GST = ₹61.36', r.status === 200 && opts[0].price === 6136 && opts[0].cheapest && opts.length >= 5 && opts.every((o: any, i: number) => !i || o.price >= opts[i - 1].price), opts);
+    r = await prices(id1); const opts = r.data.options; check('every courier with its price, cheapest first: 49.56 with GST in it + 10 + 18% of 10 = ₹61.36', r.status === 200 && opts[0].price === 6136 && opts[0].cheapest && opts.length >= 5 && opts.every((o: any, i: number) => !i || o.price >= opts[i - 1].price), opts);
     check('each courier once, names tidy, one fastest', new Set(opts.map((o: any) => o.courier.toLowerCase())).size === opts.length && !opts.some((o: any) => /_|\d\s*kg/i.test(o.courier)) && opts.filter((o: any) => o.fastest).length === 1 && opts.find((o: any) => o.fastest).days === Math.min(...opts.map((o: any) => o.days)), opts); noNames('the prices', r.data);
     check('the wallet is empty: every price says how much is missing', opts.every((o: any) => !o.enough && o.shortBy === o.price), opts);
     r = await req(`token=${other.tokens.SUPER_ADMIN}`, 'GET', `/logistics/shipping/parcels/${id1}/prices`); check('another shop gets no prices of ours', [404, 409].includes(r.status), r);
@@ -143,16 +143,17 @@ async function main() {
 
     console.log('E. PACKED AND BOOKED');
     r = await prices(id1); const list1 = r.data.options; check('with money in: every one can be booked', list1.every((o: any) => o.enough && o.shortBy === 0), list1);
-    const pick = list1.find((o: any) => o.courier === 'Blue Dart') ?? list1[1], shownPrice = pick.price; await fake('set', { it_rate: '47.00', sr_rate: '55.00' });   // dearer a moment later
+    const pick = list1.find((o: any) => o.courier === 'Blue Dart') ?? list1[1], shownPrice = pick.price; await fake('set', { it_rate: '55.00', sr_rate: '62.00' });   // dearer a moment later
     r = await book(id1, 'nonsense'); check('a price that does not exist: refused in words, nothing kept', r.status === 409 && /expired/i.test(r.message ?? '') && await money() === '150000/0', r);
     r = await book(id1, ''); check('no courier picked: refused in words', r.status === 400 && /select a courier/i.test(r.message ?? ''), r);
+    const standing = async () => (await axios.get(`${LOG}/__fake/standing`)).data.standing.length as number, standing0 = await standing();
     const twice = await Promise.all([book(id1, pick.priceId), book(id1, pick.priceId), book(id1, pick.priceId)]); check('Book pressed three times at once: never an error page', twice.every(x => x.status === 200 || x.status === 409), twice.map(x => [x.status, x.message]));
     r = await reaches(id1, 'BOOKED'); check('booked with the courier picked, not the cheapest', r.data.state === 'BOOKED' && !!r.data.awb && r.data.courier === pick.courier, [pick, r.data]);
     check('charged once, at the price shown, not the dearer one', r.data.price === shownPrice && await money() === `${150000 - shownPrice}/0`, [r.data.price, await money()]);
-    check('only one courier is standing', (await (await axios.get(`${LOG}/__fake/standing`)).data).standing.length === 1, (await axios.get(`${LOG}/__fake/standing`)).data);
+    check('only one courier is standing for it', (await standing()) - standing0 === 1, [standing0, await standing()]);
     { const again = await prices(id1); check('booked already: no more prices, in words', again.status === 409 && /already booked/i.test(again.message ?? ''), again); }
     check('the order and the customer are with it', r.data.order.number === first.number && !!r.data.order.id, r.data.order);
-    await fake('set', { it_rate: '42.00', sr_rate: '50.00' });
+    await fake('set', { it_rate: '49.56', sr_rate: '50.00' });
     const list = await call('GET', '/shipping/parcels?tab=to_hand_over'); check('it is under "To hand over"', list.data.parcels.some((p: any) => p.id === id1) && (await call('GET', '/shipping/summary')).data.tabs.to_hand_over === 1, list);
     check('found by order number', (await call('GET', `/shipping/parcels?q=${first.number}`)).data.parcels.some((p: any) => p.id === id1));
     const lab = await axios.get(`${API}/logistics/shipping/parcels/${id1}/label`, { headers: { Cookie: `token=${shop.tokens.WAREHOUSE}` }, responseType: 'arraybuffer', validateStatus: () => true });
@@ -240,7 +241,7 @@ async function main() {
     await fake('set', { deaf: false });
     r = await con2('PUT', '/modules', { modules: { logistics: true } }); check('a second client on', r.status === 200, r);
     r = await con2('PUT', '/modules', { modules: { logistics: false } }); check('...and off, both sides', r.status === 200 && JSON.stringify((await direct('GET', '/inventory/shops')).data.find((s: any) => s.client_id === c2)).includes('false') && (await req(`token=${other.tokens.SUPER_ADMIN}`, 'GET', '/logistics')).data.on === false, r);
-  } finally { await fake('set', { deaf: false, down: false, refuse: false, it_rate: '42.00', sr_rate: '50.00' }); await shop.remove().catch(() => undefined); await other.remove().catch(() => undefined); }
+  } finally { await fake('set', { deaf: false, down: false, refuse: false, it_rate: '49.56', sr_rate: '50.00' }); await shop.remove().catch(() => undefined); await other.remove().catch(() => undefined); }
 }
 main().catch(e => { bad++; console.error('  FAIL the test stopped ::', e?.stack ?? e); }).finally(async () => {
   console.log(`\n${good} passed, ${bad} failed`); await prisma.$disconnect(); process.exit(bad ? 1 : 0);
