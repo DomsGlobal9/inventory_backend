@@ -88,11 +88,16 @@ async function main() {
     check('Delhivery Surface at Rs 73.80, not Rs 80.24', byHand(62, true) === 7380 && byHand(58, false) === 8024 && named(o, 'Delhivery Surface')?.price === 7380, inLogistics.map(x => [x.courier_name, x.price_paise]));
     check('Logistics\' own order is by what the shop pays', inLogistics.every((x, i) => !i || x.price_paise >= inLogistics[i - 1].price_paise) && inLogistics[0].cheapest, inLogistics.map(x => [x.courier_name, x.price_paise, x.cheapest]));
 
+    // Exactly the same name at both: iThink asks 62 + 11 = 73 with GST in it (84.80 to the shop), Shiprocket 54 + 12 = 66 without (89.68).
+    await fake('set', { twin: 12 }); const both = (await raw(id)).filter(x => /^ekart surface$/i.test(x.courier_name)); check('one name at both partners: once, at Rs 84.80 and not Rs 89.68', byHand(73, true) === 8480 && byHand(66, false) === 8968 && both.length === 1 && both[0].price_paise === 8480, both);
+    await fake('set', { twin: 4 }); const turned = (await raw(id)).filter(x => /^ekart surface$/i.test(x.courier_name)); check('...and the one of the other partner when that is lower (58 without GST: Rs 80.24)', byHand(58, false) === 8024 && turned.length === 1 && turned[0].price_paise === 8024, turned);
+    const tb = await balance(), chosen = (await prices(id)).find(x => /^ekart surface$/i.test(x.courier)), tp = await book(id, chosen); check('...booked: that one, at that price', tp.courier === 'Ekart Surface' && tb - await balance() === 8024, [tp.courier, tb - await balance()]); await fake('set', { twin: 500 });
+
     console.log('5. COMES BACK, AND MORE WEIGHT');
     await fake('set', { it_rate: '100.00', sr_rate: '400.00' }); const back = await send(); o = await prices(back); const bb = await balance(), pb = await book(back, named(o, 'Delhivery Surface'));
     const w = await staff('POST', `/parcel/${back}/weight-charge`, { cost_paise: 2360, packed_kg: '0.7', charged_kg: '2', proof_url: 'https://proof.test/1.jpg', by: 'Asha' }); check('extra weight billed at Rs 23.60 with GST in it: the shop pays Rs 23.60', w.status === 201 && w.data.amount_paise === 2360, w.data);
     for (const words of ['In Transit', 'RTO Initiated', 'RTO Delivered']) { await fake('status', { awb: pb.awb, words }); await fake('track'); } await until(() => parcel(back), p => p.status === 'RTO_DELIVERED');
     const paid = bb - await balance(); check('sent 111.80 + weight 23.60 + return 100.00 = Rs 235.40 in all', paid === 11180 + 2360 + 10000, paid);
-  } finally { await fake('set', { it_rate: '49.56', sr_rate: '50.00', refuse: false, deaf: false }); await shop.remove().catch(() => undefined); }
+  } finally { await fake('set', { it_rate: '49.56', sr_rate: '50.00', refuse: false, deaf: false, twin: 500 }); await shop.remove().catch(() => undefined); }
 }
 main().catch(e => { bad++; console.error('  FAIL the test stopped ::', e?.stack ?? e); }).finally(async () => { console.log(`\n${good} passed, ${bad} failed`); await prisma.$disconnect(); process.exit(bad ? 1 : 0); });
