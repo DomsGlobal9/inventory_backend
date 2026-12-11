@@ -17,6 +17,8 @@ export type RoleTemplate = {
   description: string;
   /** Only what was deliberately chosen -- implied keys are added by the server. */
   permissions: string[];
+  /** Offered only to a shop that has this module switched on. */
+  module?: 'logistics';
 };
 
 export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
@@ -43,6 +45,16 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     ]
   },
   {
+    key: 'logistics',
+    name: 'Logistics',
+    description: 'Picks and packs orders, books couriers and follows every parcel. Sees the shipping wallet, not your sales figures.',
+    module: 'logistics',
+    permissions: [
+      'sales_order:view', 'shelf:putaway', 'dispatch:create', 'shipping:wallet_view',
+      'return:create', 'return:receive', 'product:view'
+    ]
+  },
+  {
     key: 'buyer',
     name: 'Buyer',
     description: 'Orders from suppliers and decides what things cost. Sees the money.',
@@ -61,7 +73,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     permissions: [
       'sales_order:create', 'sales_order:update', 'sales_order:confirm', 'sales_order:cancel',
       'sales_order:counter_sale',
-      'dispatch:create', 'customer:create', 'customer:update',
+      'dispatch:create', 'shipping:wallet_recharge', 'customer:create', 'customer:update',
       'return:create', 'return:receive', 'return:inspect', 'return:complete',
       'inventory:receive', 'inventory:adjust', 'inventory:transfer',
       'product:create', 'product:update',
@@ -77,7 +89,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     name: 'Accounts',
     description: 'Reads the numbers. Cannot move stock or change prices.',
     permissions: [
-      'report:financial', 'dashboard:view',
+      'report:financial', 'dashboard:view', 'shipping:wallet_view',
       'sales_order:view', 'purchase_order:view', 'supplier:view', 'customer:view', 'inventory:view'
     ]
   },

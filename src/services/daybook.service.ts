@@ -285,7 +285,7 @@ export class DayBookService {
         where: movementWhere,
         select: {
           quantity: true, unitCost: true, reason: true, locationId: true,
-          sku: true, productTitle: true, variantId: true, createdBy: true, createdAt: true,
+          sku: true, productTitle: true, variantId: true, createdBy: true, createdAt: true, referenceType: true, referenceId: true,
           // How it is counted (piece, cm, gram), for the split -- read here, not in a query of its own.
           variant: { select: { product: { select: { soldBy: true } } } }
         }
@@ -313,6 +313,8 @@ export class DayBookService {
           salesOrder: {
             select: { orderNumber: true, status: true, customer: { select: { name: true } } }
           },
+          // CANCELLED: a parcel packed and then unpacked before it went (logistics/unpack). Never a sale.
+          status: true,
           // Priced per line rather than from the order total. One order can be dispatched in
           // several parts, so charging the whole order total against each dispatch would count
           // the same revenue twice -- and a part-shipment would be reported as a full sale.
@@ -355,11 +357,19 @@ export class DayBookService {
       }
     }
 
+    // Packed, then unpacked before any courier took it: out and back in, on whichever days those were. It balances the
+    // count, and it is neither a sale nor a customer's return.
+    const sentIds = [...new Set(movements.filter(m => m.reason === InventoryReason.SALE && m.referenceType === 'DISPATCH' && m.referenceId).map(m => m.referenceId as string))];
+    const unpacked = new Set(sentIds.length
+      ? (await prisma.dispatch.findMany({ where: { clientId, id: { in: sentIds }, status: 'CANCELLED' }, select: { id: true } })).map(d => d.id) : []);
+    const neverWent = (m: { referenceType: string | null; referenceId: string | null }) => m.referenceType === 'UNPACK' || (!!m.referenceId && unpacked.has(m.referenceId));
+
     for (const m of movements) {
+      const back = neverWent(m);
       const units = m.quantity;
       const value = Math.abs(units) * Number(m.unitCost || 0);
 
-      if (m.reason === InventoryReason.SALE && units < 0 && !(Number(m.unitCost || 0) > 0)) {
+      if (!back && m.reason === InventoryReason.SALE && units < 0 && !(Number(m.unitCost || 0) > 0)) {
         unitsSoldWithoutCost += Math.abs(units);
       }
 
@@ -385,15 +395,15 @@ export class DayBookService {
       const dayRow = perDay.get(localDayKey(m.createdAt, timezone));
       if (dayRow) {
         if (units > 0) dayRow.unitsIn += units; else dayRow.unitsOut += Math.abs(units);
-        if (m.reason === InventoryReason.SALE && units < 0) dayRow.costOfGoods += value;
-        if (m.reason === InventoryReason.CUSTOMER_RETURN && units > 0) dayRow.returnedCost += value;
+        if (!back && m.reason === InventoryReason.SALE && units < 0) dayRow.costOfGoods += value;
+        if (!back && m.reason === InventoryReason.CUSTOMER_RETURN && units > 0) dayRow.returnedCost += value;
       }
 
       const bucket = units > 0 ? inbound : outbound;
-      const key = m.reason;
+      const key: string = back ? 'UNPACKED' : m.reason;
       const lineLabel = m.reason === InventoryReason.TRANSFER
         ? (units > 0 ? 'Moved in from another location' : 'Moved out to another location')
-        : label(key);
+        : back ? (units > 0 ? 'Unpacked, put back' : 'Packed, then unpacked') : label(key);
       const line = bucket.get(key) || { reason: key, label: lineLabel, units: 0, value: 0, split: noSplit() };
       line.units += Math.abs(units);
       addTo(line.split!, soldByOf.get(m.variantId ?? ''), Math.abs(units));
@@ -458,7 +468,7 @@ export class DayBookService {
     // ─── SALES, MEASURED AT DISPATCH ──────────────────────────────────────────
     const soldLine = outLines.find(l => l.reason === InventoryReason.SALE);
 
-    const countable = dispatches.filter(d => d.salesOrder?.status !== SalesOrderStatus.CANCELLED);
+    const countable = dispatches.filter(d => d.salesOrder?.status !== SalesOrderStatus.CANCELLED && d.status !== 'CANCELLED');
 
     const dispatchedSplit = noSplit();
     for (const d of countable) for (const i of d.items) addTo(dispatchedSplit, soldByOf.get(i.salesOrderItem?.variantId ?? ''), i.quantity || 0);

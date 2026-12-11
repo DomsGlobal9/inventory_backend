@@ -107,6 +107,12 @@ export async function setModules(clientId: string, change: Change) {
   if (turnedOff.includes('logistics')) {
     const logistics = await import('../logistics/parcels');
     await logistics.switchLogistics(clientId, false, { id: change.by?.userId ?? null }).catch((e: any) => { throw new ModulesError(e?.statusCode ?? 409, e?.message ?? 'Logistics could not be switched off.'); });
+    // Logistics too (11 Dec 2026). It may refuse (a weight dispute still open) or not answer: then it stays on, both sides.
+    const { tellOff } = await import('../logistics/switch');
+    await tellOff(clientId).catch(async (e: any) => {
+      await logistics.switchLogistics(clientId, true, { id: change.by?.userId ?? null });
+      throw new ModulesError(e?.statusCode ?? 503, `${e?.message ?? 'Logistics did not answer.'} Logistics stays on.`);
+    });
   }
   if (turnedOn.includes('logistics')) {
     const logistics = await import('../logistics/parcels');
@@ -144,6 +150,22 @@ export async function setModules(clientId: string, change: Change) {
   });
   inventoryCache.delete(clientId);
 
+  // 2b. Logistics is told it has this shop (11 Dec 2026): after it is written down, because Logistics asks us back. When it
+  // does not answer, the switch goes back, so a shop can never pack parcels nobody books.
+  let logisticsProblem: string | null = null;
+  if (turnedOn.includes('logistics')) {
+    const { tellOn } = await import('../logistics/switch');
+    await tellOn(clientId, change.name ?? before.name ?? null).catch(async (e: any) => {
+      logisticsProblem = 'Logistics did not answer, so it stays off. Nothing is lost: switch it on again in a minute.';
+      console.error(`[modules] ${clientId}: Logistics could not be told it is on: ${e?.message ?? e}`);
+      const logistics = await import('../logistics/parcels');
+      await logistics.switchLogistics(clientId, false, { id: change.by?.userId ?? null });
+      await prisma.clientModule.update({ where: { clientId_module: { clientId, module: 'logistics' } }, data: { on: false, changedAt: new Date() } });
+      after.logistics = false;
+      turnedOn.splice(turnedOn.indexOf('logistics'), 1);
+    });
+  }
+
   // 3. Inventory's feed to CRM: only while CRM and Inventory are both on. CRM's hand-over (moved) is kept across off/on.
   await syncCrmFeed(clientId, after.crm && after.inventory, change.by);
 
@@ -153,8 +175,10 @@ export async function setModules(clientId: string, change: Change) {
   kick(clientId, { by: change.by, source: change.source, changed: { on: turnedOn, off: turnedOff } });
   const now = await state(clientId);
   // The owner hears of it, in one email: what is new and how to open it, what is off (kept), and every app now.
-  if (!change.quiet) void tellOwner(clientId, turnedOn, turnedOff, now.modules).catch(e => console.error('[modules] owner email:', e?.message ?? e));
-  return { ...now, told, changed: { on: turnedOn, off: turnedOff } };
+  if (!change.quiet && (turnedOn.length || turnedOff.length)) void tellOwner(clientId, turnedOn, turnedOff, now.modules).catch(e => console.error('[modules] owner email:', e?.message ?? e));
+  // Asked for Logistics alone: say it as the refusal it is. With other changes (or a client being made) those are done.
+  if (logisticsProblem && !change.quiet && Object.keys(asked).length === 1) throw new ModulesError(503, logisticsProblem);
+  return { ...now, told, changed: { on: turnedOn, off: turnedOff }, ...(logisticsProblem ? { problem: logisticsProblem } : {}) };
 }
 
 /** Every module with a door that `action` names is queued to be told this version (./connect.ts sends it). */

@@ -99,7 +99,7 @@ export async function askReturn(a: Actor, orderNumber: string, body: any) {
   const reason = String(body?.reason ?? 'OTHER').toUpperCase();
   if (!REASONS.includes(reason)) throw problem(`reason is one of ${REASONS.join(', ')}.`);
   if (!Array.isArray(body?.lines) || !body.lines.length) throw problem('Send lines: each { itemCode, quantity }.');
-  const sent = await prisma.dispatchItem.findMany({ where: { dispatch: { salesOrderId: order.id } }, include: { salesOrderItem: { include: { variant: { select: { boutiqueRef: true, variantCode: true, sku: true, product: { select: { soldBy: true } } } } } } } });
+  const sent = await prisma.dispatchItem.findMany({ where: { dispatch: { salesOrderId: order.id, status: { not: 'CANCELLED' } } }, include: { salesOrderItem: { include: { variant: { select: { boutiqueRef: true, variantCode: true, sku: true, product: { select: { soldBy: true } } } } } } } });
   const items: { dispatchItemId: string; quantity: number }[] = [];
   for (const l of body.lines) {
     const code = String(l?.itemCode ?? '').trim();

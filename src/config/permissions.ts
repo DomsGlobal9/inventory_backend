@@ -83,7 +83,7 @@ export type PermissionDef = {
    * routes (unless `checkedInline` says where it does); the module reads them from the session
    * answer. The roles screen shows the group only to a shop that has the module switched on.
    */
-  module?: 'crm';
+  module?: 'crm' | 'logistics';
 };
 
 export const PERMISSIONS: readonly PermissionDef[] = [
@@ -139,6 +139,13 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   // seen through its sales order -- so the key would guard nothing while looking like it did.
   // If a dispatch list is ever built, add it back then and gate that route with it.
   { key: 'dispatch:create', group: 'Selling', label: 'Send goods out against an order', implies: ['sales_order:view'] },
+
+  // The shipping wallet with ScaleEzy (11 Dec 2026, PLAN-logistics.md 14). Packing (dispatch:create) shows what a parcel
+  // costs; the balance, the payments and putting money in are these two, so a packer never needs the shop's money.
+  // Offered only to a shop that has Logistics switched on (11 Dec 2026, the owner: "for logistics persons only").
+  { key: 'shipping:wallet_view',     group: 'Money', module: 'logistics', label: 'See the shipping wallet: its balance, payments and charges', sensitive: true },
+  { key: 'shipping:wallet_recharge', group: 'Money', module: 'logistics', label: 'Add money to the shipping wallet, and question a charge',
+    implies: ['shipping:wallet_view'], sensitive: true },
 
   // ── Offers ────────────────────────────────────────────────────────────────
   //

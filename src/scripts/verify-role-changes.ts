@@ -110,7 +110,7 @@ async function main() {
   const sales = await tiles('SALES'), warehouse = await tiles('WAREHOUSE'), admin = await tiles('ADMIN'), manager = await tiles('INVENTORY_MANAGER');
   check('Sales: bills, customers, returns waiting -- no transfers, no inspection', /bills/.test(sales) && /customersToday/.test(sales) && !/transfersOnTheWay|returnsToInspect/.test(sales), sales);
   check('Warehouse: transfers and returns to inspect', /transfersOnTheWay/.test(warehouse) && /returnsToInspect/.test(warehouse), warehouse);
-  check('Admin gets every tile', admin === 'bills,customersToday,returnsToInspect,returnsWaiting,transfersOnTheWay', admin);
+  check('Admin gets every tile', admin === 'bills,customersToday,keptOverdue,returnsToInspect,returnsWaiting,transfersOnTheWay', admin);
   check('Inventory manager: transfers, and nothing about money or customers', /transfersOnTheWay/.test(manager) && !/bills|customersToday/.test(manager), manager);
 }
 

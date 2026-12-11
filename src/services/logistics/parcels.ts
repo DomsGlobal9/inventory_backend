@@ -9,6 +9,8 @@ import { collectPayment } from '../order-payments';
 import * as shopifyUpdates from '../shopify-orders/updates';
 import { moduleSubscriptions } from '../module-outbox';
 import { receiverOf } from '../shipping/receiver';
+import { unpack, wasCollected } from './unpack';
+import { configured } from './api';
 
 /**
  * Packing for ScaleEzy Logistics (28 Oct).
@@ -123,7 +125,7 @@ export async function saveBoxes(clientId: string, raw: unknown) {
   return boxes(clientId);
 }
 
-const PINCODE = /\b[1-9]\d{5}\b/;
+export const PINCODE = /\b[1-9]\d{5}\b/;
 
 /**
  * Pack one order (or the part of it picked): its dispatch and its parcel, together.
@@ -165,9 +167,15 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
     throw badRequest(`${order.location.name} has no ${!order.location.address?.trim() ? 'address' : 'phone number'} saved, so the courier cannot be sent to pick up. Add it in Settings → Stock locations, then pack.`);
   }
 
+  // Where Logistics books by itself, what a courier would refuse is said now, not after the box is closed.
+  if (configured()) {
+    const first = (await fixFirst(clientId, salesOrderId, Array.isArray(body?.items) ? body.items.map((i: any) => String(i?.salesOrderItemId)) : undefined))[0];
+    if (first) throw badRequest(first.say);
+  }
+
   return runTransaction(async (tx) => {
     const dispatch = await dispatchService.dispatchInTransaction(tx, clientId, salesOrderId, body?.items ?? [], {});
-    const payload = await payloadFor(tx, clientId, salesOrderId, dispatch, { box, weightGrams, by });
+    const payload = await payloadFor(tx, clientId, salesOrderId, dispatch, { box, weightGrams, by, priceId: /^[A-Za-z0-9_.:-]{4,100}$/.test(String(body?.shippingPriceId ?? '')) ? String(body.shippingPriceId) : null });
     const parcel = await tx.logisticsParcel.create({
       data: {
         clientId, salesOrderId, dispatchId: dispatch.id, locationId: payload.pickup.location_id,
@@ -187,8 +195,55 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
   });
 }
 
+async function shopEmail(tx: any, clientId: string): Promise<string | null> {
+  const s = await tx.clientSettings.findUnique({ where: { clientId }, select: { businessEmail: true } });
+  if (s?.businessEmail?.trim()) return s.businessEmail.trim();
+  return (await tx.user.findFirst({ where: { clientId, status: 'ACTIVE', roles: { some: { role: { name: 'SUPER_ADMIN' } } } }, orderBy: { createdAt: 'asc' }, select: { email: true } }))?.email ?? null;
+}
+
+export type FixFirst = { say: string; fix: 'order' | 'product'; productId?: string };
+/**
+ * What no courier will take a parcel without, checked BEFORE the box is closed (11 Dec 2026). Logistics finds the same things,
+ * but only once the parcel is packed; then it has to be cancelled, opened and packed again. Empty: ready to go.
+ */
+export async function fixFirst(clientId: string, salesOrderId: string, itemIds?: string[]): Promise<FixFirst[]> {
+  const o = await prisma.salesOrder.findFirst({
+    where: { id: salesOrderId, clientId, deletedAt: null },
+    select: {
+      shippingAddress: true, customerName: true, customerPhone: true, customer: { select: { name: true, phone: true } },
+      items: { select: { id: true, hsnCode: true, variant: { select: { hsnCode: true, product: { select: { id: true, title: true, hsnCode: true, isService: true } } } } } }
+    }
+  });
+  if (!o) throw notFound('That order was not found.');
+  const to = receiverOf(o), out: FixFirst[] = [];
+  if (!to.address) out.push({ say: 'This order has no delivery address. Add it on the order.', fix: 'order' });
+  else if (!PINCODE.test(to.address)) out.push({ say: 'The delivery address has no 6-digit PIN code. Add it on the order.', fix: 'order' });
+  const digits = String(to.phone ?? '').replace(/\D/g, '').replace(/^(91(?=\d{10}$)|0(?=\d{10}$))/, '');
+  if (!/^[6-9]\d{9}$/.test(digits)) out.push({ say: to.phone ? `${to.phone} is not a 10-digit Indian mobile number, and the courier rings it. Change it on the order.` : 'This order has no phone number for the courier. Add it on the order.', fix: 'order' });
+  if (!to.name?.trim()) out.push({ say: 'The customer has no name. Add it on the order.', fix: 'order' });
+  const seen = new Set<string>();
+  for (const i of o.items) {
+    const p = i.variant.product;
+    if (itemIds && !itemIds.includes(i.id)) continue;
+    if (p.isService || seen.has(p.id) || (i.hsnCode || i.variant.hsnCode || p.hsnCode || '').trim().length >= 2) continue;
+    seen.add(p.id);
+    out.push({ say: `${p.title} has no HSN code, and couriers ask for it. Add it on the product.`, fix: 'product', productId: p.id });
+  }
+  return out;
+}
+
+/**
+ * Cash the courier must collect, in paise. On the order's FIRST parcel only (as the label does), and a Shopify order is
+ * collected at the door only when it is cash on delivery -- otherwise Shopify has the money.
+ */
+export function codMinorFor(o: { total: any; roundOff: any; writtenOff: any; sourceSystem: string | null; payOnDelivery: boolean | null; payments: any[] }, first: boolean) {
+  const pay = paymentSummary(toMinor(o.total) + toMinor(o.roundOff ?? 0), o.payments, toMinor(o.writtenOff ?? 0));
+  const due = o.sourceSystem === 'SHOPIFY' && !o.payOnDelivery ? 0 : toMinor(pay.due);
+  return first ? Math.max(0, due) : 0;
+}
+
 /** Everything Logistics needs to book the courier, read inside the packing transaction. */
-async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispatch: any, p: { box: { name: string | null; l: number; w: number; h: number }; weightGrams: number; by: { name: string | null } }) {
+async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispatch: any, p: { box: { name: string | null; l: number; w: number; h: number }; weightGrams: number; by: { name: string | null }; priceId?: string | null }) {
   const o = await tx.salesOrder.findUniqueOrThrow({
     where: { id: salesOrderId },
     select: {
@@ -198,15 +253,10 @@ async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispa
       location: { select: { id: true, name: true, address: true, phone: true } },
       payments: { select: { kind: true, amount: true } },
       dispatches: { where: { status: { not: 'CANCELLED' } }, orderBy: { createdAt: 'asc' }, select: { id: true }, take: 1 },
-      items: { select: { id: true, quantity: true, totalPrice: true, hsnCode: true, taxRateBps: true, variant: { select: { sku: true, colorName: true, size: true, product: { select: { title: true } } } } } }
+      items: { select: { id: true, quantity: true, totalPrice: true, hsnCode: true, taxRateBps: true, variant: { select: { sku: true, colorName: true, size: true, hsnCode: true, product: { select: { title: true, hsnCode: true } } } } } }
     }
   });
-  const pay = paymentSummary(toMinor(o.total) + toMinor(o.roundOff ?? 0), o.payments, toMinor(o.writtenOff ?? 0));
-  // Cash goes on the order's FIRST parcel only (as the label does), and a Shopify order is collected
-  // at the door only when it is cash on delivery -- otherwise Shopify has the money.
-  const first = !o.dispatches[0] || o.dispatches[0].id === dispatch.id;
-  const dueMinor = o.sourceSystem === 'SHOPIFY' && !o.payOnDelivery ? 0 : toMinor(pay.due);
-  const codMinor = first ? Math.max(0, dueMinor) : 0;
+  const codMinor = codMinorFor(o, !o.dispatches[0] || o.dispatches[0].id === dispatch.id);
   const items = dispatch.items.map((d: any) => {
     const it = o.items.find((i: any) => i.id === d.salesOrderItemId);
     const parts = [it.variant.colorName, it.variant.size && it.variant.size.toLowerCase() !== 'free' ? it.variant.size : null].filter(Boolean);
@@ -218,7 +268,8 @@ async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispa
       selling_price: unit,
       discount: 0,
       tax_rate: it.taxRateBps === null ? null : it.taxRateBps / 100,
-      hsn_code: it.hsnCode ?? null
+      // As the order was billed; a code added to the product since then counts too.
+      hsn_code: it.hsnCode || it.variant.hsnCode || it.variant.product.hsnCode || null
     };
   });
   // Logistics prints the label and the courier rings from this: the person who RECEIVES it (9 Dec: a gift to
@@ -235,7 +286,8 @@ async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispa
     customer: {
       name: to.name,
       phone: to.phone,
-      email: o.customer?.email ?? null,
+      // Couriers refuse a parcel with no email. A customer who gave none: the shop's own, so the courier's mail reaches it.
+      email: o.customer?.email || (await shopEmail(tx, clientId)),
       // As the shop wrote it: one block of text. The pincode is picked out when there is one.
       address: { text: address, pincode: PINCODE.exec(address)?.[0] ?? null }
     },
@@ -243,6 +295,8 @@ async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispa
     items,
     sub_total: Math.round(items.reduce((t: number, i: any) => t + i.selling_price * i.units * 100, 0)) / 100,
     package: { box: p.box.name, length_cm: p.box.l, breadth_cm: p.box.w, height_cm: p.box.h, weight_kg: p.weightGrams / 1000 },
+    // The price the packer was shown: then that is the one charged (shipping.price).
+    ...(p.priceId ? { shipping_price_id: p.priceId } : {}),
     packed_by: p.by.name,
     packed_at: new Date().toISOString()
   };
@@ -292,6 +346,10 @@ export async function fromLogistics(clientId: string, parcelId: string, body: an
 
   const history = Array.isArray(parcel.history) ? parcel.history as any[] : [];
   const entry = { status, at: at.toISOString(), ...(courier ? { courier } : {}), ...(awb ? { awb } : {}), ...(note ? { note } : {}), ...(cod !== null ? { cod_collected: cod } : {}) };
+  // Cancelled, and no courier ever had it: the pieces go back and the order waits to be packed again (./unpack). Before the
+  // "said already" check, and safe to repeat, so a try that failed half way is finished by the next one.
+  if (status === 'CANCELLED' && !wasCollected(history)) await unpack(clientId, parcel.dispatchId, note ?? 'the parcel was cancelled');
+
   // Exactly the same update again (a retry): nothing new. The same status and time carrying something
   // more (the COD amount, a label) is new news and is applied.
   if (history.some(h => same(h, entry)) && !labelUrl && !trackingUrl) return { applied: false, parcel: view(parcel) };

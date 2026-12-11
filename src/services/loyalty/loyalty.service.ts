@@ -455,12 +455,29 @@ export async function settleSentOut(tx: Tx, clientId: string, orderId: string) {
     : order.items.reduce((a, i) => a + portionOf(toMinor(i.totalPrice as any), i.quantity, 0, Math.min(i.fulfilledQty, i.quantity)), 0);
   const earned = pointsEarned(sentMinor, { pointsPer100: await rateFor(tx, clientId, order.customerId, s) });
   if (earned <= 0) return null;
+  // Sent, unpacked and sent again: earned once more, after the first were taken back (undoSentOut).
+  const again = await tx.loyaltyEntry.count({ where: { clientId, salesOrderId: orderId, onceKey: { startsWith: 'UNPACKED:' } } });
   const balance = await post(tx, {
     clientId, customerId: order.customerId, kind: 'EARNED', points: earned,
-    onceKey: `EARNED:${orderId}`, salesOrderId: orderId, activity: true,
+    onceKey: again ? `EARNED:${orderId}:${again}` : `EARNED:${orderId}`, salesOrderId: orderId, activity: true,
     note: `${channel === 'earnShopify' ? 'Shopify' : 'Online shop'} order ${order.orderNumber}, sent out`
   });
   return balance === null ? null : { earned, balance };
+}
+
+/**
+ * The parcel was unpacked before it went (logistics/unpack): the points earned for sending it out are taken back, as a
+ * minus EARNED line, so what the order earned in all stays the sum of its lines. Earned again when it is really sent.
+ */
+export async function undoSentOut(tx: Tx, clientId: string, orderId: string, dispatchId: string) {
+  const order = await tx.salesOrder.findFirst({ where: { id: orderId, clientId }, select: { customerId: true, orderNumber: true, sourceSystem: true } });
+  if (!order?.customerId || !order.sourceSystem || !SENT_OUT_SOURCES[order.sourceSystem]) return null;
+  const earned = (await tx.loyaltyEntry.aggregate({ where: { clientId, salesOrderId: orderId, salesReturnId: null, kind: 'EARNED' }, _sum: { points: true } }))._sum.points ?? 0;
+  if (earned <= 0) return null;
+  return post(tx, {
+    clientId, customerId: order.customerId, kind: 'EARNED', points: -earned, onceKey: `UNPACKED:${dispatchId}`, salesOrderId: orderId, mayGoNegative: true,
+    note: `Order ${order.orderNumber} was unpacked before it was sent`
+  });
 }
 
 // ── Returns ────────────────────────────────────────────────────────────────────────────────

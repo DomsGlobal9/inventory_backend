@@ -116,7 +116,7 @@ export async function getCatalogue(actor: Actor) {
         grantable: allowed.has(p.key)
       }))
     })),
-    templates: ROLE_TEMPLATES.map(t => ({
+    templates: ROLE_TEMPLATES.filter(t => !t.module || modules.includes(t.module)).map(t => ({
       key: t.key,
       name: t.name,
       description: t.description,

@@ -300,6 +300,8 @@ app.listen(PORT, () => {
   // closing snapshots. See DISABLE_BACKGROUND_JOBS in config/env.
   if (env.DISABLE_BACKGROUND_JOBS) {
     console.log('   background jobs disabled for this instance (DISABLE_BACKGROUND_JOBS)');
+    // A local server working with a local Logistics: its parcels must still be sent (like PHOTO_JOBS_IN_DEV).
+    if (process.env.MODULE_OUTBOX_IN_DEV === 'true') ModuleOutboxDispatcher.start(1_000);
   } else {
     SnapshotScheduler.start();
     StorefrontDispatcherService.start();

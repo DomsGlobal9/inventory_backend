@@ -912,14 +912,14 @@ export class SalesOrderService {
     const logistics = dispatches.length
       ? await prisma.logisticsParcel.findMany({
           where: { clientId, dispatchId: { in: dispatches.map((d: any) => d.id) } },
-          select: { dispatchId: true, status: true, labelUrl: true, awb: true, boxName: true, weightGrams: true }
+          select: { id: true, dispatchId: true, status: true, labelUrl: true, awb: true, boxName: true, weightGrams: true }
         })
       : [];
     return {
       ...rest,
       parcels: dispatches.map((d: any) => {
         const l = logistics.find(x => x.dispatchId === d.id);
-        return { ...parcelView(d), logistics: l ? { status: l.status, labelUrl: l.labelUrl, awb: l.awb, box: l.boxName, weightKg: l.weightGrams / 1000 } : null };
+        return { ...parcelView(d), logistics: l ? { id: l.id, status: l.status, labelUrl: l.labelUrl, awb: l.awb, box: l.boxName, weightKg: l.weightGrams / 1000 } : null };
       }),
       payments,
       items,

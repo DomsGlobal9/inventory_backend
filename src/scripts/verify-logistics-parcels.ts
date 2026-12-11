@@ -217,17 +217,23 @@ const internal = (method: string, path: string, body?: unknown, claims: Record<s
     r = await call('SUPER_ADMIN', 'POST', '/dispatches', { salesOrderId: o3.id, items: [{ salesOrderItemId: o3.itemId, quantity: 1 }] });
     eq('a shop on Logistics cannot send an order out directly: 409, pointing to pick and pack', [r.status, r.body?.message], [409, 'This shop ships with ScaleEzy Logistics. Pick and pack the order (Shelves → Pick) so Logistics books the courier.']);
     eq('...and nothing left the shelf', (await orderState(o3.id))._count.dispatches, 0);
-    for (const [method, path] of [['GET', '/shipping/couriers'], ['POST', '/shipping/labels'], ['POST', '/shipping/delivered'], ['PUT', `/shipping/dispatches/${p1.dispatchId}`], ['POST', `/shipping/dispatches/${p1.dispatchId}/delivered`], ['GET', `/shipping/dispatches/${p1.dispatchId}/label`]] as const) {
-      r = await call('SUPER_ADMIN', method, path, method === 'GET' ? undefined : {});
-      eq(`removed: ${method} ${path.replace(p1.dispatchId, ':id')}`, r.status, 404);
+    // Couriers typed by hand came back on 9 Dec for shops without Logistics; a parcel Logistics carries is never theirs to change.
+    const was1 = await prisma.dispatch.findUniqueOrThrow({ where: { id: p1.dispatchId } });
+    for (const [method, path, body] of [['PUT', `/shipping/dispatches/${p1.dispatchId}`, { trackingNumber: 'TYPED-1' }], ['POST', `/shipping/dispatches/${p1.dispatchId}/delivered`, {}]] as const) {
+      r = await call('SUPER_ADMIN', method, path, body);
+      check(`a parcel Logistics carries cannot be changed by hand: ${method} ${path.replace(p1.dispatchId, ':id')}`, r.status === 409 && /Logistics carries this parcel/.test(r.body?.message ?? ''), [r.status, r.body?.message]);
     }
+    const now1 = await prisma.dispatch.findUniqueOrThrow({ where: { id: p1.dispatchId } });
+    eq('...and it stayed as Logistics left it', [now1.courierName, now1.trackingNumber, now1.status], [was1.courierName, was1.trackingNumber, was1.status]);
     r = await call('SUPER_ADMIN', 'GET', `/sales-orders/${o1.id}`);
     const shown = (r.body?.data?.parcels ?? r.body?.parcels ?? []).map((x: any) => [x.dispatchNumber, x.courierName, x.logistics?.status, x.logistics?.labelUrl, x.logistics?.box, x.logistics?.weightKg]);
     eq('the order page shows each parcel with Logistics\' status, label, box and weight', shown, [[pay.dispatch_number, 'Delhivery', 'DELIVERED', 'https://labels.example/1.pdf', 'Medium', 0.72], [(ev2?.payload as any)?.dispatch_number, null, 'READY', null, null, 0.65]]);
     await prisma.moduleSubscription.deleteMany({ where: { clientId: C, module: 'logistics' } });
     r = await call('SUPER_ADMIN', 'POST', '/dispatches', { salesOrderId: o3.id, items: [{ salesOrderItemId: o3.itemId, quantity: 1 }], courier: { courierId: 'anything', trackingNumber: 'X1' } });
+    check('a shop not on Logistics: a courier it does not have is refused in words', r.status >= 400 && r.status < 500 && /courier/i.test(r.body?.message ?? ''), [r.status, r.body?.message]);
+    r = await call('SUPER_ADMIN', 'POST', '/dispatches', { salesOrderId: o3.id, items: [{ salesOrderItemId: o3.itemId, quantity: 1 }] });
     const d3 = r.status === 201 ? await prisma.dispatch.findFirst({ where: { salesOrderId: o3.id } }) : null;
-    eq('a shop not on Logistics still sends out (stock leaves), and no courier is recorded even if one is sent', [r.status, d3?.courierName ?? null, d3?.trackingNumber ?? null], [201, null, null]);
+    eq('...and without one it still sends out (stock leaves)', [r.status, d3?.courierName ?? null, d3?.trackingNumber ?? null], [201, null, null]);
     await internal('PUT', `/shops/${C}`);
 
     console.log('\n5. THE SENDER');

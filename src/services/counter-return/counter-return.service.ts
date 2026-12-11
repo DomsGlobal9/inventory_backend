@@ -100,7 +100,7 @@ export async function findSales(actor: Actor, rawQ: unknown) {
   else if (digits.length >= 4) or.push({ customer: { phone: { contains: digits } } }, { orderNumber: { endsWith: digits.padStart(6, '0') } });
 
   const orders = await prisma.salesOrder.findMany({
-    where: { clientId: actor.clientId, deletedAt: null, status: { not: 'CANCELLED' }, dispatches: { some: {} }, OR: or },
+    where: { clientId: actor.clientId, deletedAt: null, status: { not: 'CANCELLED' }, dispatches: { some: { status: { not: 'CANCELLED' } } }, OR: or },
     orderBy: { createdAt: 'desc' },
     take: 15,
     select: { id: true }
@@ -125,6 +125,7 @@ export async function saleForReturn(clientId: string, orderId: string) {
         location: { select: { name: true } },
         payments: { select: { kind: true, method: true, amount: true } },
         dispatches: {
+          where: { status: { not: 'CANCELLED' } },
           select: {
             id: true, dispatchNumber: true,
             items: {
@@ -202,7 +203,7 @@ function checkLines(raw: unknown): LineIn[] {
  */
 async function worth(db: Prisma.TransactionClient | typeof prisma, clientId: string, orderId: string, lines: LineIn[]) {
   const items = await db.dispatchItem.findMany({
-    where: { id: { in: lines.map(l => l.dispatchItemId) }, dispatch: { clientId, salesOrderId: orderId } },
+    where: { id: { in: lines.map(l => l.dispatchItemId) }, dispatch: { clientId, salesOrderId: orderId, status: { not: 'CANCELLED' } } },
     select: {
       id: true, quantity: true, returnedQty: true,
       returnItems: { where: { salesReturn: { status: { in: ['REQUESTED', 'RECEIVED', 'INSPECTED'] } } }, select: { quantity: true } },

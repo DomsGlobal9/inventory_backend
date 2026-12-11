@@ -318,6 +318,7 @@ export class CustomerService {
           // "No dispatches" for everyone and the return button threw on .filter().
           include: {
             dispatches: {
+              where: { status: { not: 'CANCELLED' } },
               include: {
                 items: {
                   include: {

@@ -145,7 +145,7 @@ export class ShopifyRefundService {
      * goods went out in, which is the only ordering a merchant would recognise.
      */
     const dispatchItems = await prisma.dispatchItem.findMany({
-      where: { dispatch: { clientId, salesOrderId: order.id } },
+      where: { dispatch: { clientId, salesOrderId: order.id, status: { not: 'CANCELLED' } } },
       include: { salesOrderItem: { select: { id: true, variantId: true, quantity: true, totalPrice: true } } },
       // Oldest shipment first. DispatchItem has no date of its own, and the parent's departure
       // date is the ordering a merchant would recognise anyway: goods come back in the order

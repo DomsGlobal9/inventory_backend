@@ -82,6 +82,8 @@ export class ReturnService {
         if (dispatchItem.dispatch.salesOrderId !== salesOrderId) {
           throw badRequest('That shipped item belongs to a different order.');
         }
+        // Unpacked before it went (logistics/unpack): nothing was sent, so nothing can come back.
+        if (dispatchItem.dispatch.status === 'CANCELLED') throw conflict('That parcel was cancelled before it was sent, so there is nothing to return.');
 
         /*
          * Open returns count too. The returned count only moves when a return is COMPLETED, so a

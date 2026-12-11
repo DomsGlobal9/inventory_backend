@@ -113,6 +113,23 @@ consoleRouter.put('/clients/:clientId/modules', async (req, res) => {
 // What the shop sells (27 Nov 2026): ScaleEzy's to set, here; the owner sees it in Settings and cannot change it.
 // Read fresh, not from the 15-second cache the app's own requests use: the console has just switched modules.
 const inventoryOnNow = async (clientId: string) => ((await (await import('../lib/prisma')).prisma.clientModule.findUnique({ where: { clientId_module: { clientId, module: 'inventory' } }, select: { on: true } }))?.on ?? true);
+// Logistics for one client (11 Dec 2026, PLAN-logistics.md 14.3): is it ready to ship, and does it pay from its wallet.
+// Switching it on or off is the modules switch above. Everything staff do daily is on Logistics' own admin page.
+consoleRouter.get('/clients/:clientId/logistics', async (req, res) => {
+  try {
+    const clientId = String(req.params.clientId);
+    if (!(await ourClient(clientId))) return notOurs(res);
+    res.json({ success: true, data: await (await import('../services/logistics/switch')).readiness(clientId) });
+  } catch (e) { modulesFail(res, e); }
+});
+consoleRouter.put('/clients/:clientId/logistics/wallet', async (req, res) => {
+  try {
+    const clientId = String(req.params.clientId);
+    if (!(await ourClient(clientId))) return notOurs(res);
+    if (typeof req.body?.on !== 'boolean') return res.status(400).json({ success: false, message: 'Say on: true or on: false.' });
+    res.json({ success: true, data: await (await import('../services/logistics/switch')).payFromWallet(clientId, req.body.on, adminBy(req)) });
+  } catch (e) { modulesFail(res, e); }
+});
 consoleRouter.get('/clients/:clientId/sells', async (req, res) => {
   try {
     const clientId = String(req.params.clientId);

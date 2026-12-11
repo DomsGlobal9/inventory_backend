@@ -377,7 +377,7 @@ export const shelfStockService = {
     if (ids.length === 0) return [];
     if (referenceType === 'ORDER') {
       // An order's pieces left in its dispatches; only this shop's orders are looked at.
-      const dispatches = await prisma.dispatch.findMany({ where: { salesOrder: { id: { in: ids }, clientId } }, select: { id: true } });
+      const dispatches = await prisma.dispatch.findMany({ where: { status: { not: 'CANCELLED' }, salesOrder: { id: { in: ids }, clientId } }, select: { id: true } });
       ids = dispatches.map(d => d.id);
       if (ids.length === 0) return [];
     }

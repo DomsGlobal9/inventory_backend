@@ -82,7 +82,8 @@ async function main() {
   check('a shop without CRM: no CRM group, the six Inventory groups as before',
     !plainCat.groups.some(g => g.group === 'CRM') && plainCat.groups.length === 6, plainCat.groups.map(g => g.group));
   // Retired keys (campaign:view/send, 19 Nov: campaigns are CRM's) stay on old roles but are never offered.
-  const offered = PERMISSIONS.filter(p => !(p as any).retired);
+  // The shipping wallet's two (11 Dec) belong to Logistics: offered only to a shop that has it on.
+  const offered = PERMISSIONS.filter(p => !(p as any).retired && p.module !== 'logistics');
   check('no Inventory group gained or lost a key (retired keys are not offered)', plainCat.groups.reduce((n, g) => n + g.permissions.length, 0) === offered.length - CRM_KEYS.length
     && !plainCat.groups.some(g => g.permissions.some((p: any) => /^campaign:/.test(p.key))), { shown: plainCat.groups.reduce((n, g) => n + g.permissions.length, 0), expected: offered.length - CRM_KEYS.length });
   const viaApiOwner = await prisma.user.create({ data: { clientId: SHOP, email: `api-owner-${STAMP}@example.com`, name: 'Owner Asha', password: hash, status: 'ACTIVE' as any } });
