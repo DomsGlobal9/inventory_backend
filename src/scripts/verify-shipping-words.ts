@@ -36,6 +36,11 @@ for (const raw of ['{"message":"The given data was invalid.","status_code":422}'
   check(`never shown: ${String(raw).slice(0, 50) || '(nothing)'}`, friendly(raw, O) === O, friendly(raw, O));
 }
 
+console.log('2b. A STORE IS NOT A CUSTOMER');
+for (const [raw, want] of [['The address is too long for a courier label. Use 150 characters or fewer, without the PIN code.', /up to 150 characters/], ['The mobile number is not valid.', /^The mobile number is not valid\.$/], ['This address is incorrect: the building is missing.', /^This address is incorrect/], ['PIN code 999999 was not found. Check it.', /^PIN code 999999 was not found\. Please verify/], ['The new address needs a correction: the street is missing. Couriers collect from the old address until then.', /needs a correction/]] as [string, RegExp][]) {
+  const said = friendly(raw, O, 'store'); check(`store: ${raw.slice(0, 50)}`, want.test(said) && !/cancel the parcel|on the order/i.test(said), said);
+}
+
 console.log('3. COURIERS\' NAMES');
 for (const [raw, want] of [['Delhivery Surface_0.5 Kg', 'Delhivery Surface'], ['DTDC SURFACE 1kg', 'DTDC Surface'], ['Xpressbees  surface', 'Xpressbees Surface'], ['Blue Dart Air', 'Blue Dart Air'], ['Shiprocket Delhivery Air', 'Delhivery Air'], ['Ekart Logistics Surface (500 gm)', 'Ekart Logistics Surface'], ['', 'Courier'], [null, 'Courier'], ['iThink', 'Courier']] as [string | null, string][]) {
   check(`courier "${raw}" is "${want}"`, courierName(raw) === want, courierName(raw));

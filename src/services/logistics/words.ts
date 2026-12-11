@@ -60,15 +60,24 @@ const KNOWN: [RegExp, string | ((m: RegExpMatchArray) => string)][] = [
   [/Asked the courier to send it back:?\s*(.*)/i, m => `Return requested${m[1] ? `: ${m[1]}` : ''}`],
   [/Delivery address changed/i, 'Delivery address updated']
 ];
+/** About a shop's own STORE. Kept apart: "the address is too long" here is the store's, not a customer's. */
+const STORE: typeof KNOWN = [
+  [/PIN code (\d{6}) was not found/i, m => `PIN code ${m[1]} was not found. Please verify it.`],
+  [/Type the full address/i, 'Please enter the full address: building, street and area.'],
+  [/Type a 10-digit mobile/i, 'Please enter a valid 10-digit mobile number.'],
+  [/address is too long for a courier/i, 'The address is too long for a courier label. Please use up to 150 characters, without the PIN code.'],
+  [/^The new address is being set up/i, 'The new address is being registered. Couriers collect from the previous address until then.'],
+  [/setting up courier pickups/i, 'Courier pickup is being set up for this store by ScaleEzy. No action is needed from you.'],
+];
 /** A machine's sentence: code, a field's name, a web address, or one of the two partners. */
 const RAW = /[{}<>\\|]|https?:|[a-z]_[a-z]|\b[A-Z]{2,}_[A-Z]|\b(4\d\d|5\d\d)\b(?! ?(kg|g|cm|rupees))|\b(null|undefined|NaN|exception|traceback|json|payload|api|http|token|server|status code|refnum|waybill)\b|shiprocket|ithink|the courier partner/i;
 
-export function friendly(text: unknown, otherwise: string): string;
-export function friendly(text: unknown, otherwise?: null): string | null;
-export function friendly(text: unknown, otherwise: string | null = null): string | null {
+export function friendly(text: unknown, otherwise: string, about?: 'store'): string;
+export function friendly(text: unknown, otherwise?: null, about?: 'store'): string | null;
+export function friendly(text: unknown, otherwise: string | null = null, about?: 'store'): string | null {
   const said = typeof text === 'string' ? text.trim() : '';
   if (!said) return otherwise;
-  for (const [known, ours] of KNOWN) { const m = said.match(known); if (m) return typeof ours === 'string' ? ours : ours(m); }
+  for (const [known, ours] of about === 'store' ? STORE : KNOWN) { const m = said.match(known); if (m) return typeof ours === 'string' ? ours : ours(m); }
   // Amounts are fine ("Add ₹41.36"), so a number is only a code when nothing else marks it as money.
   return RAW.test(said.replace(/₹\s?[\d,.]+/g, '')) || said.length > 260 ? otherwise : said;
 }

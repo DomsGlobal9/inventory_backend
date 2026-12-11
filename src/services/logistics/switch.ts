@@ -40,9 +40,9 @@ export async function readiness(clientId: string) {
   const checks: Check[] = [];
   if (on && reached) {
     const incomplete = places.filter(p => p.missing.length), at = (status: string) => (states ?? []).filter(s => s.status === status);
-    const stuck = at('ACTION_NEEDED'), going = at('IN_PROGRESS');
-    checks.push({ key: 'pickups', ok: places.length > 0 && at('READY').length === places.length, label: 'Stores are registered for courier pickup', says: !places.length ? 'The shop has no store yet.'
-      : at('READY').length === places.length ? `${plural(places.length, 'store')} ready.`
+    const stuck = (states ?? []).filter(s => s.attention && s.status !== 'DETAILS_NEEDED'), going = at('IN_PROGRESS');
+    checks.push({ key: 'pickups', ok: places.length > 0 && at('READY').length === places.length && !stuck.length, label: 'Stores are registered for courier pickup', says: !places.length ? 'The shop has no store yet.'
+      : at('READY').length === places.length && !stuck.length ? `${plural(places.length, 'store')} ready.`
       : [at('READY').length && `${at('READY').length} of ${places.length} ready`, going.length && `In progress: ${going.map(s => s.name).join(', ')}`, stuck.length && `Action needed: ${stuck.map(s => `${s.name} (${(s.message ?? '').replace(/\.$/, '')})`).join(', ')}`, incomplete.length && `Details missing: ${incomplete.map(p => p.name).join(', ')}`].filter(Boolean).join('. ') + '.' });
     checks.push({ key: 'addresses', ok: !incomplete.length, label: 'Stores have an address, PIN code and mobile number', says: incomplete.length ? incomplete.map(p => `${p.name}: ${p.missing.join(', ')} missing`).join('. ') + '.' : 'All filled in.' });
     checks.push({ key: 'hsn', ok: noHsn === 0, label: 'Products have an HSN code', says: noHsn ? `${plural(noHsn, 'product')} of ${sold} without one. Couriers ask for it.` : 'All filled in.' });

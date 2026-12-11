@@ -46,7 +46,7 @@ async function send(method: string, path: string, o: Opts): Promise<Response> {
   const detail = typeof answer?.detail === 'string' ? answer.detail : typeof more?.message === 'string' ? more.message : null;
   // Refused for the shop, in words it can read. 401/403/429/5xx are between the two servers.
   // ("Not Found", exactly, is an older server without this call: hasScreens looks for it.)
-  if ([400, 402, 404, 409].includes(r.status) && detail) throw Object.assign(new HttpError(r.status, detail === 'Not Found' ? detail : friendly(detail, 'This request could not be completed. Please contact ScaleEzy.')), { fromLogistics: true, ...(more?.short_by_paise ? { details: { code: 'WALLET_SHORT', shortBy: more.short_by_paise } } : {}) });
+  if ([400, 402, 404, 409].includes(r.status) && detail) throw Object.assign(new HttpError(r.status, detail === 'Not Found' ? detail : friendly(detail, 'This request could not be completed. Please contact ScaleEzy.', /\/stores(\/|$)/.test(path) ? 'store' : undefined)), { fromLogistics: true, ...(more?.short_by_paise ? { details: { code: 'WALLET_SHORT', shortBy: more.short_by_paise } } : {}) });
   if (r.status === 422) {
     const said = Array.isArray(answer?.detail) ? String(answer.detail[0]?.msg ?? '').replace(/^Value error,\s*/i, '') : '';
     throw new HttpError(400, /^[A-Z][^{}<>]{5,120}$/.test(said) && !/^(Input|String|Field|List)/.test(said) ? said : 'Some of the details are not valid. Please check them and try again.');
