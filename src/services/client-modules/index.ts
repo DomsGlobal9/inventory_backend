@@ -164,6 +164,8 @@ export async function setModules(clientId: string, change: Change) {
       after.logistics = false;
       turnedOn.splice(turnedOn.indexOf('logistics'), 1);
     });
+    // Its stores follow, so the couriers know where to collect. Not waited for: they are sent again every hour.
+    if (after.logistics) void import('../logistics/stores').then(s => s.sendStores(clientId)).catch(e => console.error(`[modules] ${clientId}: stores for Logistics: ${e?.message ?? e}`));
   }
 
   // 3. Inventory's feed to CRM: only while CRM and Inventory are both on. CRM's hand-over (moved) is kept across off/on.

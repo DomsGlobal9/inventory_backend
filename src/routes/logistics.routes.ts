@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { tenantMiddleware } from '../middleware/tenant.middleware';
 import { requirePermission } from '../middleware/permission.middleware';
 import * as parcels from '../services/logistics/parcels';
+import { storeStates } from '../services/logistics/stores';
 import * as shipping from '../services/logistics/shipping';
 import { prisma } from '../lib/prisma';
 import { respondWithError } from '../utils/respondWithError';
@@ -26,6 +27,8 @@ const cid = (req: Request) => (req as any).clientId as string;
 router.get('/', requirePermission('dispatch:create'), act(async req => ({ on: await parcels.isOn(cid(req)), boxes: await parcels.boxes(cid(req)), openParcels: await parcels.openParcels(cid(req)), screens: await shipping.screensOn(cid(req)) })));
 // The shop's own switch (3 Nov). Whoever manages the stores decides how they ship.
 router.put('/on', requirePermission('admin:locations'), act(req => parcels.setOn(cid(req), req.body?.on, { id: (req as any).user?.id ?? null })));
+// Where each store stands with the couriers, for the page where stores are kept (11 Dec 2026).
+router.get('/stores', requirePermission('admin:locations'), act(async req => { const on = await shipping.screensOn(cid(req)); return { on, stores: on ? await storeStates(cid(req)) : null }; }));
 router.put('/boxes', requirePermission('dispatch:create'), act(req => parcels.saveBoxes(cid(req), req.body?.boxes)));
 router.get('/parcels', requirePermission('dispatch:create'), act(req => parcels.forOrders(cid(req), typeof req.query.orderIds === 'string' ? req.query.orderIds.split(',') : [])));
 router.post('/parcels', requirePermission('dispatch:create'), act(async req => {

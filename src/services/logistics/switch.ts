@@ -1,7 +1,8 @@
 import { prisma } from '../../lib/prisma';
 import { conflict } from '../../utils/httpError';
 import { call, configured, moneyConfigured, shopPath } from './api';
-import { isOn, openParcels, PINCODE } from './parcels';
+import { isOn, openParcels } from './parcels';
+import { missingOf, storeStates, type StoreState } from './stores';
 
 /**
  * Logistics for one client, from the Platform Console (PLAN-logistics.md 14.3): one switch that both sides hear, whether
@@ -28,24 +29,22 @@ export async function readiness(clientId: string) {
     prisma.product.count({ where: { clientId, status: 'ACTIVE', trashedAt: null, isService: false } }),
     prisma.clientSettings.findUnique({ where: { clientId }, select: { businessName: true } })
   ]);
-  let reached = false, linked = new Set<string>(), wallet: any = null, problem: string | null = null;
+  let reached = false, states: StoreState[] | null = null, wallet: any = null, problem: string | null = null;
   if (on && configured()) {
-    try {
-      const pickups = await call<any[]>('GET', `${shopPath(clientId)}/pickups`);
-      linked = new Set(pickups.map(p => String(p.location_id)));
-      reached = true;
-      wallet = await call('GET', `${shopPath(clientId)}/wallet`).catch((e: any) => { if (e?.statusCode === 404) return null; throw e; });
-    } catch (e: any) { problem = 'Logistics did not answer just now.'; reached = false; }
+    states = await storeStates(clientId);
+    reached = states !== null;
+    if (!reached) problem = 'Logistics is not responding right now. Please try again.';
+    else wallet = await call('GET', `${shopPath(clientId)}/wallet`).catch(() => null);
   }
-  const places = stores.map(s => {
-    const missing = [!s.address?.trim() && 'address', s.address?.trim() && !PINCODE.test(s.address) && 'PIN code', !s.phone?.trim() && 'phone number'].filter(Boolean) as string[];
-    return { id: s.id, name: s.name, address: s.address ?? null, missing, linked: reached ? linked.has(s.id) : null };
-  });
+  const places = stores.map(s => ({ id: s.id, name: s.name, address: s.address ?? null, missing: missingOf(s), status: states?.find(x => x.id === s.id)?.status ?? null }));
   const checks: Check[] = [];
   if (on && reached) {
-    const unlinked = places.filter(p => !p.linked), incomplete = places.filter(p => p.missing.length);
-    checks.push({ key: 'pickups', ok: !unlinked.length && places.length > 0, label: 'The courier knows where to collect', says: !places.length ? 'The shop has no store yet.' : unlinked.length ? `Not linked yet: ${unlinked.map(p => p.name).join(', ')}. Link it on the Logistics admin page, Store mapping.` : `${plural(places.length, 'store')} linked.` });
-    checks.push({ key: 'addresses', ok: !incomplete.length, label: 'Stores have an address, PIN code and phone', says: incomplete.length ? incomplete.map(p => `${p.name}: no ${p.missing.join(', no ')}`).join('. ') + '.' : 'All filled in.' });
+    const incomplete = places.filter(p => p.missing.length), at = (status: string) => (states ?? []).filter(s => s.status === status);
+    const stuck = at('ACTION_NEEDED'), going = at('IN_PROGRESS');
+    checks.push({ key: 'pickups', ok: places.length > 0 && at('READY').length === places.length, label: 'Stores are registered for courier pickup', says: !places.length ? 'The shop has no store yet.'
+      : at('READY').length === places.length ? `${plural(places.length, 'store')} ready.`
+      : [at('READY').length && `${at('READY').length} of ${places.length} ready`, going.length && `In progress: ${going.map(s => s.name).join(', ')}`, stuck.length && `Action needed: ${stuck.map(s => `${s.name} (${(s.message ?? '').replace(/\.$/, '')})`).join(', ')}`, incomplete.length && `Details missing: ${incomplete.map(p => p.name).join(', ')}`].filter(Boolean).join('. ') + '.' });
+    checks.push({ key: 'addresses', ok: !incomplete.length, label: 'Stores have an address, PIN code and mobile number', says: incomplete.length ? incomplete.map(p => `${p.name}: ${p.missing.join(', ')} missing`).join('. ') + '.' : 'All filled in.' });
     checks.push({ key: 'hsn', ok: noHsn === 0, label: 'Products have an HSN code', says: noHsn ? `${plural(noHsn, 'product')} of ${sold} without one. Couriers ask for it.` : 'All filled in.' });
     if (wallet) checks.push({ key: 'money', ok: !wallet.in_use || wallet.can_spend_paise > 0, label: 'Money in the shipping wallet', says: !wallet.in_use ? 'This shop does not pay from a wallet, so none is needed.' : wallet.can_spend_paise > 0 ? `₹${(wallet.can_spend_paise / 100).toLocaleString('en-IN')} to spend.` : 'Empty. Parcels wait until the shop adds money.' });
   }

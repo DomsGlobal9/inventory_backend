@@ -196,8 +196,8 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
 }
 
 /** An email a courier takes: "abc" typed for a customer is none at all. */
-const goodEmail = (v: string | null | undefined) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test((v ?? '').trim()) ? v!.trim() : null);
-async function shopEmail(tx: any, clientId: string): Promise<string | null> {
+export const goodEmail = (v: string | null | undefined) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test((v ?? '').trim()) ? v!.trim() : null);
+export async function shopEmail(tx: any, clientId: string): Promise<string | null> {
   const s = await tx.clientSettings.findUnique({ where: { clientId }, select: { businessEmail: true } });
   if (goodEmail(s?.businessEmail)) return goodEmail(s!.businessEmail);
   return (await tx.user.findFirst({ where: { clientId, status: 'ACTIVE', roles: { some: { role: { name: 'SUPER_ADMIN' } } } }, orderBy: { createdAt: 'asc' }, select: { email: true } }))?.email ?? null;

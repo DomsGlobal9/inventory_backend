@@ -88,6 +88,7 @@ async function main() {
     r = await call('GET', ''); const boxes = r.data.boxes; check('the shop: on, with its screens and boxes', r.data.on && r.data.screens && boxes.length >= 1, r);
     r = await call('PUT', '/boxes', { boxes: boxes.map((b: any) => ({ name: b.name, lengthCm: b.lengthCm, breadthCm: b.breadthCm, heightCm: b.heightCm })) }); check('its box sizes saved again', r.status === 200, r);
     r = await call('PUT', '/boxes', { boxes: [{ name: 'Bad', lengthCm: -1, breadthCm: 2, heightCm: 3 }] }); check('...a box with no real size is refused in words', r.status === 400 && (r.message ?? '').length > 8, r);
+    r = await call('GET', '/stores'); check('its store is ready for pickup', r.status === 200 && r.data.on && r.data.stores[0]?.status === 'READY', r);
     r = await call('PUT', '/on', { on: true }); check('the old switch inside the shop answers, or says ScaleEzy does it', [200, 403, 409].includes(r.status), r); if (r.status !== 200) worked.add('PUT /on');
 
     console.log('2. MONEY IN, ALL THREE WAYS');
@@ -178,7 +179,7 @@ async function main() {
       if (out1 !== 401) wrong.push(`${route}: signed out got ${out1}`);
       if (sales !== 403) wrong.push(`${route}: a salesperson got ${sales}`);
       // Another shop may read its own (empty) standing and save its own boxes; nothing of ours.
-      if (!['GET /', 'PUT /on', 'PUT /boxes', 'GET /parcels'].includes(route) && ![400, 404, 409].includes(stranger)) wrong.push(`${route}: another shop got ${stranger}`);
+      if (!['GET /', 'GET /stores', 'PUT /on', 'PUT /boxes', 'GET /parcels'].includes(route) && ![400, 404, 409].includes(stranger)) wrong.push(`${route}: another shop got ${stranger}`);
       if (/^\S+ \/wallet/.test(route)) { const wh = (await req(`token=${shop.tokens.WAREHOUSE}`, m, url, send)).status; if (wh !== 403) wrong.push(`${route}: a packer got ${wh}`); }
     }
     check(`all ${ROUTES.length} APIs refuse: signed out, a salesperson, another shop, and a packer at the wallet`, !wrong.length, wrong);

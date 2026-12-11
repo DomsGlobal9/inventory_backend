@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { LocationType } from '@prisma/client';
 import { respondWithError } from '../utils/respondWithError';
+import { storeChanged } from '../services/logistics/stores';
 
 export const getLocations = async (req: Request, res: Response) => {
   try {
@@ -65,6 +66,7 @@ export const createLocation = async (req: Request, res: Response) => {
         ...contact
       }
     });
+    storeChanged(clientId, location.id);   // a shop on Logistics: its couriers are told of this store, in the background
     res.status(201).json(location);
   } catch (error: any) {
     // A code another store already uses came back as "Something went wrong at our end", which tells
@@ -128,6 +130,7 @@ export const updateLocation = async (req: Request, res: Response) => {
     }
 
     const location = await prisma.stockLocation.findUnique({ where: { id } });
+    storeChanged(clientId, id);
     res.json(location);
   } catch (error: any) {
     if (error?.code === 'P2002') {
@@ -196,6 +199,7 @@ export const deleteLocation = async (req: Request, res: Response) => {
       }
       await tx.stockLocation.delete({ where: { id } });
     }, { maxWait: 20000, timeout: 60000 });
+    storeChanged(clientId, id);
 
     res.json({ success: true });
   } catch (error: any) {
