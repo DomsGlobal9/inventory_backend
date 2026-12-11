@@ -48,7 +48,9 @@ async function send(method: string, path: string, o: Opts): Promise<Response> {
     throw new HttpError(400, /^[A-Z][^{}<>]{5,120}$/.test(said) && !/^(Input|String|Field|List)/.test(said) ? said : 'Something typed here is not right. Check it and try again.');
   }
   console.error(`[Logistics] ${method} ${path}: HTTP ${r.status} ${detail ?? ''}`.slice(0, 300));
-  if (r.status === 503 && detail && !/key|DATABASE|config/i.test(detail)) throw new HttpError(503, detail);
+  if (r.status === 503 && detail && !/key|DATABASE|config|RAZORPAY|server/i.test(detail)) throw new HttpError(503, detail);
+  // Somebody has just paid: Logistics says what became of the money ("If you paid, the wallet is filled by itself").
+  if (r.status === 502 && detail && /\/wallet\/recharges/.test(path)) throw new HttpError(503, detail);
   throw new HttpError(503, r.status >= 500 && changes ? UNSURE : AWAY);
 }
 
@@ -59,6 +61,9 @@ export async function pdf(path: string): Promise<Buffer> {
   return Buffer.from(await (await send('GET', path, { pdf: true, timeoutMs: 45_000 })).arrayBuffer());
 }
 export const shopPath = (clientId: string) => `/inventory/shops/${seg(clientId)}`;
+
+/** The courier partners' own addresses carry their name, and a shop never hears which partner it is. */
+export const partnerNamed = (url: string | null | undefined) => /shiprocket|ithink/i.test(url ?? '');
 
 /**
  * Does the Logistics server we reach have the wallet and the shop screens' calls? An older one answers "Not Found", and

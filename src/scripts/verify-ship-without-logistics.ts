@@ -85,7 +85,7 @@ async function main() {
   await prisma.customerAddress.delete({ where: { id: saved.id } });
 
   // ---- the address slip goes to whoever receives it: a gift's receiver, else the buyer
-  const courier = await prisma.shopCourier.findFirst({ where: { clientId: C, active: true, needsNumber: true }, select: { id: true } });
+  const courier = (await prisma.shopCourier.findFirst({ where: { clientId: C, active: true, needsNumber: true }, select: { id: true } })) ?? (await prisma.shopCourier.create({ data: { clientId: C, name: 'DTDC', key: 'dtdc', active: true, needsNumber: true } as any, select: { id: true } }));
   const g = await freshOrder(1);
   await owner.put(`/shipping/orders/${g.id}/address`, { name: 'Lakshmi', phone: '9000012345', line: '22 Temple Street, Tirupati', pincode: '517501' });
   await owner.post('/dispatches', { salesOrderId: g.id, items: [{ salesOrderItemId: g.itemId, quantity: 1 }], courier: { courierId: courier!.id, trackingNumber: `G${Date.now().toString().slice(-8)}` } });

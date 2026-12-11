@@ -50,6 +50,7 @@ export async function entries(clientId: string, before?: unknown) {
   };
 }
 
+const ageOf = (at: string) => Date.now() - new Date(/Z|[+-]\d\d:?\d\d$/.test(at) ? at : `${at}Z`).getTime();
 /** Payments still on their way into the wallet: online ones not settled, and bank ones ScaleEzy has not seen yet. */
 export async function payments(clientId: string) {
   await must(clientId);
@@ -58,7 +59,8 @@ export async function payments(clientId: string) {
     call<any[]>('GET', `${shopPath(clientId)}/wallet/bank-recharges`)
   ]);
   return {
-    online: online.slice(0, 20).map(r => ({ id: r.id, amount: Math.round(Number(r.amount) * 100), status: r.status, at: r.created_at, message: r.status === 'FAILED' ? r.message ?? null : null })),
+    // One never paid is asked about for two days, then it is only clutter. A payment that failed stays CREATED, with why.
+    online: online.filter(r => r.status !== 'CREATED' || ageOf(r.created_at) < 2 * 86_400_000).slice(0, 20).map(r => ({ id: r.id, amount: Math.round(Number(r.amount) * 100), status: r.status, at: r.created_at, message: ['FAILED', 'CREATED'].includes(r.status) ? r.message ?? null : null })),
     bank: bank.filter(r => r.method !== 'ONLINE').slice(0, 20).map(r => ({ id: r.id, amount: r.amount_paise, utr: r.utr, method: r.method, state: r.state, at: r.created_at, by: r.requested_by, note: r.state === 'REJECTED' ? r.note ?? null : null }))
   };
 }
@@ -112,7 +114,7 @@ export async function disputeWeight(clientId: string, id: unknown, body: any, by
   await must(clientId);
   const note = String(body?.note ?? '').trim().slice(0, 400);
   if (note.length < 3) throw badRequest('Say in a few words why the weight is wrong.');
-  await call('POST', `${shopPath(clientId)}/wallet/weight-charges/${whole(id)}/dispute`, { body: { note: `${note} (${nameOf(by)})` } });
+  await call('POST', `${shopPath(clientId)}/wallet/weight-charges/${whole(id)}/dispute`, { body: { note: `${note} (${nameOf(by).slice(0, 90)})` } });
   return { sent: true };
 }
 export async function cod(clientId: string) {
@@ -175,7 +177,7 @@ async function ordersOf(clientId: string, parcelIds: string[]): Promise<Map<stri
 /** Two couriers refusing for the same reason is one reason to read, not two. */
 const once = (text: unknown) => (typeof text === 'string' && text ? text.replace(/^([^:]*: )?(.*)$/s, (_, head = '', rest) => head + [...new Set(String(rest).split('; '))].join('; ')) : null);
 const view = (p: any, order: OurOrder | null) => ({
-  id: p.parcel_id, orderNumber: p.order_number, dispatchNumber: p.dispatch_number, state: p.state, status: p.status ?? null, statusAt: p.status_at ?? null, message: once(p.message),
+  id: p.parcel_id, orderNumber: p.order_number, dispatchNumber: p.dispatch_number, state: p.state, status: p.status ?? null, statusAt: p.status_at ?? null, message: once(p.message) ?? (p.status === 'FAILED_ATTEMPT' && !p.can?.can_retry_delivery ? 'Ring the customer and agree a day, then tell ScaleEzy. This courier takes the new day from ScaleEzy.' : null),
   courier: p.courier_name ?? null, awb: p.awb ?? null, trackingUrl: p.tracking_url ?? null, price: p.price_paise ?? null, returnPrice: p.return_price_paise ?? null,
   paid: !!p.paid, refunded: p.refunded_paise ?? 0, cod: p.cod_paise ?? 0, waitingSince: p.waiting_since ?? null, bookedAt: p.booked_at ?? null, packedAt: p.received_at ?? null,
   can: p.can, timeline: p.timeline ?? null, order

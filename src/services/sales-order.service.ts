@@ -915,11 +915,15 @@ export class SalesOrderService {
           select: { id: true, dispatchId: true, status: true, labelUrl: true, awb: true, boxName: true, weightGrams: true }
         })
       : [];
+    // With the shipping screens on, label and tracking come through us: the partners' own links name them.
+    const { hasScreens, partnerNamed } = await import('./logistics/api');
+    const desk = logistics.length > 0 && (await hasScreens(clientId));
     return {
       ...rest,
       parcels: dispatches.map((d: any) => {
-        const l = logistics.find(x => x.dispatchId === d.id);
-        return { ...parcelView(d), logistics: l ? { id: l.id, status: l.status, labelUrl: l.labelUrl, awb: l.awb, box: l.boxName, weightKg: l.weightGrams / 1000 } : null };
+        const l = logistics.find(x => x.dispatchId === d.id), shown = parcelView(d);
+        if (desk && l && partnerNamed(shown.trackingUrl)) shown.trackingUrl = null;
+        return { ...shown, logistics: l ? { id: l.id, status: l.status, labelUrl: desk ? null : l.labelUrl, awb: l.awb, box: l.boxName, weightKg: l.weightGrams / 1000 } : null };
       }),
       payments,
       items,

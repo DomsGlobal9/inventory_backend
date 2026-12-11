@@ -10,7 +10,7 @@ import * as shopifyUpdates from '../shopify-orders/updates';
 import { moduleSubscriptions } from '../module-outbox';
 import { receiverOf } from '../shipping/receiver';
 import { unpack, wasCollected } from './unpack';
-import { configured } from './api';
+import { configured, hasScreens, partnerNamed } from './api';
 
 /**
  * Packing for ScaleEzy Logistics (28 Oct).
@@ -195,9 +195,11 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
   });
 }
 
+/** An email a courier takes: "abc" typed for a customer is none at all. */
+const goodEmail = (v: string | null | undefined) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test((v ?? '').trim()) ? v!.trim() : null);
 async function shopEmail(tx: any, clientId: string): Promise<string | null> {
   const s = await tx.clientSettings.findUnique({ where: { clientId }, select: { businessEmail: true } });
-  if (s?.businessEmail?.trim()) return s.businessEmail.trim();
+  if (goodEmail(s?.businessEmail)) return goodEmail(s!.businessEmail);
   return (await tx.user.findFirst({ where: { clientId, status: 'ACTIVE', roles: { some: { role: { name: 'SUPER_ADMIN' } } } }, orderBy: { createdAt: 'asc' }, select: { email: true } }))?.email ?? null;
 }
 
@@ -287,7 +289,7 @@ async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispa
       name: to.name,
       phone: to.phone,
       // Couriers refuse a parcel with no email. A customer who gave none: the shop's own, so the courier's mail reaches it.
-      email: o.customer?.email || (await shopEmail(tx, clientId)),
+      email: goodEmail(o.customer?.email) ?? (await shopEmail(tx, clientId)),
       // As the shop wrote it: one block of text. The pincode is picked out when there is one.
       address: { text: address, pincode: PINCODE.exec(address)?.[0] ?? null }
     },
@@ -314,7 +316,9 @@ export async function forOrders(clientId: string, orderIds: string[]) {
   const ids = orderIds.filter(Boolean).slice(0, 100);
   if (!ids.length) return [];
   const rows = await prisma.logisticsParcel.findMany({ where: { clientId, salesOrderId: { in: ids } }, orderBy: { packedAt: 'asc' } });
-  return rows.map(view);
+  // With the shipping screens on, the label comes through us (shipping.document); the partner's own link names it.
+  const desk = await hasScreens(clientId);
+  return rows.map(view).map(p => (desk ? { ...p, labelUrl: null, trackingUrl: partnerNamed(p.trackingUrl) ? null : p.trackingUrl } : p));
 }
 
 /** Two history entries alike, whatever order their keys come back in (jsonb reorders them). */
