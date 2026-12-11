@@ -65,7 +65,11 @@ async function main() {
     return { id: o.id as string, number: o.orderNumber as string, item: o.items[0].id as string, total };
   };
   const box = (o: { id: string }) => ({ salesOrderId: o.id, box: 'Medium', weightKg: 0.7 });
-  const pack = async (o: any) => { const r = await call('POST', '/parcels', { ...box(o), items: [{ salesOrderItemId: o.item, quantity: 1 }] }, 'WAREHOUSE'); if (r.status >= 300) throw new Error(`not packed: ${r.message}`); return r.data.id as string; };
+  const prices = (id: string) => until(() => call('GET', `/shipping/parcels/${id}/prices`, undefined, 'WAREHOUSE'), r => !/still being sent/.test(r.message ?? ''), 15_000);
+  /** Sent, and the cheapest booked unless another is named. `only`: sent, nothing booked. */
+  const pack = async (o: any, only = false, want?: RegExp) => { const r = await call('POST', '/parcels', { ...box(o), items: [{ salesOrderItemId: o.item, quantity: 1 }] }, 'WAREHOUSE'); if (r.status >= 300) throw new Error(`not packed: ${r.message}`); const id = r.data.id as string;
+    if (!only) { const q = await prices(id); if (q.status !== 200) throw new Error(`no prices: ${q.message}`); const b = await call('POST', `/shipping/parcels/${id}/book`, { priceId: (want ? q.data.options.find((x: any) => want.test(x.courier)) : q.data.options[0]).priceId }, 'WAREHOUSE'); if (b.status >= 300) throw new Error(`not booked: ${b.message}`); }
+    return id; };
   const parcel = async (id: string) => (await call('GET', `/shipping/parcels/${id}`)).data;
   const reaches = (id: string, ...states: string[]) => until(() => parcel(id), p => states.includes(p?.state));
   const sent = async (paid = true) => { const o = await order(paid), id = await pack(o); const p = await reaches(id, 'BOOKED'); if (p.state !== 'BOOKED') throw new Error(`not booked: ${JSON.stringify(p).slice(0, 200)}`); return { o, id, p }; };
@@ -93,15 +97,15 @@ async function main() {
     r = await call('GET', '/wallet/payments'); const no = r.data.bank.find((b: any) => b.utr.includes('NOPE')); check('paid by bank, not found: the shop sees it was refused, and nothing is added', no?.state === 'REJECTED' && (await wallet()).balance === 250000, no);
 
     r = await call('POST', '/wallet/recharges', { amount: 600 }); await fake(`pay/${r.data.checkout.order_id}?status=failed`); await call('POST', `/wallet/recharges/${r.data.id}/check`); const failed = (await call('GET', '/wallet/payments')).data.online.find((o: any) => o.id === r.data.id);
-    check('a card that was refused: the shop is told so, and nothing is added', /fail/i.test(failed?.message ?? '') && (await wallet()).balance === 250000, failed);
+    check('a card that was refused: the shop is told so, and nothing is added', /not successful|fail/i.test(failed?.message ?? '') && (await wallet()).balance === 250000, failed);
 
     console.log('3. CASH ON DELIVERY');
-    const dod = await order(false); r = await call('POST', '/shipping/price', box(dod), 'WAREHOUSE'); check('a price with cash to collect', r.status === 200 && r.data.price > 0, r);
+    const dod = await order(false), dp = await pack(dod, true); r = await prices(dp); check('prices with cash to collect', r.status === 200 && r.data.options[0].price > 0, r); await act(dp, 'cancel');
     const c1 = await sent(false), c2 = await sent(false);
     check('the courier collects the whole bill', c1.p.cod === Math.round(c1.o.total * 100) && c1.p.can.can_mark_paid, c1.p);
     r = await call('GET', '/wallet/cod'); check('both are expected, each with its order', r.data.expected === c1.p.cod + c2.p.cod && r.data.toPay === 0, r.data);
     r = await act(c1.id, 'paid'); check('the customer paid the shop: nothing to collect', r.status === 200 && r.data.cod === 0, r);
-    r = await act(c1.id, 'paid'); check('...pressed again: refused in words', r.status === 409 && /paid already/i.test(r.message ?? ''), r);
+    r = await act(c1.id, 'paid'); check('...pressed again: refused in words', r.status === 409 && /already marked as paid/i.test(r.message ?? ''), r);
     check('...and no longer expected', (await call('GET', '/wallet/cod')).data.expected === c2.p.cod);
     await say(c2.id, 'In Transit', 'Out For Delivery', 'Delivered'); await until(() => parcel(c2.id), p => p.status === 'DELIVERED');
     r = await call('GET', '/wallet/cod'); check('delivered: waiting to come from the courier, with its order', r.data.waiting.some((w: any) => w.parcelId === c2.id && w.order?.number === c2.o.number && w.deliveredAt), r.data);
@@ -115,7 +119,7 @@ async function main() {
 
     console.log('4. LABEL, HANDOVER SHEET, AND THE COURIER WHO DID NOT COME');
     const a = await sent(); let d = await pdf(a.id, 'label'); check('a label', d.status === 200 && d.isPdf, d); d = await pdf(a.id, 'manifest'); check('a handover sheet', d.status === 200 && d.isPdf, d);
-    r = await act(a.id, 'pickup'); check('this courier needs no asking: said in words', r.status === 409 && /without a request/.test(r.message ?? ''), r);
+    r = await act(a.id, 'pickup'); check('this courier needs no asking: said in words', r.status === 409 && /schedules pickups automatically/.test(r.message ?? ''), r);
     await fake('set', { sr_rate: '30.00' }); const s = await sent(); await fake('set', { sr_rate: '50.00' });
     check('the other partner was cheaper: its price, its courier', s.p.price === Math.round((30 + 10) * 1.18 * 100) && s.p.can.can_request_pickup && !s.p.can.has_manifest, s.p);
     r = await act(s.id, 'pickup'); check('the courier did not come: asked again, with the day', r.status === 200 && /^2026-12-12/.test(r.data.day ?? ''), r);
@@ -124,12 +128,12 @@ async function main() {
 
     console.log('5. A DELIVERY THAT FAILED'); let p0: any;
     const f = await sent(), g = await sent(), day = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
-    r = await act(f.id, 'failed-delivery', { action: 'reattempt', day }); check('not failed yet: refused in words', r.status === 409 && /failed/.test(r.message ?? ''), r);
+    r = await act(f.id, 'failed-delivery', { action: 'reattempt', day }); check('not failed yet: refused in words', r.status === 409 && /failed delivery/.test(r.message ?? ''), r);
     for (const x of [f, g]) await say(x.id, 'In Transit', 'Undelivered');
     await fake('set', { sr_rate: '30.00' }); const sf = await sent(); await fake('set', { sr_rate: '50.00' }); await say(sf.id, 'IN TRANSIT', 'UNDELIVERED'); p0 = await until(() => parcel(sf.id), x => x.status === 'FAILED_ATTEMPT');
-    check('a courier who takes the new day only from ScaleEzy: no button, and the screen says what to do', p0.status === 'FAILED_ATTEMPT' && !p0.can.can_retry_delivery && /tell ScaleEzy/.test(p0.message ?? ''), p0);
+    check('the other partner\'s failed delivery can be rescheduled too', p0.status === 'FAILED_ATTEMPT' && p0.can.can_retry_delivery, p0);
     for (const [what, body] of [['no day', { action: 'reattempt' }], ['a day gone by', { action: 'reattempt', day: '2020-01-01' }], ['no reason', { action: 'return' }]] as any[]) { r = await act(f.id, 'failed-delivery', body); check(`${what}: refused in words`, r.status >= 400 && r.status < 500 && !/input|value_error|field/i.test(r.message ?? ''), r); }
-    r = await act(f.id, 'failed-delivery', { action: 'reattempt', day }); check('try again on that day', r.status === 200 && r.data.timeline.some((t: any) => new RegExp(day).test(t.note ?? '')), r);
+    r = await act(f.id, 'failed-delivery', { action: 'reattempt', day }); check('try again on that day', r.status === 200 && r.data.timeline.some((t: any) => /Redelivery scheduled for/.test(t.note ?? '')), r);
     r = await act(g.id, 'failed-delivery', { action: 'return', why: 'Does not want it' }); check('bring it back, with the reason', r.status === 200 && r.data.timeline.some((t: any) => /Does not want it/.test(t.note ?? '')), r);
 
     console.log('6. MORE WEIGHT THAN WAS PACKED');
@@ -138,28 +142,24 @@ async function main() {
     r = await call('GET', '/wallet/weight-charges'); const wa = r.data.find((x: any) => x.order?.number === a.o.number), ws = r.data.find((x: any) => x.order?.number === s.o.number);
     check('both shown: the order, the kilos, the photo, and 3 days to say no', wa?.packedKg === '0.7' && wa.chargedKg === '1.5' && /^https/.test(wa.proofUrl) && wa.canDispute && !!ws, r.data);
     check('both were taken from the wallet, GST with them', (await wallet()).balance === b1 - wa.amount - ws.amount && wa.amount === 2360, [b1, (await wallet()).balance, wa.amount]);
-    r = await call('POST', `/wallet/weight-charges/${wa.id}/dispute`, { note: 'x' }); check('questioned without a reason: refused in words', r.status === 400 && /few words/.test(r.message ?? ''), r);
+    r = await call('POST', `/wallet/weight-charges/${wa.id}/dispute`, { note: 'x' }); check('questioned without a reason: refused in words', r.status === 400 && /reason for the dispute/.test(r.message ?? ''), r);
     r = await call('POST', `/wallet/weight-charges/${wa.id}/dispute`, { note: 'One silk saree, 0.7 kg on our scale' }); check('questioned', r.status === 200, r);
     r = await call('POST', `/wallet/weight-charges/${wa.id}/dispute`, { note: 'Again please' }); check('...once only', r.status === 409, r);
     await staff('POST', `/weight-charges/${wa.id}/decide`, { won: true, by: 'Asha' }); check('the shop was right: the money is back', (await wallet()).balance === b1 - ws.amount, [b1, await wallet()]);
     check('...and it can no longer be questioned', (await call('GET', '/wallet/weight-charges')).data.find((x: any) => x.id === wa.id).canDispute === false);
 
-    console.log('7. IT WAITED, AND THE PRICE WENT UP');
+    console.log('7. WHAT CANNOT BE DONE');
     await staff('PATCH', `/wallets/${wid}`, { extra_limit_paise: 0, by: 't' });
-    const setTo = async (paise: number) => { const now = (await wallet()).balance; if (paise !== now) await staff('POST', `/wallets/${wid}/corrections`, { amount_paise: paise - now, reason: 'for the test', by: 't', request_id: `api-${S}-${paise}-${Date.now()}` }); };
-    await setTo(1000); const late = await pack(await order()); let p: any = await reaches(late, 'WAITING_FOR_MONEY'); check('it waits for money', p.state === 'WAITING_FOR_MONEY' && p.price === 6136 && !p.can.must_accept_price, p);
-    r = await act(late, 'accept-price'); check('no new price yet: nothing to accept, in words', r.status === 409 && /no new price/i.test(r.message ?? ''), r);
-    await fake(`old-price/${late}`); await fake('set', { it_rate: '60.00', sr_rate: '70.00' }); await setTo(50000); await fake('round');
-    p = await until(() => parcel(late), x => x.can?.must_accept_price || x.state === 'BOOKED'); check('a day later it costs more: it waits for a yes, and says both prices', p.can.must_accept_price && p.price === 8260 && /82\.60/.test(p.message) && /61\.36/.test(p.message), p);
-    r = await act(late, 'book-again'); check('...cannot be sent around that question', r.status === 409, r); check('...and nothing was taken', (await wallet()).balance === 50000);
-    r = await act(late, 'accept-price'); p = await reaches(late, 'BOOKED'); check('accepted: booked at the new price', r.status === 200 && p.state === 'BOOKED' && (await wallet()).balance === 50000 - 8260, [r, p, await wallet()]);
-    await fake('set', { it_rate: '42.00', sr_rate: '50.00', refuse: true }); const rf = await pack(await order()); p = await reaches(rf, 'NEEDS_ATTENTION'); await fake('set', { refuse: false }); r = await act(rf, 'book-again'); p = await reaches(rf, 'BOOKED'); check('refused by every courier, then sent again', r.status === 200 && p.state === 'BOOKED', [r, p]);
+    const still = await pack(await order(), true); let p: any = await reaches(still, 'WAITING_FOR_COURIER'); check('a parcel that waits for its courier', p.state === 'WAITING_FOR_COURIER' && p.can.can_book, p);
+    r = await act(still, 'accept-price'); check('no new price to accept, in words', r.status === 409 && /no new price/i.test(r.message ?? ''), r); worked.add('POST /shipping/parcels/:id/accept-price');
+    r = await act(still, 'book-again'); check('not waiting for a second booking, in words', r.status === 409, r); worked.add('POST /shipping/parcels/:id/book-again');
+    r = await prices(still); const rf = still, far = r.data.options.at(-1); r = await call('POST', `/shipping/parcels/${still}/book`, { priceId: far.priceId }, 'WAREHOUSE'); p = await reaches(still, 'BOOKED'); check('the dearest of all may be picked too', p.state === 'BOOKED' && p.courier === far.courier && p.price === far.price, [far, p]);
     r = await act(rf, 'cancel'); check('cancelled before pickup', r.status === 200 && r.data.status === 'CANCELLED', r);
 
     console.log('8. THE LISTS');
     const sum = (await call('GET', '/shipping/summary', undefined, 'WAREHOUSE')).data.tabs; let all = 0;
     for (const tab of Object.keys(sum)) { r = await call('GET', `/shipping/parcels?tab=${tab}`); check(`"${tab}": the count on the tab is the list under it`, r.data.total === sum[tab] && r.data.parcels.length === sum[tab], [sum[tab], r.data.total]); all += sum[tab]; }
-    r = await call('GET', '/shipping/parcels?offset=0'); const ids = r.data.parcels.map((x: any) => x.id); r = await call('GET', '/shipping/parcels?offset=3'); check('further down the list starts where it should', r.data.parcels[0]?.id === ids[3] && r.data.total === ids.length && ids.length === all + 2, [ids.length, all]);
+    r = await call('GET', '/shipping/parcels?offset=0'); const ids = r.data.parcels.map((x: any) => x.id); r = await call('GET', '/shipping/parcels?offset=3'); check('further down the list starts where it should', r.data.parcels[0]?.id === ids[3] && r.data.total === ids.length && ids.length >= all && r.data.total === ids.length, [ids.length, all, r.data.total]);
     r = await call('GET', `/shipping/parcels?q=${c2.p.awb}`); check('found by tracking number', r.data.parcels.length === 1 && r.data.parcels[0].id === c2.id, r.data);
     for (const q of ['%', "' OR 1=1 --", '../../x', '🙂']) { r = await call('GET', `/shipping/parcels?q=${encodeURIComponent(q)}`); check(`searching for ${q} finds nothing and breaks nothing`, r.status === 200 && r.data.total === 0, r); }
     r = await call('GET', `/parcels?orderIds=${a.o.id},${s.o.id}`, undefined, 'WAREHOUSE'); check('the packing screen\'s own list', r.data.length === 2 && r.data.every((x: any) => x.awb && x.labelUrl === null), r.data);

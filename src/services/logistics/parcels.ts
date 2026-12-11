@@ -136,8 +136,8 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
   const salesOrderId = typeof body?.salesOrderId === 'string' ? body.salesOrderId : '';
   if (!salesOrderId) throw badRequest('Which order is missing.');
   const kg = Number(body?.weightKg);
-  if (!Number.isFinite(kg) || kg <= 0) throw badRequest('Weigh the parcel and enter its weight in kg.');
-  if (kg > MAX_KG) throw badRequest(`${kg} kg is more than one parcel can be (${MAX_KG} kg). Check the weight.`);
+  if (!Number.isFinite(kg) || kg <= 0) throw badRequest('Please enter the parcel weight in kg.');
+  if (kg > MAX_KG) throw badRequest(`${kg} kg exceeds the limit of ${MAX_KG} kg per parcel. Please check the weight.`);
   const weightGrams = Math.round(kg * 1000);
 
   // The box: one of the shop's sizes by name, or sides typed for this parcel.
@@ -160,22 +160,22 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
   if (!order) throw notFound('That order was not found.');
   // The person who receives it (a gift's receiver, else the buyer): their address and the number the courier rings.
   const to = receiverOf(order);
-  if (!to.address) throw badRequest('This order has no delivery address. Add it on the order, then pack it.');
-  if (!to.phone) throw badRequest('This order has no phone number for the courier. Add it on the order, then pack it.');
+  if (!to.address) throw badRequest('A delivery address is required. Please add it to the order before packing.');
+  if (!to.phone) throw badRequest('A customer phone number is required for delivery. Please add it to the order before packing.');
   // The pickup: the courier comes to this store, so Logistics needs its address and phone.
   if (!order.location.address?.trim() || !order.location.phone?.trim()) {
-    throw badRequest(`${order.location.name} has no ${!order.location.address?.trim() ? 'address' : 'phone number'} saved, so the courier cannot be sent to pick up. Add it in Settings → Stock locations, then pack.`);
+    throw badRequest(`${order.location.name} has no ${!order.location.address?.trim() ? 'address' : 'phone number'} saved, which is required for courier pickup. Please add it in Settings → Stock locations before packing.`);
   }
 
   // Where Logistics books by itself, what a courier would refuse is said now, not after the box is closed.
   if (configured()) {
     const first = (await fixFirst(clientId, salesOrderId, Array.isArray(body?.items) ? body.items.map((i: any) => String(i?.salesOrderItemId)) : undefined))[0];
-    if (first) throw badRequest(first.say);
+    if (first) throw Object.assign(badRequest(first.say), { details: { code: 'FIX_FIRST', fix: [first] } });
   }
 
   return runTransaction(async (tx) => {
     const dispatch = await dispatchService.dispatchInTransaction(tx, clientId, salesOrderId, body?.items ?? [], {});
-    const payload = await payloadFor(tx, clientId, salesOrderId, dispatch, { box, weightGrams, by, priceId: /^[A-Za-z0-9_.:-]{4,100}$/.test(String(body?.shippingPriceId ?? '')) ? String(body.shippingPriceId) : null });
+    const payload = await payloadFor(tx, clientId, salesOrderId, dispatch, { box, weightGrams, by });
     const parcel = await tx.logisticsParcel.create({
       data: {
         clientId, salesOrderId, dispatchId: dispatch.id, locationId: payload.pickup.location_id,
@@ -191,7 +191,7 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
   }, {
     label: 'pack an order for Logistics',
     isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-    tooSlowMessage: 'Packing took too long, so nothing was recorded. Try again.'
+    tooSlowMessage: 'Packing could not be completed in time and nothing was recorded. Please try again.'
   });
 }
 
@@ -218,18 +218,18 @@ export async function fixFirst(clientId: string, salesOrderId: string, itemIds?:
   });
   if (!o) throw notFound('That order was not found.');
   const to = receiverOf(o), out: FixFirst[] = [];
-  if (!to.address) out.push({ say: 'This order has no delivery address. Add it on the order.', fix: 'order' });
-  else if (!PINCODE.test(to.address)) out.push({ say: 'The delivery address has no 6-digit PIN code. Add it on the order.', fix: 'order' });
+  if (!to.address) out.push({ say: 'A delivery address is required. Please add it to the order.', fix: 'order' });
+  else if (!PINCODE.test(to.address)) out.push({ say: 'The delivery address needs a 6-digit PIN code. Please add it to the order.', fix: 'order' });
   const digits = String(to.phone ?? '').replace(/\D/g, '').replace(/^(91(?=\d{10}$)|0(?=\d{10}$))/, '');
-  if (!/^[6-9]\d{9}$/.test(digits)) out.push({ say: to.phone ? `${to.phone} is not a 10-digit Indian mobile number, and the courier rings it. Change it on the order.` : 'This order has no phone number for the courier. Add it on the order.', fix: 'order' });
-  if (!to.name?.trim()) out.push({ say: 'The customer has no name. Add it on the order.', fix: 'order' });
+  if (!/^[6-9]\d{9}$/.test(digits)) out.push({ say: to.phone ? `${to.phone} is not a valid 10-digit mobile number. Please update it on the order.` : 'A customer phone number is required for delivery. Please add it to the order.', fix: 'order' });
+  if (!to.name?.trim()) out.push({ say: 'A customer name is required. Please add it to the order.', fix: 'order' });
   const seen = new Set<string>();
   for (const i of o.items) {
     const p = i.variant.product;
     if (itemIds && !itemIds.includes(i.id)) continue;
     if (p.isService || seen.has(p.id) || (i.hsnCode || i.variant.hsnCode || p.hsnCode || '').trim().length >= 2) continue;
     seen.add(p.id);
-    out.push({ say: `${p.title} has no HSN code, and couriers ask for it. Add it on the product.`, fix: 'product', productId: p.id });
+    out.push({ say: `${p.title} needs an HSN code for shipping. Please add it to the product.`, fix: 'product', productId: p.id });
   }
   return out;
 }
@@ -245,7 +245,7 @@ export function codMinorFor(o: { total: any; roundOff: any; writtenOff: any; sou
 }
 
 /** Everything Logistics needs to book the courier, read inside the packing transaction. */
-async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispatch: any, p: { box: { name: string | null; l: number; w: number; h: number }; weightGrams: number; by: { name: string | null }; priceId?: string | null }) {
+async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispatch: any, p: { box: { name: string | null; l: number; w: number; h: number }; weightGrams: number; by: { name: string | null } }) {
   const o = await tx.salesOrder.findUniqueOrThrow({
     where: { id: salesOrderId },
     select: {
@@ -297,8 +297,8 @@ async function payloadFor(tx: any, clientId: string, salesOrderId: string, dispa
     items,
     sub_total: Math.round(items.reduce((t: number, i: any) => t + i.selling_price * i.units * 100, 0)) / 100,
     package: { box: p.box.name, length_cm: p.box.l, breadth_cm: p.box.w, height_cm: p.box.h, weight_kg: p.weightGrams / 1000 },
-    // The price the packer was shown: then that is the one charged (shipping.price).
-    ...(p.priceId ? { shipping_price_id: p.priceId } : {}),
+    // The shop compares the couriers and books one on its Logistics page; until then nothing is priced, held or booked.
+    choose_courier: true,
     packed_by: p.by.name,
     packed_at: new Date().toISOString()
   };

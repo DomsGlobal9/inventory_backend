@@ -1,9 +1,8 @@
 import { prisma } from '../../lib/prisma';
 import { badRequest, conflict, notFound } from '../../utils/httpError';
-import { toMinor } from '../pricing';
-import { receiverOf } from '../shipping/receiver';
 import { call, configured, hasScreens, pdf, seg, shopPath } from './api';
-import { boxes, codMinorFor, fixFirst, isOn, PINCODE } from './parcels';
+import { courierName, friendly } from './words';
+import { isOn } from './parcels';
 
 /**
  * What a shop sees and does about shipping (PLAN-logistics.md 14): its wallet, the price before a box is closed, and its
@@ -60,14 +59,14 @@ export async function payments(clientId: string) {
   ]);
   return {
     // One never paid is asked about for two days, then it is only clutter. A payment that failed stays CREATED, with why.
-    online: online.filter(r => r.status !== 'CREATED' || ageOf(r.created_at) < 2 * 86_400_000).slice(0, 20).map(r => ({ id: r.id, amount: Math.round(Number(r.amount) * 100), status: r.status, at: r.created_at, message: ['FAILED', 'CREATED'].includes(r.status) ? r.message ?? null : null })),
+    online: online.filter(r => r.status !== 'CREATED' || ageOf(r.created_at) < 2 * 86_400_000).slice(0, 20).map(r => ({ id: r.id, amount: Math.round(Number(r.amount) * 100), status: r.status, at: r.created_at, message: ['FAILED', 'CREATED'].includes(r.status) && r.message ? friendly(r.message, 'The payment was not successful. Please try again.') : null })),
     bank: bank.filter(r => r.method !== 'ONLINE').slice(0, 20).map(r => ({ id: r.id, amount: r.amount_paise, utr: r.utr, method: r.method, state: r.state, at: r.created_at, by: r.requested_by, note: r.state === 'REJECTED' ? r.note ?? null : null }))
   };
 }
 
 const rupeesIn = (v: unknown) => {
   const paise = Math.round(Number(v) * 100);
-  if (!Number.isFinite(paise) || paise <= 0 || paise > 500_000_00) throw badRequest('Type an amount up to ₹5,00,000.');
+  if (!Number.isFinite(paise) || paise <= 0 || paise > 500_000_00) throw badRequest('Please enter an amount up to ₹5,00,000.');
   return paise;
 };
 
@@ -80,7 +79,7 @@ export async function startRecharge(clientId: string, body: any, by: By) {
   return { id: r.recharge.id, checkout: { key: c.key_id, order_id: c.order_id, amount: c.amount, currency: c.currency, name: c.name, description: c.description, mode: c.mode } };
 }
 const rechargeView = (r: any) => ({ id: r.id, status: r.status, amount: Math.round(Number(r.amount) * 100), credited: r.credited == null ? null : Math.round(Number(r.credited) * 100), message: r.message ?? null });
-const whole = (v: unknown) => { const n = Number(v); if (!Number.isInteger(n) || n < 1) throw notFound('That payment was not found.'); return n; };
+const whole = (v: unknown) => { const n = Number(v); if (!Number.isInteger(n) || n < 1) throw notFound('This payment was not found.'); return n; };
 export async function verifyRecharge(clientId: string, id: unknown, body: any) {
   await must(clientId);
   const pick = (k: string) => String(body?.[k] ?? '');
@@ -96,7 +95,7 @@ export async function checkRecharge(clientId: string, id: unknown) {
 export async function bankPayment(clientId: string, body: any, by: By) {
   await must(clientId);
   const utr = String(body?.utr ?? '').trim();
-  if (utr.length < 6 || utr.length > 60) throw badRequest('Type the payment number (UTR) from your bank or UPI app.');
+  if (utr.length < 6 || utr.length > 60) throw badRequest('Please enter the transaction reference (UTR) from your bank or UPI app.');
   const r = await call('POST', `${shopPath(clientId)}/wallet/bank-recharges`, { body: { amount_paise: rupeesIn(body?.amount), utr, method: body?.method === 'BANK' ? 'BANK' : 'UPI', by: nameOf(by) } });
   return { id: r.id, amount: r.amount_paise, utr: r.utr, state: r.state, at: r.created_at };
 }
@@ -113,7 +112,7 @@ export async function weightCharges(clientId: string) {
 export async function disputeWeight(clientId: string, id: unknown, body: any, by: By) {
   await must(clientId);
   const note = String(body?.note ?? '').trim().slice(0, 400);
-  if (note.length < 3) throw badRequest('Say in a few words why the weight is wrong.');
+  if (note.length < 3) throw badRequest('Please enter the reason for the dispute.');
   await call('POST', `${shopPath(clientId)}/wallet/weight-charges/${whole(id)}/dispute`, { body: { note: `${note} (${nameOf(by).slice(0, 90)})` } });
   return { sent: true };
 }
@@ -127,42 +126,36 @@ export async function cod(clientId: string) {
   };
 }
 
-/* ── the price, before the box is closed ─────────────────────────────────────────────────────── */
+/* ── the couriers' prices, and booking the one chosen ────────────────────────────────────────── */
 
-/** What sending this box costs. Free to ask. `priceId` goes with the pack, so this is the price charged. */
-export async function price(clientId: string, body: any) {
-  await must(clientId);
-  const kg = Number(body?.weightKg);
-  if (!Number.isFinite(kg) || kg <= 0 || kg > 100) throw badRequest('Weigh the parcel and enter its weight in kg.');
-  const box = (await boxes(clientId)).find(b => b.name.toLowerCase() === String(body?.box ?? '').trim().toLowerCase());
-  if (!box) throw badRequest('Choose one of your box sizes.');
-  const order = await prisma.salesOrder.findFirst({
-    where: { id: String(body?.salesOrderId ?? ''), clientId, deletedAt: null },
-    select: {
-      id: true, locationId: true, total: true, roundOff: true, writtenOff: true, sourceSystem: true, payOnDelivery: true, shippingAddress: true, customerName: true, customerPhone: true,
-      customer: { select: { name: true, phone: true } }, payments: { select: { kind: true, amount: true } },
-      dispatches: { where: { status: { not: 'CANCELLED' } }, select: { id: true }, take: 1 }
-    }
+/**
+ * Every courier that can take this parcel, cheapest first (11 Dec 2026, the owner: packing only sends the parcel, the person
+ * compares and books on the Logistics page). Free to ask. Each has its own priceId, which is what is booked: which partner
+ * is behind it, only Logistics knows. The same courier twice is one line, at the lower price.
+ */
+export async function prices(clientId: string, id: unknown) {
+  const r = await call('GET', `${parcelPath(clientId, await ownParcel(clientId, id))}/prices`).catch(e => {
+    throw e?.statusCode === 404 ? conflict('This parcel is still being sent to Logistics. Please try again in a few seconds.') : e;
   });
-  if (!order) throw notFound('That order was not found.');
-  const fix = await fixFirst(clientId, order.id, Array.isArray(body?.itemIds) ? body.itemIds.map(String) : undefined);
-  if (fix.length) throw Object.assign(badRequest(fix[0].say), { details: { code: 'FIX_FIRST', fix } });
-  const pin = PINCODE.exec(receiverOf(order).address!)![0];
-  const r = await call('POST', `${shopPath(clientId)}/shipping-price`, {
-    body: {
-      location_id: order.locationId, delivery_postcode: pin, weight: kg, length: box.lengthCm, breadth: box.breadthCm, height: box.heightCm,
-      cod: codMinorFor(order, !order.dispatches.length) > 0, declared_value: toMinor(order.total) / 100
-    }
-  });
-  return {
-    priceId: r.price_id, price: r.price_paise, returnPrice: r.return_price_paise, courier: r.courier_name, days: r.estimated_delivery_days ?? null,
-    walletInUse: !!r.wallet_in_use, enough: !!r.enough, shortBy: r.short_by_paise
-  };
+  const all = (r.options as any[]).filter(o => o?.price_id && Number.isFinite(o.price_paise)).map(o => ({
+    priceId: String(o.price_id), courier: courierName(o.courier_name), price: o.price_paise as number, returnPrice: (o.return_price_paise ?? null) as number | null,
+    days: (o.estimated_delivery_days ?? null) as number | null, enough: o.enough !== false, shortBy: Number(o.short_by_paise) || 0
+  })).sort((a, b) => a.price - b.price || (a.days ?? 99) - (b.days ?? 99));
+  const seen = new Set<string>(), out = all.filter(o => { const k = o.courier.toLowerCase(); return seen.has(k) ? false : !!seen.add(k); });
+  if (!out.length) throw conflict('No courier is available for this parcel right now. Please verify the PIN code and weight, or try again later.');
+  const days = out.map(o => o.days).filter((d): d is number => d != null), quickest = new Set(days).size > 1 ? Math.min(...days) : null;
+  const fastest = quickest == null ? -1 : out.findIndex(o => o.days === quickest);
+  return { walletInUse: !!r.wallet_in_use, partial: r.partial === true, validUntil: r.valid_until ?? null, options: out.map((o, i) => ({ ...o, cheapest: i === 0, fastest: i === fastest })) };
+}
+export async function book(clientId: string, id: unknown, body: any, by: By) {
+  const own = await ownParcel(clientId, id), priceId = String(body?.priceId ?? '');
+  if (!/^[A-Za-z0-9_.:-]{4,100}$/.test(priceId)) throw badRequest('Please select a courier.');
+  return shown(clientId, await call('POST', `${parcelPath(clientId, own)}/book`, { body: { price_id: priceId, by: nameOf(by) }, timeoutMs: 130_000 }));
 }
 
 /* ── parcels ─────────────────────────────────────────────────────────────────────────────────── */
 
-export const TABS = ['to_fix', 'being_booked', 'to_hand_over', 'on_the_way', 'failed_attempts', 'returning', 'delivered'] as const;
+export const TABS = ['to_book', 'to_fix', 'being_booked', 'to_hand_over', 'on_the_way', 'failed_attempts', 'returning', 'delivered'] as const;
 type OurOrder = { id: string; number: string | null; customer: string | null; place: string | null; dispatchId: string };
 
 /** The order and customer behind each parcel: ours, never asked of Logistics. */
@@ -174,34 +167,49 @@ async function ordersOf(clientId: string, parcelIds: string[]): Promise<Map<stri
     return [r.id, { id: r.salesOrderId, number: p?.order_number ?? null, customer: p?.customer?.name ?? null, place: p?.customer?.address?.pincode ?? null, dispatchId: r.dispatchId }];
   }));
 }
-/** Two couriers refusing for the same reason is one reason to read, not two. */
-const once = (text: unknown) => (typeof text === 'string' && text ? text.replace(/^([^:]*: )?(.*)$/s, (_, head = '', rest) => head + [...new Set(String(rest).split('; '))].join('; ')) : null);
+/** Why it waits. Never a courier's raw answer, and never nothing: a parcel that needs somebody says what to do. */
+const reason = (p: any) => friendly(p.message, p.state === 'NEEDS_ATTENTION' ? 'No courier could accept this parcel. Please verify the address and phone number, then try again. If it continues, contact ScaleEzy.'
+  : ['UNKNOWN', 'WAITING_FOR_SCALEEZY'].includes(p.state) ? 'This parcel is with ScaleEzy for review. No action is needed from you.' : null as any);
 const view = (p: any, order: OurOrder | null) => ({
-  id: p.parcel_id, orderNumber: p.order_number, dispatchNumber: p.dispatch_number, state: p.state, status: p.status ?? null, statusAt: p.status_at ?? null, message: once(p.message) ?? (p.status === 'FAILED_ATTEMPT' && !p.can?.can_retry_delivery ? 'Ring the customer and agree a day, then tell ScaleEzy. This courier takes the new day from ScaleEzy.' : null),
-  courier: p.courier_name ?? null, awb: p.awb ?? null, trackingUrl: p.tracking_url ?? null, price: p.price_paise ?? null, returnPrice: p.return_price_paise ?? null,
+  id: p.parcel_id, orderNumber: p.order_number, dispatchNumber: p.dispatch_number, state: p.state, status: p.status ?? null, statusAt: p.status_at ?? null, message: reason(p) ?? (p.status === 'FAILED_ATTEMPT' && !p.can?.can_retry_delivery ? 'Redelivery for this courier is arranged by ScaleEzy. Please confirm a day with the customer and contact ScaleEzy.' : null),
+  courier: p.courier_name ? courierName(p.courier_name) : null, awb: p.awb ?? null, trackingUrl: p.tracking_url ?? null, price: p.price_paise ?? null, returnPrice: p.return_price_paise ?? null,
   paid: !!p.paid, refunded: p.refunded_paise ?? 0, cod: p.cod_paise ?? 0, waitingSince: p.waiting_since ?? null, bookedAt: p.booked_at ?? null, packedAt: p.received_at ?? null,
-  can: p.can, timeline: p.timeline ?? null, order
+  can: p.can, timeline: p.timeline ? p.timeline.map((t: any) => ({ ...t, note: friendly(t.note) })) : null, order
 });
+
+/**
+ * Packed a moment ago and not at Logistics yet (our message to it takes a second or two). The packer has just landed on
+ * "To book", so the order shows there at once, as being sent, instead of seeming lost. Ours first, then one question each.
+ */
+async function onTheirWay(clientId: string) {
+  const rows = await prisma.logisticsParcel.findMany({ where: { clientId, status: 'READY', packedAt: { gt: new Date(Date.now() - 10 * 60_000) } }, orderBy: { packedAt: 'desc' }, take: 10, select: { id: true } });
+  const seen = await Promise.all(rows.map(r => call('GET', parcelPath(clientId, r.id), { timeoutMs: 6_000 }).then(() => null, e => (e?.statusCode === 404 ? r.id : null))));
+  return Promise.all(seen.filter((id): id is string => !!id).map(id => one(clientId, id)));
+}
 
 /** How many are on each tab. Nothing about money: that is the wallet's own route, with its own permission. */
 export async function summary(clientId: string) {
   await must(clientId);
-  return { tabs: (await call('GET', `${shopPath(clientId)}/shipping-summary`)).tabs };
+  const [there, coming] = await Promise.all([call('GET', `${shopPath(clientId)}/shipping-summary`), onTheirWay(clientId)]);
+  return { tabs: { ...there.tabs, to_book: (there.tabs.to_book ?? 0) + coming.length } };
 }
 export async function list(clientId: string, q: any) {
   await must(clientId);
   const tab = TABS.includes(q?.tab) ? q.tab : null;
   const find = typeof q?.q === 'string' ? q.q.trim().slice(0, 60) : '';
   const offset = Math.max(0, Math.trunc(Number(q?.offset) || 0));
+  const coming = tab === 'to_book' && !find && !offset ? await onTheirWay(clientId) : [];
   const r = await call('GET', `${shopPath(clientId)}/parcels?limit=50&offset=${offset}${tab ? `&tab=${tab}` : ''}${find ? `&q=${seg(find)}` : ''}`);
   const ours = await ordersOf(clientId, r.parcels.map((p: any) => p.parcel_id));
-  return { total: r.total, parcels: r.parcels.map((p: any) => view(p, ours.get(p.parcel_id) ?? null)) };
+  // It may have arrived between the two questions: then it is there once, as Logistics has it.
+  const new1 = coming.filter(c => !r.parcels.some((p: any) => p.parcel_id === c.id));
+  return { total: r.total + new1.length, parcels: [...new1, ...r.parcels.map((p: any) => view(p, ours.get(p.parcel_id) ?? null))] };
 }
 const parcelPath = (clientId: string, id: string) => `${shopPath(clientId)}/parcels/${seg(id)}`;
 async function ownParcel(clientId: string, id: unknown) {
   await must(clientId);
   const row = await prisma.logisticsParcel.findFirst({ where: { id: String(id ?? ''), clientId }, select: { id: true } });
-  if (!row) throw notFound('That parcel was not found.');
+  if (!row) throw notFound('This parcel was not found.');
   return row.id;
 }
 const shown = async (clientId: string, p: any) => view(p, (await ordersOf(clientId, [p.parcel_id])).get(p.parcel_id) ?? null);
@@ -245,8 +253,8 @@ export async function askPickup(clientId: string, id: unknown) {
 export async function failedDelivery(clientId: string, id: unknown, body: any, by: By) {
   const own = await ownParcel(clientId, id);
   const again = body?.action !== 'return';
-  if (again && !/^\d{4}-\d{2}-\d{2}$/.test(String(body?.day ?? ''))) throw badRequest('Choose the day to try again.');
-  if (!again && String(body?.why ?? '').trim().length < 3) throw badRequest('Say why it should come back.');
+  if (again && !/^\d{4}-\d{2}-\d{2}$/.test(String(body?.day ?? ''))) throw badRequest('Please select the redelivery day.');
+  if (!again && String(body?.why ?? '').trim().length < 3) throw badRequest('Please enter the reason for the return.');
   return shown(clientId, await call('POST', `${parcelPath(clientId, own)}/failed-delivery`, {
     body: again ? { action: 'reattempt', reattempt_date: body.day, by: nameOf(by) } : { action: 'return', remark: String(body.why).trim().slice(0, 200), by: nameOf(by) }
   }));

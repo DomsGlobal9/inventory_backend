@@ -3,12 +3,12 @@
  * running its real code with pretend couriers and a pretend Razorpay (PLAN-help/local-logistics/run.py, 4026).
  *   A. the Console's one switch: both sides, and back again when Logistics does not answer
  *   B. who may see what: owner, packer, salesperson, another shop
- *   C. the price before the box is closed, and the wallet switched on
+ *   C. what a courier would refuse is said before packing; packed, it waits with every courier's price and nothing is charged
  *   D. money in: online (paid, closed, wrong signature, twice) and by bank
- *   E. packed, booked, charged once at the price shown; the label; no courier partner named anywhere
+ *   E. a courier picked and booked, charged once at the price shown; the label; no courier partner named anywhere
  *   F. cancelled before pickup: money back, pieces back, the order packs again; the books and the points are right
- *   G. waiting for money, and going by itself once it arrives
- *   H. refused by the couriers: cancel, put the address right, pack again
+ *   G. not enough money: refused, nothing kept; money added: booked
+ *   H. refused by the courier picked: no other is booked instead; cancel, put the address right, pack again
  *   I. on the way, delivery failed, try again, back to the shop; a collected parcel is never "unpacked"
  *   J. part of an order packed and unpacked; a message sent twice
  *   K. switching off
@@ -60,8 +60,11 @@ async function main() {
   };
   type O = Awaited<ReturnType<typeof order>>;
   const state = async (o: O) => { const r = await prisma.salesOrder.findUniqueOrThrow({ where: { id: o.id }, include: { items: true } }); return `${r.status}:${r.items[0].fulfilledQty}`; };
-  const price = (o: O, who: any = 'WAREHOUSE') => call('POST', '/shipping/price', { salesOrderId: o.id, box: 'Medium', weightKg: 0.7 }, who);
-  const pack = async (o: O, quantity = 2, priceId?: string) => call('POST', '/parcels', { salesOrderId: o.id, items: [{ salesOrderItemId: o.item, quantity }], box: 'Medium', weightKg: 0.7, ...(priceId ? { shippingPriceId: priceId } : {}) }, 'WAREHOUSE');
+  /** Packed and sent; then the couriers' prices; then one booked (the cheapest, unless told). */
+  const send = async (o: O, quantity = 2) => call('POST', '/parcels', { salesOrderId: o.id, items: [{ salesOrderItemId: o.item, quantity }], box: 'Medium', weightKg: 0.7 }, 'WAREHOUSE');
+  const prices = (id: string, who: any = 'WAREHOUSE') => until(() => call('GET', `/shipping/parcels/${id}/prices`, undefined, who), r => !/still being sent/.test(r.message ?? ''), 15_000);
+  const book = (id: string, priceId: string, who: any = 'WAREHOUSE') => call('POST', `/shipping/parcels/${id}/book`, { priceId }, who);
+  const pack = async (o: O, quantity = 2) => { const p = await send(o, quantity); if (p.status >= 300) return p; const q = await prices(p.data.id); if (q.status === 200) await book(p.data.id, q.data.options[0].priceId); return p; };
   const parcel = (id: string) => call('GET', `/shipping/parcels/${id}`);
   const reaches = (id: string, ...states: string[]) => until(() => parcel(id), r => states.includes(r.data?.state), 25_000);
   const money = async () => { const w = (await call('GET', '/wallet')).data; return w ? `${w.balance}/${w.held}` : 'none'; };
@@ -81,7 +84,7 @@ async function main() {
     const lines = Object.fromEntries(r.data.checks.map((c: any) => [c.key, c.ok]));
     await prisma.product.update({ where: { id: theProduct }, data: { hsnCode: '5007' } });
     check('the store is not linked to a pickup: it warns', lines.pickups === false && lines.addresses === true && r.data.reached, r.data.checks);
-    r = await price(await order()); check('a price before the pickup is linked: a sentence, not an error', r.status === 409 && /setting up courier pickups/i.test(r.message ?? ''), r);
+    const early = await order(), ep = await send(early); r = await prices(ep.data.id); check('prices before the pickup is linked: a sentence, not an error', r.status === 409 && /pickup is being set up/i.test(r.message ?? ''), r);
     await direct('PUT', `/inventory/shops/${C}/pickups/${shop.locationId}`, { name: 'Main', postcode: '500001', shiprocket_location: 'Primary', ithink_warehouse_id: 94 });
     r = await con('GET', '/logistics'); check('linked: the warning goes', r.data.checks.find((c: any) => c.key === 'pickups').ok === true, r.data.checks);
     noNames('the Console\'s answer', r.data);
@@ -98,19 +101,26 @@ async function main() {
 
     console.log('C. THE PRICE, AND THE WALLET SWITCHED ON');
     await prisma.product.update({ where: { id: theProduct }, data: { hsnCode: '5007' } });
-    const first = await order();
-    r = await price(first); check('the price: (42 + 10) + 18% GST = ₹61.36, and no wallet needed yet', r.status === 200 && r.data.price === 6136 && r.data.walletInUse === false && r.data.enough === true, r);
+    r = await prices(ep.data.id); check('the pickup is linked: that parcel has its prices now', r.status === 200 && r.data.options.length >= 2, r); await call('POST', `/shipping/parcels/${ep.data.id}/cancel`, {}, 'WAREHOUSE');
     await prisma.customer.update({ where: { id: shop.customerId }, data: { email: null } });
     await prisma.product.update({ where: { id: theProduct }, data: { hsnCode: null } }); const bare = await order();
-    r = await price(bare); check('a product with no HSN code: said before packing, with the product to open', r.status === 400 && /HSN/.test(r.message ?? ''), r);
-    const sBare = await stock(); r = await pack(bare); check('...and packing it is refused, nothing moved', r.status === 400 && /HSN/.test(r.message ?? '') && await stock() === sBare && await state(bare) === 'CONFIRMED:0', r);
-    await prisma.product.update({ where: { id: theProduct }, data: { hsnCode: '5007' } }); r = await price(bare); check('the code added to the product: ready', r.status === 200, r);
-    r = await con('PUT', '/logistics/wallet', { on: true }); check('the Console switches the wallet on', r.status === 200 && r.data.wallet.payFromWallet === true, r);
-    r = await price(first); check('now it is short by the whole price', r.data.walletInUse && !r.data.enough && r.data.shortBy === 6136, r);
-    for (const [what, o, body, says] of [['no PIN code', await order(null), {}, /PIN code/], ['no weight', first, { weightKg: 0 }, /weight/i], ['an unknown box', first, { box: 'Sofa' }, /box/i]] as any[]) {
-      r = await call('POST', '/shipping/price', { salesOrderId: o.id, box: 'Medium', weightKg: 0.7, ...body }, 'WAREHOUSE'); check(`${what}: told in words`, r.status === 400 && says.test(r.message ?? ''), r);
+    const sBare = await stock(); r = await send(bare); check('a product with no HSN code: refused before packing, with the product to open, nothing moved', r.status === 400 && /HSN/.test(r.message ?? '') && (r.body.details ?? r.body.error?.details)?.fix?.[0]?.productId === theProduct && await stock() === sBare && await state(bare) === 'CONFIRMED:0', r);
+    await prisma.product.update({ where: { id: theProduct }, data: { hsnCode: '5007' } });
+    for (const [what, o, body, says] of [['no PIN code', await order(null), {}, /PIN code/], ['no weight', bare, { weightKg: 0 }, /weight/i], ['an unknown box', bare, { box: 'Sofa' }, /box/i]] as any[]) {
+      r = await call('POST', '/parcels', { salesOrderId: o.id, items: [{ salesOrderItemId: o.item, quantity: 2 }], box: 'Medium', weightKg: 0.7, ...body }, 'WAREHOUSE'); check(`${what}: told in words, nothing packed`, r.status === 400 && says.test(r.message ?? '') && await state(o) === 'CONFIRMED:0', r);
     }
-    r = await req(`token=${other.tokens.SUPER_ADMIN}`, 'POST', '/logistics/shipping/price', { salesOrderId: first.id, box: 'Medium', weightKg: 1 }); check('another shop is not on Logistics', r.status === 409, r);
+    r = await con('PUT', '/logistics/wallet', { on: true }); check('the Console switches the wallet on', r.status === 200 && r.data.wallet.payFromWallet === true, r);
+    await prisma.loyaltySettings.upsert({ where: { clientId: C }, create: { clientId: C, enabled: true, earnOnlineShop: true, pointsPer100: 1 }, update: { enabled: true, earnOnlineShop: true } });
+    const points = async () => (await prisma.customer.findUniqueOrThrow({ where: { id: shop.customerId } })).loyaltyPoints; const p0 = await points();
+    const first = await order(), before = await stock(), sentOut = await send(first), id1 = sentOut.data.id; check('packed and sent', sentOut.status === 201 || sentOut.status === 200, sentOut);
+    { const now = (await call('GET', '/shipping/parcels?tab=to_book', undefined, 'WAREHOUSE')).data; check('it is on the Logistics page at once, even while it is still on its way there', now.parcels.filter((p: any) => p.id === id1).length === 1 && now.total === now.parcels.length, now); }
+    r = await reaches(id1, 'WAITING_FOR_COURIER'); check('it lands in Logistics by itself and waits: nothing booked, no courier, no charge', r.data.state === 'WAITING_FOR_COURIER' && !r.data.awb && r.data.can.can_book && r.data.can.can_cancel && r.data.price === null && await money() === '0/0', r.data);
+    check('it is under "To book"', (await call('GET', '/shipping/parcels?tab=to_book')).data.parcels.some((p: any) => p.id === id1) && (await call('GET', '/shipping/summary')).data.tabs.to_book === 1);
+    r = await prices(id1); const opts = r.data.options; check('every courier with its price, cheapest first: (42 + 10) + 18% GST = ₹61.36', r.status === 200 && opts[0].price === 6136 && opts[0].cheapest && opts.length >= 5 && opts.every((o: any, i: number) => !i || o.price >= opts[i - 1].price), opts);
+    check('each courier once, names tidy, one fastest', new Set(opts.map((o: any) => o.courier.toLowerCase())).size === opts.length && !opts.some((o: any) => /_|\d\s*kg/i.test(o.courier)) && opts.filter((o: any) => o.fastest).length === 1 && opts.find((o: any) => o.fastest).days === Math.min(...opts.map((o: any) => o.days)), opts); noNames('the prices', r.data);
+    check('the wallet is empty: every price says how much is missing', opts.every((o: any) => !o.enough && o.shortBy === o.price), opts);
+    r = await req(`token=${other.tokens.SUPER_ADMIN}`, 'GET', `/logistics/shipping/parcels/${id1}/prices`); check('another shop gets no prices of ours', [404, 409].includes(r.status), r);
+    r = await call('GET', `/shipping/parcels/${id1}/prices`, undefined, 'SALES'); check('a salesperson gets none', r.status === 403, r.status);
 
     console.log('D. MONEY IN');
     r = await call('POST', '/wallet/recharges', { amount: 100 }); check('₹100 is under the smallest (₹500), in words', r.status === 400 && /500/.test(r.message ?? ''), r);
@@ -132,16 +142,17 @@ async function main() {
     check('ScaleEzy sees the money: ₹1,500 in all', await money() === '150000/0', await money());
 
     console.log('E. PACKED AND BOOKED');
-    await prisma.loyaltySettings.upsert({ where: { clientId: C }, create: { clientId: C, enabled: true, earnOnlineShop: true, pointsPer100: 1 }, update: { enabled: true, earnOnlineShop: true } });
-    const points = async () => (await prisma.customer.findUniqueOrThrow({ where: { id: shop.customerId } })).loyaltyPoints; const p0 = await points();
-    const before = await stock();
-    r = await price(first); const shownPrice = r.data.price; await fake('set', { it_rate: '47.00' });   // dearer a moment later
-    const pk = await pack(first, 2, r.data.priceId); check('packed', pk.status === 201 || pk.status === 200, pk);
-    const id1 = pk.data.id;
-    r = await reaches(id1, 'BOOKED'); check('booked by itself', r.data.state === 'BOOKED' && !!r.data.awb && r.data.courier === 'Delhivery', r.data);
-    check('charged the price that was shown, not the dearer one', r.data.price === shownPrice && await money() === `${150000 - shownPrice}/0`, [r.data.price, await money()]);
+    r = await prices(id1); const list1 = r.data.options; check('with money in: every one can be booked', list1.every((o: any) => o.enough && o.shortBy === 0), list1);
+    const pick = list1.find((o: any) => o.courier === 'Blue Dart') ?? list1[1], shownPrice = pick.price; await fake('set', { it_rate: '47.00', sr_rate: '55.00' });   // dearer a moment later
+    r = await book(id1, 'nonsense'); check('a price that does not exist: refused in words, nothing kept', r.status === 409 && /expired/i.test(r.message ?? '') && await money() === '150000/0', r);
+    r = await book(id1, ''); check('no courier picked: refused in words', r.status === 400 && /select a courier/i.test(r.message ?? ''), r);
+    const twice = await Promise.all([book(id1, pick.priceId), book(id1, pick.priceId), book(id1, pick.priceId)]); check('Book pressed three times at once: never an error page', twice.every(x => x.status === 200 || x.status === 409), twice.map(x => [x.status, x.message]));
+    r = await reaches(id1, 'BOOKED'); check('booked with the courier picked, not the cheapest', r.data.state === 'BOOKED' && !!r.data.awb && r.data.courier === pick.courier, [pick, r.data]);
+    check('charged once, at the price shown, not the dearer one', r.data.price === shownPrice && await money() === `${150000 - shownPrice}/0`, [r.data.price, await money()]);
+    check('only one courier is standing', (await (await axios.get(`${LOG}/__fake/standing`)).data).standing.length === 1, (await axios.get(`${LOG}/__fake/standing`)).data);
+    { const again = await prices(id1); check('booked already: no more prices, in words', again.status === 409 && /already booked/i.test(again.message ?? ''), again); }
     check('the order and the customer are with it', r.data.order.number === first.number && !!r.data.order.id, r.data.order);
-    await fake('set', { it_rate: '42.00' });
+    await fake('set', { it_rate: '42.00', sr_rate: '50.00' });
     const list = await call('GET', '/shipping/parcels?tab=to_hand_over'); check('it is under "To hand over"', list.data.parcels.some((p: any) => p.id === id1) && (await call('GET', '/shipping/summary')).data.tabs.to_hand_over === 1, list);
     check('found by order number', (await call('GET', `/shipping/parcels?q=${first.number}`)).data.parcels.some((p: any) => p.id === id1));
     const lab = await axios.get(`${API}/logistics/shipping/parcels/${id1}/label`, { headers: { Cookie: `token=${shop.tokens.WAREHOUSE}` }, responseType: 'arraybuffer', validateStatus: () => true });
@@ -153,8 +164,8 @@ async function main() {
     console.log('F. CANCELLED BEFORE PICKUP');
     await until(() => ours(id1), p => p.status === 'BOOKED');
     const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
-    const book = async () => { const b = (await req(`token=${shop.tokens.SUPER_ADMIN}`, 'GET', `/daybook?date=${day}`)).data; return b; };
-    const b1 = await book(); const p1 = await points(); check('sent out: the customer earned points', p1 > p0, [p0, p1]);
+    const dayBook = async () => { const b = (await req(`token=${shop.tokens.SUPER_ADMIN}`, 'GET', `/daybook?date=${day}`)).data; return b; };
+    const b1 = await dayBook(); const p1 = await points(); check('sent out: the customer earned points', p1 > p0, [p0, p1]);
     check('sent out: the pieces have left', await stock() !== before && await state(first) === 'DISPATCHED:2', [before, await stock(), await state(first)]);
     r = await call('POST', `/shipping/parcels/${id1}/cancel`, {}, 'WAREHOUSE'); check('cancelled', r.status === 200 && (r.data.state === 'CANCELLED' || r.data.status === 'CANCELLED'), r);
     check('the full price is back', await money() === '150000/0', await money());
@@ -162,7 +173,7 @@ async function main() {
     check('the order waits to be packed again', await state(first) === 'CONFIRMED:0', await state(first));
     check('its sale is off the books', await prisma.salesLedger.count({ where: { salesOrderId: first.id } }) === 0);
     check('...and they are taken back', await points() === p0, [p0, await points()]);
-    const b2 = await book();
+    const b2 = await dayBook();
     if (b1 && b2) { const g = (b: any) => JSON.stringify(b.sales ?? b); check('the Day Book no longer counts it as a sale or a customer return', !/"CUSTOMER_RETURN"/.test(JSON.stringify(b2)) && g(b1) !== g(b2), b2.sales ?? Object.keys(b2)); }
     else check('the Day Book could be read', false, [b1, b2]);
     r = await call('POST', `/shipping/parcels/${id1}/cancel`, {}, 'WAREHOUSE'); await wait(2500);
@@ -177,16 +188,20 @@ async function main() {
     const w = (await direct('PUT', '/staff/money/wallets/by-owner', { kind: 'shop', owner_id: C }, 'local-logistics-money-key-0000000000000000')).data;
     await direct('PATCH', `/staff/money/wallets/${w.wallet_id}`, { extra_limit_paise: 0, by: 't' }, 'local-logistics-money-key-0000000000000000');
     await direct('POST', `/staff/money/wallets/${w.wallet_id}/corrections`, { amount_paise: 5900 - wid.balance, reason: 'for the test', by: 't', request_id: `t-${S}-000001` }, 'local-logistics-money-key-0000000000000000');
-    const poor = await order(); r = await price(poor); check('₹59 in the wallet, ₹61.36 to send: short by ₹2.36', !r.data.enough && r.data.shortBy === 236, r.data);
-    const pk3 = await pack(poor); r = await reaches(pk3.data.id, 'WAITING_FOR_MONEY');
-    check('it waits, says how much to add, and nothing is taken', r.data.state === 'WAITING_FOR_MONEY' && /2\.36/.test(r.data.message ?? '') && (await money()).startsWith('5900/'), [r.data, await money()]);
-    check('it is under "To fix"', (await call('GET', '/shipping/parcels?tab=to_fix')).data.parcels.some((p: any) => p.id === pk3.data.id));
-    r = await call('POST', '/wallet/recharges', { amount: 500 }); await call('POST', `/wallet/recharges/${r.data.id}/verify`, await fake(`pay/${r.data.checkout.order_id}`));
-    r = await reaches(pk3.data.id, 'BOOKED'); check('money added: it is booked by itself', r.data.state === 'BOOKED' && await money() === `${55900 - 6136}/0`, [r.data.state, await money()]);
+    const poor = await order(); const pk3 = await send(poor); r = await prices(pk3.data.id);
+    check('₹59 in the wallet, ₹61.36 to send: short by ₹2.36', !r.data.options[0].enough && r.data.options[0].shortBy === 236, r.data.options[0]);
+    r = await book(pk3.data.id, r.data.options[0].priceId); check('booked all the same: refused, with how much to add', r.status === 409 && /2\.36/.test(r.message ?? '') && (r.body.details ?? r.body.error?.details)?.shortBy === 236, r);
+    check('...it still waits, and nothing is taken or kept', (await parcel(pk3.data.id)).data.state === 'WAITING_FOR_COURIER' && await money() === '5900/0', await money());
+    r = await call('POST', '/wallet/recharges', { amount: 500 }); await call('POST', `/wallet/recharges/${r.data.id}/verify`, await fake(`pay/${r.data.checkout.order_id}`)); await wait(1500);
+    check('money added: nothing is booked by itself, the person still picks', (await parcel(pk3.data.id)).data.state === 'WAITING_FOR_COURIER' && await money() === '55900/0', await money());
+    r = await prices(pk3.data.id); const stale = r.data.options[0].priceId; await fake('old-prices'); r = await book(pk3.data.id, stale); check('prices seen long ago: asked to look again, nothing booked', r.status === 409 && /expired/i.test(r.message ?? '') && await money() === '55900/0', r);
+    r = await prices(pk3.data.id); await book(pk3.data.id, r.data.options[0].priceId); r = await reaches(pk3.data.id, 'BOOKED'); check('looked again and booked', r.data.state === 'BOOKED' && await money() === `${55900 - 6136}/0`, [r.data.state, await money()]);
 
     console.log('H. THE COURIERS SAY NO');
-    await fake('set', { refuse: true }); const bad1 = await order(); const held = await stock();
-    const pk4 = await pack(bad1); r = await reaches(pk4.data.id, 'NEEDS_ATTENTION'); check('it needs a person, in words', r.data.state === 'NEEDS_ATTENTION' && (r.data.message ?? '').length > 10 && r.data.can.can_book_again && r.data.can.can_cancel, r.data); noNames('the reason', r.data);
+    const bad1 = await order(); const held = await stock(), m0 = await money();
+    const pk4 = await send(bad1); r = await prices(pk4.data.id); const tried = r.data.options[0]; await fake('set', { refuse: true }); r = await book(pk4.data.id, tried.priceId); check('Book answers at once that this courier said no, in words', r.status === 200 && r.data.state === 'WAITING_FOR_COURIER' && /Nothing was charged/.test(r.data.message ?? ''), r);
+    r = await until(() => parcel(pk4.data.id), x => x.data.state === 'WAITING_FOR_COURIER' && !!x.data.message); check('the courier picked says no: back to choosing, with why, and no other courier instead', r.data.state === 'WAITING_FOR_COURIER' && /select another courier/i.test(r.data.message ?? '') && !r.data.awb && r.data.can.can_book, r.data); noNames('the reason', r.data);
+    check('...and the money is free again', await money() === m0, [m0, await money()]);
     await fake('set', { refuse: false });
     r = await call('POST', `/shipping/parcels/${pk4.data.id}/cancel`, {}, 'WAREHOUSE'); check('cancelled and unpacked', await state(bad1) === 'CONFIRMED:0' && await stock() === held, [r.status, await state(bad1), await stock(), held]);
     r = await req(`token=${shop.tokens.SUPER_ADMIN}`, 'PUT', `/shipping/orders/${bad1.id}/address`, { name: 'Asha Rao', phone: '9849012345', line: '9 New Road, near the temple, Guntur', pincode: '522001' });
@@ -220,7 +235,7 @@ async function main() {
     await fake('set', { deaf: true });
     r = await con2('PUT', '/modules', { modules: { logistics: true } }); check('Logistics does not answer: it stays off, and says what to do', r.status === 503 && /stays off/.test(r.message ?? ''), r);
     check('...off everywhere: the Console, and the shop', (await con2('GET', '/modules')).data.modules.includes('logistics') === false && (await req(`token=${other.tokens.SUPER_ADMIN}`, 'GET', '/logistics')).data.on === false);
-    r = await call('GET', '/wallet'); check('the wallet while Logistics is away: a sentence', r.status === 503 && /could not be reached/i.test(r.message ?? ''), r);
+    r = await call('GET', '/wallet'); check('the wallet while Logistics is away: a sentence', r.status === 503 && /not available right now/i.test(r.message ?? ''), r);
     r = await con('PUT', '/logistics/wallet', { on: false }); check('the Console while it is away: a sentence', r.status === 503 && !/http|fetch|json/i.test(r.message ?? ''), r);
     await fake('set', { deaf: false });
     r = await con2('PUT', '/modules', { modules: { logistics: true } }); check('a second client on', r.status === 200, r);

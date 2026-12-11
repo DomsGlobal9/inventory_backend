@@ -1,3 +1,4 @@
+import { friendly } from './words';
 import { HttpError } from '../../utils/httpError';
 
 /**
@@ -14,9 +15,9 @@ const base = () => (process.env.LOGISTICS_API_URL || '').trim().replace(/\/+$/, 
 export const configured = () => !!base() && !!process.env.LOGISTICS_API_KEY;
 export const moneyConfigured = () => configured() && !!process.env.LOGISTICS_MONEY_KEY;
 
-export const AWAY = 'Shipping could not be reached just now. Nothing was changed. Try again in a minute.';
+export const AWAY = 'Shipping is not available right now. Nothing was changed. Please try again in a minute.';
 /** No answer to something that may have been done (a cancel, a booking): never said as "nothing changed". */
-const UNSURE = 'Shipping did not answer. It may still have been done: look again in a minute before you press it a second time.';
+const UNSURE = 'No response was received, and the request may still have gone through. Please check again in a minute before retrying.';
 
 export const seg = (v: unknown) => encodeURIComponent(String(v ?? ''));
 
@@ -40,17 +41,20 @@ async function send(method: string, path: string, o: Opts): Promise<Response> {
   }
   if (r.ok) return r;
   const answer: any = await r.json().catch(() => null);
-  const detail = typeof answer?.detail === 'string' ? answer.detail : null;
+  // A refusal may carry more than its sentence: { message, short_by_paise } when the wallet cannot pay.
+  const more = answer?.detail && typeof answer.detail === 'object' && !Array.isArray(answer.detail) ? answer.detail : null;
+  const detail = typeof answer?.detail === 'string' ? answer.detail : typeof more?.message === 'string' ? more.message : null;
   // Refused for the shop, in words it can read. 401/403/429/5xx are between the two servers.
-  if ([400, 402, 404, 409].includes(r.status) && detail) throw Object.assign(new HttpError(r.status, detail), { fromLogistics: true });
+  // ("Not Found", exactly, is an older server without this call: hasScreens looks for it.)
+  if ([400, 402, 404, 409].includes(r.status) && detail) throw Object.assign(new HttpError(r.status, detail === 'Not Found' ? detail : friendly(detail, 'This request could not be completed. Please contact ScaleEzy.')), { fromLogistics: true, ...(more?.short_by_paise ? { details: { code: 'WALLET_SHORT', shortBy: more.short_by_paise } } : {}) });
   if (r.status === 422) {
     const said = Array.isArray(answer?.detail) ? String(answer.detail[0]?.msg ?? '').replace(/^Value error,\s*/i, '') : '';
-    throw new HttpError(400, /^[A-Z][^{}<>]{5,120}$/.test(said) && !/^(Input|String|Field|List)/.test(said) ? said : 'Something typed here is not right. Check it and try again.');
+    throw new HttpError(400, /^[A-Z][^{}<>]{5,120}$/.test(said) && !/^(Input|String|Field|List)/.test(said) ? said : 'Some of the details are not valid. Please check them and try again.');
   }
   console.error(`[Logistics] ${method} ${path}: HTTP ${r.status} ${detail ?? ''}`.slice(0, 300));
-  if (r.status === 503 && detail && !/key|DATABASE|config|RAZORPAY|server/i.test(detail)) throw new HttpError(503, detail);
+  if (r.status === 503 && detail && !/key|DATABASE|config|RAZORPAY|server/i.test(detail)) throw new HttpError(503, friendly(detail, AWAY));
   // Somebody has just paid: Logistics says what became of the money ("If you paid, the wallet is filled by itself").
-  if (r.status === 502 && detail && /\/wallet\/recharges/.test(path)) throw new HttpError(503, detail);
+  if (r.status === 502 && detail && /\/wallet\/recharges/.test(path)) throw new HttpError(503, friendly(detail, 'The payment could not be verified right now. If the amount was debited, it will be added to your wallet automatically within a few minutes.'));
   throw new HttpError(503, r.status >= 500 && changes ? UNSURE : AWAY);
 }
 
@@ -66,16 +70,17 @@ export const shopPath = (clientId: string) => `/inventory/shops/${seg(clientId)}
 export const partnerNamed = (url: string | null | undefined) => /shiprocket|ithink/i.test(url ?? '');
 
 /**
- * Does the Logistics server we reach have the wallet and the shop screens' calls? An older one answers "Not Found", and
- * then the new screens stay hidden. Remembered for a while, so opening a page does not wait on it.
+ * Does the Logistics server we reach let the shop pick its courier? One without the wallet answers "Not Found"; one with the
+ * wallet but without "to_book" would book the cheapest the moment a parcel arrives, with nobody asked. With either, the new
+ * screens stay hidden. Remembered for a while, so opening a page does not wait on it.
  */
 let known: { ok: boolean; at: number } | null = null;
 export async function hasScreens(clientId: string): Promise<boolean> {
   if (!configured()) return false;
   if (known && Date.now() - known.at < (known.ok ? 10 * 60_000 : 60_000)) return known.ok;
   try {
-    await call('GET', `${shopPath(clientId)}/wallet`, { timeoutMs: 6_000 });
-    known = { ok: true, at: Date.now() };
+    const s = await call('GET', `${shopPath(clientId)}/shipping-summary`, { timeoutMs: 6_000 });
+    known = { ok: typeof s?.tabs?.to_book === 'number', at: Date.now() };
   } catch (e: any) {
     // Away for a moment after it was there: the screens stay, and say it cannot be reached.
     if (e?.statusCode === 503 && known?.ok) return true;

@@ -36,7 +36,7 @@ router.post('/parcels', requirePermission('dispatch:create'), act(async req => {
 
 /*
  * Shipping (11 Dec 2026, PLAN-logistics.md 14). Who may what:
- *   dispatch:create            the price while packing, the parcels and everything done to one
+ *   dispatch:create            the parcels: prices, booking and everything done to one
  *   shipping:wallet_view       the balance, every line, weight charges, cash on delivery
  *   shipping:wallet_recharge   putting money in, questioning a charge
  */
@@ -44,10 +44,11 @@ const PACK = requirePermission('dispatch:create'), SEE = requirePermission('ship
 const by = (req: Request) => ({ id: (req as any).user?.id ?? null, name: (req as any).user?.name ?? null });
 const pid = (req: Request) => String(req.params.id);
 
-router.post('/shipping/price', PACK, act(req => shipping.price(cid(req), req.body)));
 router.get('/shipping/summary', PACK, act(req => shipping.summary(cid(req))));
 router.get('/shipping/parcels', PACK, act(req => shipping.list(cid(req), req.query)));
 router.get('/shipping/parcels/:id', PACK, act(req => shipping.one(cid(req), pid(req))));
+router.get('/shipping/parcels/:id/prices', PACK, act(req => shipping.prices(cid(req), pid(req))));
+router.post('/shipping/parcels/:id/book', PACK, act(req => shipping.book(cid(req), pid(req), req.body, by(req))));
 router.post('/shipping/parcels/:id/cancel', PACK, act(req => shipping.cancel(cid(req), pid(req), by(req))));
 router.post('/shipping/parcels/:id/book-again', PACK, act(req => shipping.bookAgain(cid(req), pid(req))));
 router.post('/shipping/parcels/:id/accept-price', PACK, act(req => shipping.acceptPrice(cid(req), pid(req))));
