@@ -60,30 +60,36 @@ export async function seen(clientId: string, token: unknown, productCode: unknow
   return kind === 'TRYON' || !sameLook;
 }
 
+/** SHOP: tapped on the try-on page a swing tag opened in the shop. ONLINE: everywhere else (15 Dec 2026). */
+export type SavedFrom = 'SHOP' | 'ONLINE';
+
 /**
  * A heart on a try-on (TryOn2Buy's list, 28 Oct): this number likes this piece, or no longer does.
  * The same rule as `seen`: only a proved number (the token), never what the page claims. Returns
  * whether it was saved -- false for an unproved browser or a piece that is not on sale.
  */
-export async function like(clientId: string, token: unknown, productCode: unknown, liked: unknown, variantCode?: unknown, now = new Date()): Promise<boolean> {
+export async function like(clientId: string, token: unknown, productCode: unknown, liked: unknown, variantCode?: unknown, now = new Date(), from: SavedFrom = 'ONLINE'): Promise<boolean> {
   const phone = await whoIs(clientId, token);
   if (!phone) return false;
   const code = typeof productCode === 'string' ? productCode.trim() : '';
   if (!code) return false;
-  const product = await prisma.product.findFirst({ where: { clientId, productCode: code, status: 'ACTIVE', trashedAt: null, sellInShop: true, sellOnline: true }, select: { id: true } });
+  // A piece saved in the shop (from its swing tag) only needs to be on sale in the shop.
+  const onSale = from === 'SHOP' ? { sellInShop: true } : { sellInShop: true, sellOnline: true };
+  const product = await prisma.product.findFirst({ where: { clientId, productCode: code, status: 'ACTIVE', trashedAt: null, ...onSale }, select: { id: true } });
   if (!product) return false;
   const vCode = typeof variantCode === 'string' ? variantCode.trim() : '';
   const variant = vCode
     ? await prisma.productVariant.findFirst({ where: { clientId, productId: product.id, variantCode: vCode }, select: { id: true } })
     : null;
   const likedAt = liked === false ? null : now;
+  const likedFrom = likedAt ? from : null;
   await prisma.shopProductView.upsert({
     where: { clientId_phone_productId: { clientId, phone, productId: product.id } },
-    create: { clientId, phone, productId: product.id, views: 0, tryOns: 0, likedAt, variantId: variant?.id ?? null, firstAt: now, lastAt: now },
-    update: { likedAt, lastAt: now, ...(variant ? { variantId: variant.id } : {}) }
+    create: { clientId, phone, productId: product.id, views: 0, tryOns: 0, likedAt, likedFrom, variantId: variant?.id ?? null, firstAt: now, lastAt: now },
+    update: { likedAt, likedFrom, lastAt: now, ...(variant ? { variantId: variant.id } : {}) }
   }).catch(async (e) => {
     if ((e as { code?: string })?.code !== 'P2002') throw e;
-    await prisma.shopProductView.update({ where: { clientId_phone_productId: { clientId, phone, productId: product.id } }, data: { likedAt, lastAt: now } });
+    await prisma.shopProductView.update({ where: { clientId_phone_productId: { clientId, phone, productId: product.id } }, data: { likedAt, likedFrom, lastAt: now } });
   });
   return true;
 }
@@ -107,14 +113,35 @@ export async function liked(clientId: string, phone: string, max = 60) {
   const rows = await prisma.shopProductView.findMany({
     where: { clientId, phone, likedAt: { not: null }, product: { status: 'ACTIVE', trashedAt: null, sellInShop: true, sellOnline: true } },
     orderBy: { likedAt: 'desc' }, take: max,
-    select: { likedAt: true, variantId: true, product: { select: { productCode: true } } }
+    select: { likedAt: true, likedFrom: true, variantId: true, productId: true, product: { select: { productCode: true } } }
   });
+  const bought = await boughtSinceSaved(clientId, phone, rows.map(r => ({ productId: r.productId, likedAt: r.likedAt as Date })));
   const variantIds = rows.map(r => r.variantId).filter((v): v is string => !!v);
   const variants = variantIds.length
     ? await prisma.productVariant.findMany({ where: { clientId, id: { in: variantIds } }, select: { id: true, variantCode: true } })
     : [];
   const codeOf = new Map(variants.map(v => [v.id, v.variantCode]));
-  return rows.map(r => ({ productCode: r.product.productCode, variantCode: r.variantId ? codeOf.get(r.variantId) ?? null : null, likedAt: r.likedAt as Date }));
+  return rows.filter(r => !bought.has(r.productId))
+    .map(r => ({ productCode: r.product.productCode, variantCode: r.variantId ? codeOf.get(r.variantId) ?? null : null, likedAt: r.likedAt as Date, likedFrom: (r.likedFrom as SavedFrom | null) ?? null }));
+}
+
+/**
+ * The saved pieces this number has bought since saving them (15 Dec 2026): a bought piece leaves the saved list.
+ * A bill counts when it is not a draft and not cancelled, on a customer with this number. The heart itself stays
+ * (the shop's Customer card still knows she loved it); it is only no longer shown as saved.
+ */
+export async function boughtSinceSaved(clientId: string, phone: string, saved: { productId: string; likedAt: Date }[]): Promise<Set<string>> {
+  if (!saved.length) return new Set();
+  const since = new Date(Math.min(...saved.map(s => s.likedAt.getTime())));
+  const items = await prisma.salesOrderItem.findMany({
+    where: {
+      salesOrder: { clientId, status: { in: ['CONFIRMED', 'PARTIALLY_DISPATCHED', 'DISPATCHED'] }, createdAt: { gte: since }, customer: { phone } },
+      variant: { productId: { in: saved.map(s => s.productId) } }
+    },
+    select: { variant: { select: { productId: true } }, salesOrder: { select: { createdAt: true } } }
+  });
+  const savedAt = new Map(saved.map(s => [s.productId, s.likedAt.getTime()]));
+  return new Set(items.filter(i => i.salesOrder.createdAt.getTime() >= (savedAt.get(i.variant.productId) ?? Infinity)).map(i => i.variant.productId));
 }
 
 /** Looks nobody will read again. Called by housekeeping. A hearted piece is kept: it is on a wishlist. */

@@ -13,6 +13,8 @@ import { prisma } from '../../lib/prisma';
 import { getShopSettings } from '../../lib/clientSettings';
 import { shopBaseUrl } from '../online-shop/shop.service';
 import { badRequest, notFound } from '../../utils/httpError';
+import { normalisePhone } from '../../lib/phone';
+import { boughtSinceSaved } from '../shop-views';
 
 const DAY = 86_400_000;
 
@@ -197,4 +199,65 @@ export async function photosOf(clientId: string, productId: string) {
     orderBy: [{ isPrimary: 'desc' }, { orderIndex: 'asc' }]
   });
   return images.map(i => ({ url: i.url, variantId: i.variantId, colour: i.variant?.colorName ?? null, isPrimary: i.isPrimary, orderIndex: i.orderIndex }));
+}
+
+/**
+ * Saved pieces of one customer, for CRM's "Saved pieces" card (15 Dec 2026, the tag wishlist). CRM asks by her
+ * number; it no longer reads shop_product_views itself. Newest first, at most 20, saved in the last 180 days, and a
+ * piece she has bought since saving it is left out. An unknown number is an empty list, never an error.
+ */
+const SAVED_DAYS = 180;
+const SAVED_MAX = 20;
+export async function savedPieces(clientId: string, rawPhone: unknown, now = new Date()) {
+  const n = normalisePhone(rawPhone);
+  if (!n.ok) throw badRequest(n.reason);
+  const phone = n.value;
+  const rows = await prisma.shopProductView.findMany({
+    where: { clientId, phone, likedAt: { gte: new Date(now.getTime() - SAVED_DAYS * 86400000) }, product: { status: 'ACTIVE', trashedAt: null } },
+    orderBy: { likedAt: 'desc' }, take: SAVED_MAX * 2,
+    select: { productId: true, variantId: true, likedAt: true, likedFrom: true, tryOns: true,
+      product: { select: { productCode: true, title: true } } }
+  });
+  if (!rows.length) return { pieces: [] };
+  const bought = await boughtSinceSaved(clientId, phone, rows.map(r => ({ productId: r.productId, likedAt: r.likedAt as Date })));
+  const kept = rows.filter(r => !bought.has(r.productId)).slice(0, SAVED_MAX);
+  const productIds = kept.map(r => r.productId);
+  const [variants, images, stock, asked] = await Promise.all([
+    prisma.productVariant.findMany({ where: { clientId, productId: { in: productIds } }, select: { id: true, productId: true, variantCode: true, colorName: true, sellingPrice: true } }),
+    prisma.productImage.findMany({
+      where: { imageType: { in: ['COVER', 'GALLERY'] as any }, OR: [{ productId: { in: productIds } }, { variant: { productId: { in: productIds }, clientId } }] },
+      select: { url: true, productId: true, variantId: true, isPrimary: true, orderIndex: true, variant: { select: { productId: true } } },
+      orderBy: [{ isPrimary: 'desc' }, { orderIndex: 'asc' }]
+    }),
+    prisma.inventoryStock.groupBy({ by: ['variantId'], where: { variant: { productId: { in: productIds }, clientId } }, _sum: { quantity: true, reservedQty: true } }),
+    prisma.shopInterest.findMany({ where: { clientId, phone, productId: { in: productIds } }, select: { productId: true } })
+  ]);
+  const free = new Map(stock.map(s => [s.variantId, (s._sum.quantity ?? 0) - (s._sum.reservedQty ?? 0)]));
+  const askedFor = new Set(asked.map(a => a.productId));
+  const pieces = kept.map(r => {
+    const own = variants.filter(v => v.productId === r.productId);
+    const saved = own.find(v => v.id === r.variantId) ?? null;
+    // The saved colour: its sizes count for stock and price; with no colour saved, the whole piece.
+    const ofColour = saved?.colorName ? own.filter(v => v.colorName === saved.colorName) : own;
+    const prices = ofColour.map(v => Number(v.sellingPrice)).filter(p => Number.isFinite(p) && p > 0);
+    const price = saved && Number(saved.sellingPrice) > 0 ? Number(saved.sellingPrice) : prices.length ? Math.min(...prices) : null;
+    const colourIds = new Set(ofColour.map(v => v.id));
+    const ofPiece = images.filter(i => i.productId === r.productId || i.variant?.productId === r.productId);
+    const photo = ofPiece.find(i => i.variantId === r.variantId) ?? ofPiece.find(i => i.variantId && colourIds.has(i.variantId)) ?? ofPiece[0] ?? null;
+    return {
+      productCode: r.product.productCode ?? null,
+      variantCode: saved?.variantCode ?? null,
+      variantId: r.variantId ?? null,
+      name: r.product.title,
+      colour: saved?.colorName ?? null,
+      photoUrl: photo?.url ?? null,
+      pricePaise: price === null ? null : Math.round(price * 100),
+      inStock: ofColour.some(v => (free.get(v.id) ?? 0) > 0),
+      savedAt: (r.likedAt as Date).toISOString(),
+      savedFrom: r.likedFrom === 'SHOP' ? 'shop' : r.likedFrom === 'ONLINE' ? 'online' : null,
+      tryOns: r.tryOns,
+      askedToBeTold: askedFor.has(r.productId)
+    };
+  });
+  return { pieces };
 }

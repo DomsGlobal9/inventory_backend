@@ -574,6 +574,12 @@ function WishlistView({ slug, shop, me, said, unheart }) {
                   <Link to={`/${slug}/p/${encodeURIComponent(h.productCode)}${h.variantCode ? `?v=${encodeURIComponent(h.variantCode)}` : ''}`} className="wish-title-link">
                     <h2 className="wish-piece-title">{h.title}</h2>
                   </Link>
+                  {/* Where and when it was saved (15 Dec 2026): from a swing tag in the shop, or on the website. */}
+                  {h.likedAt && (
+                    <p className="wish-saved-when">
+                      {h.savedFrom === 'shop' ? 'Saved in the shop' : h.savedFrom === 'online' ? 'Saved online' : 'Saved'} · {new Date(h.likedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                    </p>
+                  )}
 
                   <div className="wish-price-row">
                     {h.price !== null ? (

@@ -322,6 +322,8 @@ router.get('/shops/:clientId/shop-link/products', shop, readable,
 router.get('/shops/:clientId/offers/aimed', shop, readable, act(req => crmReads.offersAimed(cid(req))));
 router.get('/shops/:clientId/new-arrivals', shop, readable, act(req => crmReads.newArrivals(cid(req), req.query)));
 router.get('/shops/:clientId/product-likes', shop, readable, act(req => crmReads.productLikes(cid(req), req.query.productIds)));
+// Saved pieces of one customer (15 Dec 2026, the tag wishlist): ?phone=<E.164>, newest first, at most 20, last 180 days.
+router.get('/shops/:clientId/customers/saved-pieces', shop, readable, act(req => crmReads.savedPieces(cid(req), req.query.phone)));
 router.get('/shops/:clientId/products/:productId/photos', shop, readable, act(req => crmReads.photosOf(cid(req), String(req.params.productId))));
 
 router.get('/shops/:clientId/moved', shop, async (req, res) => {

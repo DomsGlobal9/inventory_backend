@@ -198,7 +198,10 @@ const likeLimiter = rateLimit({
 
 router.post('/:clientId/:productCode/liked', likeLimiter, async (req, res, next) => {
   try {
-    const saved = await shopViews.like(String(req.params.clientId), req.body?.token, String(req.params.productCode), req.body?.liked !== false, req.body?.variant);
+    // Opened in the shop (a printed swing tag, source=label-sheet, or the QR on a product's screen, source=product-screen;
+    // the try-on page passes the link's source on): saved in the shop. Anything else, the online shop.
+    const from = ['label-sheet', 'product-screen'].includes(String(req.body?.source ?? '')) ? 'SHOP' : 'ONLINE';
+    const saved = await shopViews.like(String(req.params.clientId), req.body?.token, String(req.params.productCode), req.body?.liked !== false, req.body?.variant, new Date(), from);
     res.json({ success: true, data: { saved } });
   } catch (error) { if (!refusal(res, error)) next(error); }
 });

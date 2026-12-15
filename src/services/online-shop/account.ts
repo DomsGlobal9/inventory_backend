@@ -104,7 +104,9 @@ export async function me(shop: Shop, token: unknown) {
         const open = ofColour.filter((v: any) => v.sellable);
         return open.find((v: any) => v.variantCode === h.variantCode)?.variantCode ?? (open.length === 1 ? open[0].variantCode : null);
       })(),
-      likedAt: h.likedAt.toISOString()
+      likedAt: h.likedAt.toISOString(),
+      // Where it was saved (15 Dec 2026): 'shop' from a swing tag in the shop, 'online' on the website; null before then.
+      savedFrom: h.likedFrom === 'SHOP' ? 'shop' : h.likedFrom === 'ONLINE' ? 'online' : null
     };
   }))).filter(Boolean);
 

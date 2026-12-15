@@ -5098,6 +5098,8 @@ model ShopProductView {
   tryOns    Int      @default(0) @map("try_ons")
   /// Hearted after a try-on (TryOn2Buy list, 28 Oct): shown on the Customer card; null when not.
   likedAt   DateTime? @map("liked_at")
+  /// Where the heart was saved (15 Dec 2026): SHOP from a swing tag scanned in the shop, ONLINE otherwise; null before then.
+  likedFrom String?   @map("liked_from")
   /// The colour last looked at, for the card to show; not a relation, a variant can be deleted.
   variantId String?  @map("variant_id")
   firstAt   DateTime @default(now()) @map("first_at")
