@@ -110,13 +110,13 @@ function logActivity(req: Request, action: string, entityType: string, entityId:
     .catch(err => console.error('internal-crm: failed to record activity', err));
 }
 
-const act = (fn: (req: Request) => Promise<unknown>, audit?: (req: Request, data: any) => [action: string, entityId: string], entityType = 'CUSTOMER_GROUP') =>
+const act = (fn: (req: Request) => Promise<unknown>, audit?: (req: Request, data: any) => [action: string, entityId: string], entityType = 'CUSTOMER_GROUP', unexpected = 400) =>
   async (req: Request, res: Response) => {
     try {
       const data = await fn(req);
       if (audit) { const [action, id] = audit(req, data); logActivity(req, action, entityType, id); }
       res.json({ success: true, data });
-    } catch (error) { return respondWithError(res, error, { status: 400 }); }
+    } catch (error) { return respondWithError(res, error, { status: unexpected }); }
   };
 const key = (req: Request) => String(req.params.key ?? '').trim().toLowerCase();
 
@@ -323,7 +323,8 @@ router.get('/shops/:clientId/offers/aimed', shop, readable, act(req => crmReads.
 router.get('/shops/:clientId/new-arrivals', shop, readable, act(req => crmReads.newArrivals(cid(req), req.query)));
 router.get('/shops/:clientId/product-likes', shop, readable, act(req => crmReads.productLikes(cid(req), req.query.productIds)));
 // Saved pieces of one customer (15 Dec 2026, the tag wishlist): ?phone=<E.164>, newest first, at most 20, last 180 days.
-router.get('/shops/:clientId/customers/saved-pieces', shop, readable, act(req => crmReads.savedPieces(cid(req), req.query.phone)));
+router.get('/shops/:clientId/customers/saved-pieces', shop, readable, act(req => crmReads.savedPieces(cid(req), req.query.phone), undefined, undefined, 500));
+// (An unexpected failure is a 500 here, not 400: CRM reads a 400 as its own bad request. Words for a bad number stay 400.)
 router.get('/shops/:clientId/products/:productId/photos', shop, readable, act(req => crmReads.photosOf(cid(req), String(req.params.productId))));
 
 router.get('/shops/:clientId/moved', shop, async (req, res) => {
