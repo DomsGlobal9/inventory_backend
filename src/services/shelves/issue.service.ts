@@ -48,7 +48,7 @@ export const shelfIssueService = {
       where: { id: issueId, clientId, status: 'OPEN' },
       data: { status: 'RESOLVED', resolvedAt: new Date(), resolvedBy: userId, resolutionNote: note?.trim() || null }
     });
-    if (updated.count === 0) throw conflict('Somebody has already marked this as resolved.');
+    if (updated.count === 0) throw conflict('Somebody has already marked this as fixed.');
     return prisma.shelfIssue.findUniqueOrThrow({ where: { id: issueId } });
   }
 };
