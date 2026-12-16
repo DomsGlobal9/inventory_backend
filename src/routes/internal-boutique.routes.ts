@@ -30,7 +30,7 @@ import * as bulkPhotos from '../services/boutique/bulk-photos';
 import * as reels from '../services/boutique/reels';
 import * as btqPos from '../services/boutique/pos';
 import * as btqCredit from '../services/boutique/credit';
-import { detailOptions } from '../lib/fabric-details';
+import * as fabricWords from '../services/fabric-details';
 
 /**
  * The boutique (CRM-B) on ScaleEzy Inventory: its items and their stock, nothing else (PLAN-boutique-sync.md §0).
@@ -206,7 +206,18 @@ const ok = (data: unknown, status = 200) => ({ status, answer: { success: true, 
 const code = (req: any) => String(req.params.itemCode);
 router.get('/placements/options', read(async () => fabricUses.options()));
 // The kind types (a Border is Temple, Korvai...) and a fabric's details (material, weave, zari...), for pickers (16 Dec 2026).
-router.get('/fabric-details/options', read(async () => detailOptions()));
+router.get('/fabric-details/options', read(async req => fabricWords.options(actorOf(req).clientId, ['1', 'true'].includes(String(req.query.all)))));
+// The shop's own words (16 Dec 2026): add one, rename one or switch it off / on (hidden), remove one of its own.
+// A ready-made word is never removed, only switched off. { list: 'border' | ... | 'kindType', kind?: 'BORDER', ... }
+const wordsMay = (a: Actor) => { if (!a.can.includes('products:write')) throw Object.assign(new Error('This person may not change the shop\'s lists.'), { statusCode: 403 }); };
+const wordsDo = (fn: (tx: boutique.Db, a: Actor, req: Request) => Promise<unknown>, status = 200) => write(async (tx, a, req) => {
+  wordsMay(a);
+  try { return ok(await fn(tx, a, req), status); }
+  catch (e) { if (e instanceof fabricWords.WordError) throw Object.assign(new Error(e.message), { statusCode: e.statusCode }); throw e; }
+});
+router.post('/fabric-details/words', wordsDo((tx, a, req) => fabricWords.addWord(tx, a.clientId, req.body ?? {}), 201));
+router.patch('/fabric-details/words', wordsDo((tx, a, req) => fabricWords.changeWord(tx, a.clientId, req.body ?? {})));
+router.delete('/fabric-details/words', wordsDo((tx, a, req) => fabricWords.removeWord(tx, a.clientId, req.body ?? {})));
 router.get('/items/:itemCode/placements', read(async req => {
   const a = actorOf(req);
   return fabricUses.forItem(prisma, a.clientId, await fabricItem(a.clientId, code(req)));

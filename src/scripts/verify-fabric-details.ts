@@ -7,6 +7,8 @@
  *   C. one detail changed, one cleared, the rest kept; an unknown word kept as OTHER; a second colour keeps the design's
  *   D. kind types: a border's sort, a kind with no sorts, a new kind drops the old sort
  *   E. refusals in words, and JS built-in names
+ *   F. the shop's own words: add, the same word again, rename, switch off / on, remove; ready-made words stay;
+ *      a shop's own "Silk" stands for Pure silk (not doubled); items keep their words through a rename or a removal
  *
  *   DATABASE_URL/DIRECT_URL=local VERIFY_API_URL=http://localhost:4027/api/v1 BOUTIQUE_KEY_DIR=<dir with private.pem> \
  *   npx tsx src/scripts/verify-fabric-details.ts
@@ -43,12 +45,21 @@ const D = (r: any) => r.data?.fabricDetails ?? {};
 async function run() {
   try {
     const l = await call('POST', '/link', { shopName: 'Fabric Details Test' });
-    check(`a boutique-only shop for the test (${l.data?.clientId})`, l.status === 201 || l.status === 200, l);
+    const clientId = l.data?.clientId;
+    check(`a boutique-only shop for the test (${clientId})`, l.status === 201 || l.status === 200, l);
+    // The shop already calls one fabric "Silk" in its own list, before it is given the ready-made words.
+    await prisma.clientCatalogItem.create({ data: { clientId, type: 'MATERIAL', value: 'SILK', label: 'Silk', isSystem: false, isActive: true, sortOrder: 5 } });
 
     console.log('A. THE SHARED LIST');
     const opt = await call('GET', '/fabric-details/options');
     const types = (k: string) => opt.data?.kindTypes?.find((x: any) => x.kind === k)?.types ?? [];
-    check('a Border has its sorts: Temple, Korvai, Ganga-Jamuna, Rettai pettu, Arai baagam', ['TEMPLE', 'KORVAI', 'GANGA_JAMUNA', 'RETTAI_PETTU', 'ARAI_BAAGAM', 'OTHER'].every(k => types('BORDER').some((t: any) => t.key === k)), types('BORDER'));
+    check('a Border has its sorts: Temple, Korvai, Ganga-Jamuna, Rettai pettu, Arai baagam (and no "Other" word in the list)', ['TEMPLE', 'KORVAI', 'GANGA_JAMUNA', 'RETTAI_PETTU', 'ARAI_BAAGAM'].every(k => types('BORDER').some((t: any) => t.key === k)) && !types('BORDER').some((t: any) => t.key === 'OTHER'), types('BORDER'));
+    const mat = (opt.data?.details ?? []).find((d: any) => d.key === 'material');
+    check('the shop\'s own "Silk" stands for Pure silk: one word, not two, and "pure silk" finds it', mat?.options?.filter((x: any) => /silk/i.test(x.label) && !/tussar|muga|eri|art|cotton/i.test(x.label)).length === 1 && mat.options.some((x: any) => x.key === 'SILK' && x.alsoCalled?.includes('pure silk')), mat?.options?.slice(0, 4));
+    check('open lists say so (saree types), closed ones too (border width)', (opt.data?.details ?? []).find((d: any) => d.key === 'weave')?.open === true && (opt.data?.details ?? []).find((d: any) => d.key === 'borderWidth')?.open === false);
+    const rows = await prisma.clientCatalogItem.count({ where: { clientId } });
+    await call('GET', '/fabric-details/options');
+    check(`the ready-made words are given once (${rows} rows, the same after a second look)`, rows > 150 && (await prisma.clientCatalogItem.count({ where: { clientId } })) === rows);
     check("a Dori keeps CRM-B's own keys (LATKAN_DORI, FABRIC_FLOWER_DORI, POTLI_DORI, OTHER_DORI)", ['LATKAN_DORI', 'FABRIC_FLOWER_DORI', 'POTLI_DORI', 'OTHER_DORI'].every(k => types('DORI').some((t: any) => t.key === k)), types('DORI'));
     const det = opt.data?.details ?? [];
     check(`17 details, each with a label (${det.length})`, det.length === 17 && det.every((d: any) => d.key && d.label), det.map((d: any) => d.key));
@@ -76,13 +87,13 @@ async function run() {
     const d1 = D(r1);
     check('kind type: "sari" is SAREE', r1.data?.kindType?.key === 'SAREE' && r1.data.kindType.label === 'Saree', r1.data?.kindType);
     check('"Kanjivaram" is KANCHIPURAM, with its state', d1.weave?.key === 'KANCHIPURAM' && d1.weave.label === 'Kanchipuram' && d1.weave.group === 'Tamil Nadu', d1.weave);
-    check('"pure silk" PURE_SILK, "hand woven" HANDLOOM, "temple border" TEMPLE, "broad" BROAD', d1.material?.key === 'PURE_SILK' && d1.weaving?.key === 'HANDLOOM' && d1.border?.key === 'TEMPLE' && d1.borderWidth?.key === 'BROAD', d1);
+    check('"pure silk" is the shop\'s own SILK, "hand woven" HANDLOOM, "temple border" TEMPLE, "broad" BROAD', d1.material?.key === 'SILK' && d1.material.label === 'Silk' && d1.weaving?.key === 'HANDLOOM' && d1.border?.key === 'TEMPLE' && d1.borderWidth?.key === 'BROAD', d1);
     check('"grand pallu" RICH, "buttis" BUTTAS, "pure zari" PURE, "golden" GOLD, "attached" ATTACHED', d1.pallu?.key === 'RICH' && d1.body?.key === 'BUTTAS' && d1.zari?.key === 'PURE' && d1.zariColour?.key === 'GOLD' && d1.blouse?.key === 'ATTACHED', d1);
     check('work: Zardozi and Aari, both under Embroidery', d1.work?.map((w: any) => w.key).join() === 'ZARDOZI,AARI' && d1.work.every((w: any) => w.group === 'Embroidery'), d1.work);
     check('occasions: Wedding and Festive', d1.occasions?.map((w: any) => w.key).join() === 'WEDDING,FESTIVE', d1.occasions);
     check('lengths as numbers (5.5 m, "0.8" -> 0.8), Silk Mark number kept', d1.sareeLengthM === 5.5 && d1.blouseLengthM === 0.8 && d1.silkMarkNo === 'SM 0042 1187', d1);
     const p1 = await prisma.product.findFirst({ where: { boutiqueDesign: `FD-${STAMP}` } });
-    check("the product's own columns follow, for Inventory's screens and the online shop", p1?.fabric === 'Pure silk (mulberry)' && p1?.weave === 'Kanchipuram' && p1?.border === 'Temple (gopuram / muggu)' && p1?.pattern === 'Buttas / buttis' && p1?.craft === 'Zardozi, Aari' && p1?.occasions.join() === 'Wedding / muhurtham,Festive', { fabric: p1?.fabric, weave: p1?.weave, border: p1?.border, pattern: p1?.pattern, craft: p1?.craft, occasions: p1?.occasions });
+    check("the product's own columns follow, for Inventory's screens and the online shop", p1?.fabric === 'Silk' && p1?.weave === 'Kanchipuram' && p1?.border === 'Temple (gopuram / muggu)' && p1?.pattern === 'Buttas / buttis' && p1?.craft === 'Zardozi, Aari' && p1?.occasions.join() === 'Wedding / muhurtham,Festive', { fabric: p1?.fabric, weave: p1?.weave, border: p1?.border, pattern: p1?.pattern, craft: p1?.craft, occasions: p1?.occasions });
     const list = await call('GET', `/items?limit=50`);
     const row = list.data?.items?.find((i: any) => i.itemCode === 'FD-RED');
     check('the item list carries them too', row?.fabricDetails?.weave?.key === 'KANCHIPURAM' && row?.kindType?.key === 'SAREE', row?.fabricDetails);
@@ -146,6 +157,57 @@ async function run() {
     check('nothing refused changed the saree', after.border?.key === 'TEMPLE' && after.silkMarkNo === 'SM 0042 1187' && after.work?.length === 1, after);
     const wipe = await call('PUT', '/items/FD-RED', { name: saree.name, fabricDetails: null });
     check('fabricDetails null clears them all', wipe.status === 200 && Object.keys(D(await call('GET', '/items/FD-RED'))).length === 0 && Object.keys(D(await call('GET', '/items/FD-GRN'))).length === 0);
+    console.log('F. THE SHOP\'S OWN WORDS');
+    const add = await call('POST', '/fabric-details/words', { list: 'kindType', kind: 'BORDER', label: 'Kuthu border' });
+    check(`add a border type of its own: KUTHU_BORDER (${add.status})`, add.status === 201 && add.data?.key === 'KUTHU_BORDER' && add.data.own === true, add);
+    const again = await call('POST', '/fabric-details/words', { list: 'kindType', kind: 'BORDER', label: 'kuthu  BORDER' });
+    check(`the same word again, any spelling: refused (${again.status})`, again.status === 409 && /already in the border types/.test(again.message ?? ''), again);
+    const ready = await call('POST', '/fabric-details/words', { list: 'kindType', kind: 'BORDER', label: 'gopuram' });
+    check(`a spelling of a ready-made word ("gopuram" is Temple): refused, naming it (${ready.status})`, ready.status === 409 && /Temple/.test(ready.message ?? ''), ready);
+    const zipT = await call('POST', '/fabric-details/words', { list: 'kindType', kind: 'ZIPPER', label: 'Invisible zip' });
+    const zipItem = await call('PUT', '/items/FD-ZIP', { name: 'Invisible zip', kind: 'ZIPPER', unit: 'PIECE', color: 'Black', sellingPrice: 15, kindType: 'invisible zip' });
+    check('a kind with no ready-made types can have the shop\'s own, and items use them', zipT.status === 201 && zipItem.status === 201 && (await call('GET', '/items/FD-ZIP')).data?.kindType?.label === 'Invisible zip', { zipT, zipItem: zipItem.message });
+    const pal = await call('POST', '/fabric-details/words', { list: 'pallu', label: 'Peacock pallu' });
+    const useIt = await call('PUT', '/items/FD-RED', { name: saree.name, kindType: 'Saree', fabricDetails: { pallu: 'peacock pallu', zariColour: 'Rose gold' } });
+    check(`a closed list refuses a word the shop has not added (rose gold) (${useIt.status})`, useIt.status === 400 && /not one of/.test(useIt.message ?? ''), useIt);
+    const rg = await call('POST', '/fabric-details/words', { list: 'zariColour', label: 'Rose gold' });
+    const useIt2 = await call('PUT', '/items/FD-RED', { name: saree.name, kindType: 'Saree', fabricDetails: { pallu: 'peacock pallu', zariColour: 'rose gold' } });
+    const dOwn = D(await call('GET', '/items/FD-RED'));
+    check('once added, it can be used: pallu PEACOCK_PALLU and zari colour ROSE_GOLD, marked as the shop\'s own', pal.status === 201 && rg.status === 201 && useIt2.status === 200 && dOwn.pallu?.key === 'PEACOCK_PALLU' && dOwn.pallu.own === true && dOwn.zariColour?.key === 'ROSE_GOLD', { dOwn, m: useIt2.message });
+    const ren = await call('PATCH', '/fabric-details/words', { list: 'pallu', key: 'PEACOCK_PALLU', label: 'Mayil pallu' });
+    check(`rename it: the item shows the new name (${ren.status})`, ren.status === 200 && D(await call('GET', '/items/FD-RED')).pallu?.label === 'Mayil pallu', ren);
+    const renClash = await call('PATCH', '/fabric-details/words', { list: 'pallu', key: 'PEACOCK_PALLU', label: 'Rich pallu' });
+    check(`renaming to a word already in the list: refused (${renClash.status})`, renClash.status === 409, renClash);
+    const hide = await call('PATCH', '/fabric-details/words', { list: 'kindType', kind: 'BORDER', key: 'YAZHI', hidden: true });
+    const o2 = await call('GET', '/fabric-details/options'), o3 = await call('GET', '/fabric-details/options?all=1');
+    const bt = (o: any) => o.data?.kindTypes?.find((x: any) => x.kind === 'BORDER')?.types ?? [];
+    check('switch off a ready-made word (Yazhi): gone from the lists, still there with ?all=1, marked hidden', hide.status === 200 && hide.data?.hidden === true && !bt(o2).some((t: any) => t.key === 'YAZHI') && bt(o3).some((t: any) => t.key === 'YAZHI' && t.hidden === true), hide);
+    const oldItem = await call('PUT', '/items/FD-BRD2', { name: 'Yazhi border', kind: 'BORDER', unit: 'METER', color: 'Gold', sellingPrice: 90, kindType: 'yazhi' });
+    check('an item can still say a switched-off word (nothing it already says is lost)', oldItem.status === 201 && (await call('GET', '/items/FD-BRD2')).data?.kindType?.key === 'YAZHI', oldItem);
+    const delReady = await call('DELETE', '/fabric-details/words', { list: 'kindType', kind: 'BORDER', key: 'YAZHI' });
+    check(`removing a ready-made word: refused, says to switch it off (${delReady.status})`, delReady.status === 409 && /Switch it off/.test(delReady.message ?? ''), delReady);
+    const show = await call('PATCH', '/fabric-details/words', { list: 'kindType', kind: 'BORDER', key: 'YAZHI', hidden: false });
+    check('switch it on again: back in the list', show.status === 200 && bt(await call('GET', '/fabric-details/options')).some((t: any) => t.key === 'YAZHI'));
+    const del = await call('DELETE', '/fabric-details/words', { list: 'pallu', key: 'PEACOCK_PALLU' });
+    const dAfter = D(await call('GET', '/items/FD-RED'));
+    check(`remove the shop's own word: gone from the list, the item keeps its words "Mayil pallu" (${del.status})`, del.status === 200 && dAfter.pallu?.label === 'Mayil pallu' && !(await call('GET', '/fabric-details/options')).data.details.find((d: any) => d.key === 'pallu').options.some((x: any) => x.key === 'PEACOCK_PALLU'), { del, p: dAfter.pallu });
+    const wbad: [string, any, number, RegExp][] = [
+      ['a list that does not exist', { list: 'colour', label: 'x' }, 400, /not a list/],
+      ['a kind type with no kind', { list: 'kindType', label: 'x' }, 400, /Give the kind/],
+      ['a kind that does not exist', { list: 'kindType', kind: 'SPOON', label: 'x' }, 400, /Give the kind/],
+      ['no word', { list: 'pallu', label: '   ' }, 400, /Give the word/],
+      ['a 61-letter word', { list: 'pallu', label: 'x'.repeat(61) }, 400, /up to 60/],
+      ['a word as a number', { list: 'pallu', label: 7 }, 400, /Give the word/],
+      ['"constructor" as a list', { list: 'constructor', label: 'x' }, 400, /not a list/]
+    ];
+    for (const [name, body, st, want] of wbad) {
+      const r = await call('POST', '/fabric-details/words', body);
+      check(`${name}: refused (${r.status})`, r.status === st && words(r.message) && want.test(r.message), r);
+    }
+    const noKey = await call('PATCH', '/fabric-details/words', { list: 'pallu', key: 'NOPE', hidden: true });
+    const noChange = await call('PATCH', '/fabric-details/words', { list: 'pallu', key: 'RICH' });
+    const badHidden = await call('PATCH', '/fabric-details/words', { list: 'pallu', key: 'RICH', hidden: 'yes' });
+    check(`change a word that is not there 404, nothing to change 400, hidden "yes" 400 (${noKey.status}, ${noChange.status}, ${badHidden.status})`, noKey.status === 404 && noChange.status === 400 && badHidden.status === 400 && [noKey, noChange, badHidden].every(r => words(r.message)));
     const plain = await call('PUT', '/items/FD-PLN', { name: 'Plain lining', kind: 'LINING', unit: 'METER', color: 'White', sellingPrice: 60 });
     const rp = await call('GET', '/items/FD-PLN');
     check('an item never given details shows {} and kindType null', plain.status === 201 && JSON.stringify(rp.data?.fabricDetails) === '{}' && rp.data?.kindType === null, rp.data);

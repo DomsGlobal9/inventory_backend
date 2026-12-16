@@ -6,6 +6,7 @@ import { resolveColorMetadata, readColorMetadata } from '../lib/catalogMetadata'
 import { HttpError, badRequest } from '../utils/httpError';
 import { tenantMiddleware } from '../middleware/tenant.middleware';
 import { requirePermission } from '../middleware/permission.middleware';
+import { ensureLists } from '../services/fabric-details';
 
 const router = Router();
 router.use(tenantMiddleware);
@@ -15,6 +16,8 @@ router.use(tenantMiddleware);
 router.get('/config', requirePermission('product:view'), async (req: Request, res: Response) => {
   try {
     const clientId = (req as any).clientId;
+    // A shop that sells fabric gets the ready-made fabric words once (services/fabric-details).
+    await ensureLists(clientId).catch(e => console.error('[catalog] fabric lists not given', e));
 
     const items = await prisma.clientCatalogItem.findMany({
       where: { 
@@ -56,6 +59,8 @@ router.get('/config', requirePermission('product:view'), async (req: Request, re
 router.get('/items', requirePermission('product:view'), async (req: Request, res: Response) => {
   try {
     const clientId = (req as any).clientId;
+    // A shop that sells fabric gets the ready-made fabric words once (services/fabric-details).
+    await ensureLists(clientId).catch(e => console.error('[catalog] fabric lists not given', e));
 
     const items = await prisma.clientCatalogItem.findMany({
       where: { clientId },
@@ -199,6 +204,12 @@ router.delete('/items/:id', requirePermission('admin:catalog'), async (req: Requ
 
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Item not found' });
+    }
+
+    // A ready-made fabric word is switched off, never removed, so it can always come back (16 Dec 2026).
+    const meta = existing.metadata as any;
+    if (meta && typeof meta === 'object' && meta.readyMade) {
+      return res.status(400).json({ success: false, message: `"${existing.label}" is a ready-made word, so it cannot be deleted. Disable it instead.` });
     }
 
     // Read fresh rather than trusted from the browser: the count the screen was showing may

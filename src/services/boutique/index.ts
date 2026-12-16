@@ -11,7 +11,8 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { literal } from '../../utils/likeText';
 import { Prisma, StorefrontEventType } from '@prisma/client';
-import { kindTypeOf, mergeDetails, detailsView, kindTypeView, DetailError } from '../../lib/fabric-details';
+import { kindTypeOf, mergeDetails, detailsView, kindTypeView, DetailError, readyMadeOnly, type ListFor } from '../../lib/fabric-details';
+import { ensureLists, listsFor } from '../fabric-details';
 import { prisma } from '../../lib/prisma';
 import { afterCommit } from '../../lib/afterCommit';
 import { storefrontEventService } from '../storefront-event.service';
@@ -711,12 +712,14 @@ export async function upsertItem(tx: Db, actor: Actor, input: ItemInput) {
     // Fabric details (16 Dec 2026). They are the design's, so a colour joining a design starts from the design's own.
     let details: { details: Record<string, unknown>; mirrors: Record<string, unknown> } | null = null;
     let kindType: unknown = undefined;
+    // The shop's own words count (its added words, its spellings), the ready-made ones when it has no lists yet.
+    const words: ListFor = given('fabricDetails') || given('kindType') ? (await ensureLists(actor.clientId), await listsFor(actor.clientId, tx)) : readyMadeOnly;
     try {
       if (given('fabricDetails') && input.fabricDetails !== null) {
         const design = await tx.product.findUnique({ where: { clientId_importKey: { clientId: actor.clientId, importKey } }, select: { fabricDetails: true } });
-        details = mergeDetails(design?.fabricDetails ?? P?.fabricDetails ?? null, input.fabricDetails);
+        details = mergeDetails(design?.fabricDetails ?? P?.fabricDetails ?? null, input.fabricDetails, words);
       }
-      if (given('kindType')) kindType = kindTypeOf(kind, input.kindType);
+      if (given('kindType')) kindType = kindTypeOf(kind, input.kindType, words);
       else if (P && kind !== P.kind && P.kindType) kindType = null;   // a new kind: the old kind's type no longer fits
     } catch (e) {
       if (e instanceof DetailError) throw problem(`${itemCode}: ${e.message}`);
@@ -803,7 +806,7 @@ export async function upsertItem(tx: Db, actor: Actor, input: ItemInput) {
     const now = await tx.productVariant.findUniqueOrThrow({ where: { id: variant.id }, include: { product: true } });
     if (!touched.has(now.productId)) touched.set(now.productId, false);
     tellShops(actor.clientId, touched);
-    return { status: existing ? 200 : 201, answer: { success: true, data: { ...itemView(now.product, now), ...(kindNote ? { note: kindNote } : {}) } } };
+    return { status: existing ? 200 : 201, answer: { success: true, data: { ...itemView(now.product, now, undefined, words), ...(kindNote ? { note: kindNote } : {}) } } };
   }
 }
 
@@ -909,7 +912,7 @@ type ItemExtra = { stocks: StockRow[]; heldForOrders: number; images?: string[];
  * boutique's own holds for stitching orders and what the shop holds for its online orders -- what is free, and the
  * reorder flags (free at or below the reorder level; free below the minimum stock).
  */
-export function itemView(p: any, v: any, extra?: ItemExtra) {
+export function itemView(p: any, v: any, extra?: ItemExtra, words: ListFor = readyMadeOnly) {
   const f = factorOf(p.soldBy);
   const base = {
     itemCode: v.boutiqueRef, productCode: p.productCode, name: p.title, kind: p.kind, unit: p.soldBy,
@@ -922,7 +925,7 @@ export function itemView(p: any, v: any, extra?: ItemExtra) {
     sellInShop: p.sellInShop, sellOnline: p.sellOnline !== false, status: p.trashedAt ? 'IN_BIN' : p.status, inBin: !!p.trashedAt, category: p.boutiqueCategory ?? null, subCategory: p.boutiqueSubCategory ?? null,
     itemType: p.itemType ?? null, productType: p.productType, designGroup: p.boutiqueDesign ?? (p.importKey?.startsWith('boutique:') ? p.importKey.slice(9) : null),
     description: p.description ?? null, brand: p.brand ?? null, materialType: p.fabric ?? null,
-    kindType: kindTypeView(p.kind ?? null, p.kindType), fabricDetails: detailsView(p.fabricDetails),
+    kindType: kindTypeView(p.kind ?? null, p.kindType, words), fabricDetails: detailsView(p.fabricDetails, words),
     reorderLevel: (v.reorderLevel ?? 0) / f, minStock: v.minStock != null ? v.minStock / f : null, rackLocation: v.rackNote ?? null,
     barcode: v.barcode ?? null
   };
@@ -1044,9 +1047,11 @@ export async function listItems(actor: Actor, q: ItemQuery) {
     prisma.productVariant.count({ where })
   ]);
   const extras = await extrasFor(actor.clientId, rows.map(r => r.id));
+  // The shop's words (its renames and own words) for the fabric details, read once for the page and only when needed.
+  const words = rows.some(r => (r.product as any).kindType || (r.product as any).fabricDetails) ? await listsFor(actor.clientId) : readyMadeOnly;
   const totalPages = Math.ceil(total / limit);
   return {
-    items: rows.map(v => itemView(v.product, v, extras.get(v.id))),
+    items: rows.map(v => itemView(v.product, v, extras.get(v.id), words)),
     page, limit, total, totalPages, hasMore: page < totalPages
   };
 }

@@ -13,7 +13,8 @@
  * the same way an unknown kind is kept as Other. Spellings shops use ("Kanchi", "Kanjivaram") are one value.
  */
 
-export type Option = { key: string; label: string; aka?: string[]; group?: string };
+/** own: the shop added it; hidden: the shop switched it off (kept, so it can come back). */
+export type Option = { key: string; label: string; aka?: string[]; group?: string; own?: boolean; hidden?: boolean };
 const o = (key: string, label: string, aka: string[] = [], extra: Partial<Option> = {}): Option => ({ key, label, ...(aka.length ? { aka } : {}), ...extra });
 const OTHER = o('OTHER', 'Other');
 const grouped = (group: string, list: Option[], extra: Partial<Option> = {}) => list.map(x => ({ ...x, group, ...extra }));
@@ -98,20 +99,21 @@ const OCCASION: Option[] = [o('BRIDAL', 'Bridal', ['bride']), o('WEDDING', 'Wedd
 const BLOUSE: Option[] = [o('ATTACHED', 'Blouse piece attached', ['attached', 'with blouse', 'running blouse']), o('SEPARATE', 'Blouse piece separate', ['separate']), o('NONE', 'No blouse piece', ['without blouse', 'no blouse'])];
 
 /** Each detail: its list (single or several), or a number / text. Keys are what the API sends and answers. */
-type Field = { label: string; list?: Option[]; many?: boolean; number?: { min: number; max: number; unit: string }; text?: number; mirror?: 'fabric' | 'weave' | 'border' | 'pattern' | 'craft' | 'occasions' };
+/** type: the shop's list in Settings -> Catalogue (client_catalog_items.type) that holds this detail's words. */
+type Field = { label: string; list?: Option[]; type?: string; many?: boolean; number?: { min: number; max: number; unit: string }; text?: number; mirror?: 'fabric' | 'weave' | 'border' | 'pattern' | 'craft' | 'occasions' };
 export const DETAILS: Record<string, Field> = {
-  material: { label: 'Material', list: MATERIAL, mirror: 'fabric' },
-  weave: { label: 'Saree type / where it is from', list: WEAVE, mirror: 'weave' },
-  weaving: { label: 'How it is woven', list: WEAVING },
-  border: { label: 'Border', list: BORDER_TYPES, mirror: 'border' },
-  borderWidth: { label: 'Border width', list: BORDER_WIDTH },
-  pallu: { label: 'Pallu', list: PALLU },
-  body: { label: 'Body design', list: BODY, mirror: 'pattern' },
-  zari: { label: 'Zari', list: ZARI },
-  zariColour: { label: 'Zari colour', list: ZARI_COLOUR },
-  work: { label: 'Work on the fabric', list: WORK, many: true, mirror: 'craft' },
-  occasions: { label: 'Occasion', list: OCCASION, many: true, mirror: 'occasions' },
-  blouse: { label: 'Blouse piece', list: BLOUSE },
+  material: { label: 'Material', list: MATERIAL, type: 'MATERIAL', mirror: 'fabric' },
+  weave: { label: 'Saree type / where it is from', list: WEAVE, type: 'WEAVE', mirror: 'weave' },
+  weaving: { label: 'How it is woven', list: WEAVING, type: 'WEAVING' },
+  border: { label: 'Border', list: BORDER_TYPES, type: 'BORDER', mirror: 'border' },
+  borderWidth: { label: 'Border width', list: BORDER_WIDTH, type: 'BORDER_WIDTH' },
+  pallu: { label: 'Pallu', list: PALLU, type: 'PALLU' },
+  body: { label: 'Body design', list: BODY, type: 'PATTERN', mirror: 'pattern' },
+  zari: { label: 'Zari', list: ZARI, type: 'ZARI' },
+  zariColour: { label: 'Zari colour', list: ZARI_COLOUR, type: 'ZARI_COLOUR' },
+  work: { label: 'Work on the fabric', list: WORK, type: 'DESIGN_TYPE', many: true, mirror: 'craft' },
+  occasions: { label: 'Occasion', list: OCCASION, type: 'OCCASION', many: true, mirror: 'occasions' },
+  blouse: { label: 'Blouse piece', list: BLOUSE, type: 'BLOUSE' },
   sareeLengthM: { label: 'Saree length', number: { min: 1, max: 12, unit: 'm' } },
   blouseLengthM: { label: 'Blouse piece length', number: { min: 0.1, max: 3, unit: 'm' } },
   silkMarkNo: { label: 'Silk Mark number', text: 40 },
@@ -119,10 +121,29 @@ export const DETAILS: Record<string, Field> = {
   indiaHandloomBrandNo: { label: 'India Handloom Brand number', text: 40 }
 };
 export const DETAIL_KEYS = Object.keys(DETAILS);
+/** The kind types' list in Settings -> Catalogue; its category is the kind (BORDER, DORI...). */
+export const KIND_TYPE = 'KIND_TYPE';
+/** Lists that exist only for shops that sell fabric (shown in Settings only then). */
+export const FABRIC_ONLY_TYPES = [KIND_TYPE, 'WEAVING', 'BORDER_WIDTH', 'PALLU', 'ZARI', 'ZARI_COLOUR'];
+/** Every catalogue list these details use, with its ready-made words (OTHER is a fallback, never a word in a list). */
+export function readyMade(): { type: string; category: string | null; words: Option[] }[] {
+  const plain = (l: Option[]) => l.filter(x => x.key !== 'OTHER');
+  return [
+    ...Object.values(DETAILS).filter(f => f.list && f.type).map(f => ({ type: f.type!, category: null, words: plain(f.list!) })),
+    ...Object.entries(KIND_TYPES).map(([kind, l]) => ({ type: KIND_TYPE, category: kind, words: plain(l) }))
+  ];
+}
+/** The shop's words for one list (the ready-made ones it has, its own, hidden ones marked). */
+export type ListFor = (type: string, category?: string | null) => Option[];
+/** No shop lists: the ready-made words only (a shop that has not been given its lists yet, and tests). */
+export const readyMadeOnly: ListFor = (type, category) => {
+  if (type === KIND_TYPE) return category ? KIND_TYPES[category] ?? [] : [];
+  return Object.values(DETAILS).find(f => f.type === type)?.list ?? [];
+};
 
 /* ── Matching words to keys ─────────────────────────────────────────────────────────────────────────── */
 
-const squash = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '');
+export const squash = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '');
 /** The option a word names (its key, label, or a spelling shops use), or null. */
 export function findOption(list: Option[], word: unknown): Option | null {
   if (typeof word !== 'string' || !word.trim()) return null;
@@ -135,21 +156,22 @@ export type Choice = { key: string; text?: string };
 export class DetailError extends Error { statusCode = 400; }
 
 /** One word -> a choice. A known word becomes its key; anything else is kept as OTHER with the words. */
-function choiceOf(list: Option[], v: unknown, what: string): Choice {
+function choiceOf(list: Option[], v: unknown, what: string, open = true): Choice {
   const asObj = v && typeof v === 'object' && !Array.isArray(v) ? v as any : null;
   const word = asObj ? asObj.key ?? asObj.text : v;
   if (typeof word !== 'string' || !word.trim()) throw new DetailError(`${what}: give a word, for example "${list[0].label}".`);
   const found = findOption(list, word);
-  if (found && found.key !== 'OTHER') return { key: found.key };
+  // A shop's own word keeps its label with it, so a later rename or removal never loses what the item said.
+  if (found && found.key !== 'OTHER') return found.own ? { key: found.key, text: found.label } : { key: found.key };
   const text = String((asObj?.text ?? (found ? '' : word)) || '').trim().slice(0, 60);
-  if (!list.some(x => x.key === 'OTHER')) throw new DetailError(`${what}: "${String(word).slice(0, 40)}" is not one of ${list.map(x => x.label).join(', ')}.`);
+  if (!open) throw new DetailError(`${what}: "${String(word).slice(0, 40)}" is not one of ${list.filter(x => !x.hidden).map(x => x.label).join(', ')}.`);
   return text ? { key: 'OTHER', text } : { key: 'OTHER' };
 }
 
 /** The kind type for an item of `kind`: a choice, null to clear, or a refusal in words. */
-export function kindTypeOf(kind: string | null, v: unknown): Choice | null {
+export function kindTypeOf(kind: string | null, v: unknown, listFor: ListFor = readyMadeOnly): Choice | null {
   if (v === null || v === '') return null;
-  const list = kind ? KIND_TYPES[kind] : undefined;
+  const list = kind && (KIND_TYPES[kind] || listFor(KIND_TYPE, kind).length) ? listFor(KIND_TYPE, kind) : undefined;
   if (!list) throw new DetailError(kind ? `A ${kind.toLowerCase().replace(/_/g, ' ')} has no types to choose from. Leave kindType out.` : 'Give the item its kind before its kind type.');
   return choiceOf(list, v, 'Kind type');
 }
@@ -158,7 +180,7 @@ export function kindTypeOf(kind: string | null, v: unknown): Choice | null {
  * The fabric details sent with an item, cleaned. Only the details sent change (a detail sent as null is cleared);
  * the rest keep their value. Returns the merged details and what the product's own columns should now say.
  */
-export function mergeDetails(before: unknown, sent: unknown): { details: Record<string, unknown>; mirrors: Record<string, unknown> } {
+export function mergeDetails(before: unknown, sent: unknown, listFor: ListFor = readyMadeOnly): { details: Record<string, unknown>; mirrors: Record<string, unknown> } {
   if (sent == null || typeof sent !== 'object' || Array.isArray(sent)) throw new DetailError('fabricDetails must be an object, for example { "material": "Pure silk", "weave": "Kanchipuram" }.');
   const out: Record<string, unknown> = before && typeof before === 'object' && !Array.isArray(before) ? { ...(before as any) } : {};
   const mirrors: Record<string, unknown> = {};
@@ -168,12 +190,14 @@ export function mergeDetails(before: unknown, sent: unknown): { details: Record<
     const clear = raw === null || raw === '' || (Array.isArray(raw) && raw.length === 0);
     let value: unknown = null;
     if (!clear) {
+      const list = f.list ? listFor(f.type!, null) : [];
+      const open = !!f.list?.some(x => x.key === 'OTHER');
       if (f.list && f.many) {
         const words = Array.isArray(raw) ? raw : [raw];
         if (words.length > 12) throw new DetailError(`${f.label}: at most 12.`);
         const seen = new Set<string>();
-        value = words.map(w => choiceOf(f.list!, w, f.label)).filter(c => { const id = c.key + '|' + (c.text ?? ''); if (seen.has(id)) return false; seen.add(id); return true; });
-      } else if (f.list) value = choiceOf(f.list, raw, f.label);
+        value = words.map(w => choiceOf(list, w, f.label, open)).filter(c => { const id = c.key + '|' + (c.text ?? ''); if (seen.has(id)) return false; seen.add(id); return true; });
+      } else if (f.list) value = choiceOf(list, raw, f.label, open);
       else if (f.number) {
         const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(raw) ? Number(raw) : NaN;
         if (!(n >= f.number.min && n <= f.number.max)) throw new DetailError(`${f.label} must be between ${f.number.min} and ${f.number.max} ${f.number.unit}.`);
@@ -184,46 +208,47 @@ export function mergeDetails(before: unknown, sent: unknown): { details: Record<
       }
     }
     if (value === null) delete out[k]; else out[k] = value;
-    if (f.mirror) mirrors[f.mirror] = f.many ? ((value as Choice[] | null) ?? []).map(c => labelOf(f.list!, c)) : value ? labelOf(f.list!, value as Choice) : null;
+    if (f.mirror) { const l = listFor(f.type!, null); mirrors[f.mirror] = f.many ? ((value as Choice[] | null) ?? []).map(c => labelOf(l, c, f.list!)) : value ? labelOf(l, value as Choice, f.list!) : null; }
   }
   // craft is one line of text on a product
   if (Array.isArray(mirrors.craft)) mirrors.craft = (mirrors.craft as string[]).join(', ') || null;
   return { details: out, mirrors };
 }
 
-const labelOf = (list: Option[], c: Choice) => (c.key === 'OTHER' && c.text ? c.text : list.find(x => x.key === c.key)?.label ?? c.key);
-const shown = (list: Option[], c: Choice) => {
-  const x = list.find(y => y.key === c.key);
-  return { key: c.key, label: labelOf(list, c), ...(c.text ? { text: c.text } : {}), ...(x?.group ? { group: x.group } : {}) };
+/** A stored choice's words: the shop's list first (its renames), then the ready-made list, then the words kept with it. */
+const labelOf = (list: Option[], c: Choice, ready: Option[] = []) => (c.key === 'OTHER' && c.text ? c.text : list.find(x => x.key === c.key)?.label ?? ready.find(x => x.key === c.key)?.label ?? c.text ?? c.key);
+const shown = (list: Option[], c: Choice, ready: Option[] = []) => {
+  const x = list.find(y => y.key === c.key) ?? ready.find(y => y.key === c.key);
+  return { key: c.key, label: labelOf(list, c, ready), ...(c.key === 'OTHER' && c.text ? { text: c.text } : {}), ...(x?.group ? { group: x.group } : {}), ...(x?.own ? { own: true } : {}) };
 };
 
 /** The details as the boutique reads them: each with its key and label (and the shop's words for OTHER). */
-export function detailsView(stored: unknown) {
+export function detailsView(stored: unknown, listFor: ListFor = readyMadeOnly) {
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {};
   const view: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(stored as Record<string, unknown>)) {
     const f = Object.prototype.hasOwnProperty.call(DETAILS, k) ? DETAILS[k] : undefined;
     if (!f || v == null) continue;
-    view[k] = f.list ? (Array.isArray(v) ? (v as Choice[]).map(c => shown(f.list!, c)) : shown(f.list, v as Choice)) : v;
+    const l = f.list ? listFor(f.type!, null) : [];
+    view[k] = f.list ? (Array.isArray(v) ? (v as Choice[]).map(c => shown(l, c, f.list!)) : shown(l, v as Choice, f.list)) : v;
   }
   return view;
 }
-export function kindTypeView(kind: string | null, stored: unknown) {
+export function kindTypeView(kind: string | null, stored: unknown, listFor: ListFor = readyMadeOnly) {
   if (!stored || typeof stored !== 'object') return null;
-  const list = (kind && KIND_TYPES[kind]) || [OTHER];
-  return shown(list, stored as Choice);
+  return shown(kind ? listFor(KIND_TYPE, kind) : [], stored as Choice, (kind && KIND_TYPES[kind]) || [OTHER]);
 }
 
 /** Everything, for a picker. */
-export function detailOptions() {
-  const strip = (l: Option[]) => l.map(({ key, label, aka, group }) => ({ key, label, ...(group ? { group } : {}), ...(aka ? { alsoCalled: aka } : {}) }));
+export function detailOptions(listFor: ListFor = readyMadeOnly, kinds: string[] = Object.keys(KIND_TYPES), all = false) {
+  const strip = (l: Option[]) => l.filter(x => all || !x.hidden).map(({ key, label, aka, group, own, hidden }) => ({ key, label, ...(group ? { group } : {}), ...(aka ? { alsoCalled: aka } : {}), ...(own ? { own: true } : {}), ...(hidden ? { hidden: true } : {}) }));
   return {
-    kindTypes: Object.entries(KIND_TYPES).map(([kind, list]) => ({ kind, types: strip(list) })),
+    kindTypes: kinds.map(kind => ({ kind, types: strip(listFor(KIND_TYPE, kind)) })).filter(k => k.types.length || all),
     details: Object.entries(DETAILS).map(([key, f]) => ({
-      key, label: f.label,
-      ...(f.list ? { choose: f.many ? 'many' : 'one', options: strip(f.list) } : {}),
+      key, label: f.label, ...(f.type ? { list: f.type } : {}),
+      ...(f.list ? { choose: f.many ? 'many' : 'one', open: f.list.some(x => x.key === 'OTHER'), options: strip(listFor(f.type!, null)) } : {}),
       ...(f.number ? { number: f.number } : {}), ...(f.text ? { textUpTo: f.text } : {})
     })),
-    note: 'A word that is not in a list is kept as OTHER with its text. Send a key, a label or a usual spelling ("Kanchi" is KANCHIPURAM).'
+    note: 'A word that is not in an open list is kept as OTHER with its text. Send a key, a label or a usual spelling ("Kanchi" is KANCHIPURAM). own: the shop added it. hidden (with ?all=1): switched off by the shop.'
   };
 }
