@@ -1221,8 +1221,32 @@ a.announce:hover { text-decoration: none; }
 @keyframes pop { 0% { transform: scale(0); opacity: 0 } 60% { transform: scale(1.25) } 100% { transform: scale(1); opacity: 1 } }
 .bagicon.jolt i { animation: pop .34s .06s cubic-bezier(.34, 1.56, .64, 1) both; }
 
-/* The button says it took, then goes quietly back to normal. */
-.go.done { color: var(--save); border-color: color-mix(in srgb, var(--save) 45%, var(--line)); }
+/* The button says it took, then goes quietly back to normal. Filled green with its tick drawing itself (16 Dec 2026,
+   the add-to-bag reel); the colour eases in and out. */
+.go.done, .go.quiet.done, .go.quiet.done:not(:disabled):hover { color: #fff; background: var(--save); border-color: var(--save); }
+.go.quiet { transition: background-color .25s ease-out, color .25s ease-out, border-color .25s ease-out; }
+
+/* A piece landing in the bag (fly.js flyToBag): the bag squashes like something dropped in, six sparks fly out, and
+   the number rolls up from below. Short: a confirmation, not a celebration. */
+@keyframes squash {
+  0% { transform: scale(1, 1) }
+  28% { transform: scale(1.3, .72) }
+  55% { transform: scale(.9, 1.14) }
+  78% { transform: scale(1.04, .97) }
+  100% { transform: scale(1, 1) }
+}
+.bagicon.land svg { animation: squash .5s cubic-bezier(.34, 1.56, .64, 1); transform-origin: 50% 85%; }
+@keyframes spark {
+  0% { opacity: 1; transform: rotate(var(--a)) translateY(-4px) scale(1) }
+  100% { opacity: 0; transform: rotate(var(--a)) translateY(-19px) scale(.3) }
+}
+.bagicon .spark { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%;
+  background: var(--save); pointer-events: none; animation: spark .52s ease-out forwards; }
+@keyframes roll { 0% { transform: translateY(80%); opacity: 0 } 60% { transform: translateY(-12%); opacity: 1 } 100% { transform: translateY(0) } }
+.bagicon.land i { animation: roll .38s .04s cubic-bezier(.34, 1.56, .64, 1) both; }
+.flyphoto { position: fixed; z-index: 1000; pointer-events: none; will-change: transform; }
+.flyphoto > div { width: 100%; height: 100%; background: var(--bg) center / cover no-repeat; border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(16, 18, 24, .28); will-change: transform, opacity; }
 .motion.tick .draw { stroke-dasharray: 20; stroke-dashoffset: 20; animation: draw .3s ease-out forwards; }
 
 /*
@@ -1264,7 +1288,8 @@ a.announce:hover { text-decoration: none; }
 .grow > * { animation: arrive .22s ease-out both; }
 
 @media (prefers-reduced-motion: reduce) {
-  .bagicon.jolt, .bagicon.jolt i, .grow > *, .baglines li { animation: none !important; transition: none !important; }
+  .bagicon.jolt, .bagicon.jolt i, .grow > *, .baglines li, .bagicon.land svg, .bagicon.land i, .go.quiet { animation: none !important; transition: none !important; }
+  .bagicon .spark { display: none; }
   .toward i { transition: none; }
 }
 

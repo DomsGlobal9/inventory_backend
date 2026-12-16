@@ -12,6 +12,7 @@ import { Problem, Say } from '../components/States';
    file reader and a whole sheet with it. */
 const TryOn = lazy(() => import('../components/TryOn'));
 import { Ticked } from '../components/Motion';
+import { flyToBag } from '../fly';
 import MoreToExplore, { forgetSeen } from '../components/MoreToExplore';
 import Tile from '../components/Tile';
 import Reviews, { Stars } from '../components/Reviews';
@@ -643,9 +644,14 @@ export default function ProductPage({ slug, shop }) {
   const left = typeof chosen?.maxQty === 'number' ? chosen.maxQty : null;
   const full = canAdd && left !== null && inBag + (metre ? cm : 1) > left;
 
-  const add = (thenGo) => {
+  const add = (thenGo, button) => {
     if (!canAdd) return;
     if (full) { if (thenGo) nav(`/${slug}/bag`); return; }
+    // The photo flies into the bag first (fly.js), so the bag knows to wait for it before it counts up.
+    if (!thenGo) {
+      const photo = [...document.querySelectorAll('.frame img')].find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < window.innerHeight; });
+      flyToBag(photo, button);
+    }
     addToBag(slug, chosen.variantCode, metre ? cm : 1, {
       title: p.title, size: chosen.size, colour: chosen.colour, colourHex: chosen.colourHex,
       ...(left !== null ? { max: left } : {}),
@@ -819,7 +825,7 @@ export default function ProductPage({ slug, shop }) {
           <div ref={watch} className={`buyrow${canAdd ? ' sells' : ' one'}`}>
             {canAdd ? (
               <>
-                <button type="button" className={`go quiet${added ? ' done' : ''}`} onClick={() => add(false)} disabled={full && !added}>
+                <button type="button" className={`go quiet${added ? ' done' : ''}`} onClick={(e) => add(false, e.currentTarget)} disabled={full && !added}>
                   {added ? <><Ticked /> Added</> : full ? `In bag · ${metre ? lengthText(inBag) : inBag}` : inBag > 0 ? `In bag · ${metre ? lengthText(inBag) : inBag}` : 'Add to bag'}
                 </button>
                 <button type="button" className="go" onClick={() => add(true)}>{full ? 'Go to bag' : 'Buy now'}</button>
@@ -977,7 +983,7 @@ export default function ProductPage({ slug, shop }) {
               */}
               {canAdd ? (
                 <>
-                  <button type="button" className={`go quiet${added ? ' done' : ''}`} onClick={() => add(false)} disabled={full && !added}>
+                  <button type="button" className={`go quiet${added ? ' done' : ''}`} onClick={(e) => add(false, e.currentTarget)} disabled={full && !added}>
                     {added ? <><Ticked /> Added</> : inBag > 0 ? `In bag · ${metre ? lengthText(inBag) : inBag}` : 'Add to bag'}
                   </button>
                   <button type="button" className="go" onClick={() => add(true)}>

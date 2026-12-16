@@ -46,9 +46,11 @@ async function main() {
     const j: any = await res.json().catch(() => ({}));
     return { status: res.status, data: j?.data, message: j?.message ?? '' };
   };
-  await prisma.clientSettings.create({ data: { clientId: SHOP, businessName: 'Cloth House' } });
+  // Fabrics are switched on by ScaleEzy (since Nov 2026 a shop cannot turn them on itself), so the test does it as
+  // ScaleEzy does; the shop then sets only its smallest cut.
+  await prisma.clientSettings.create({ data: { clientId: SHOP, businessName: 'Cloth House', fabricsOn: true, sells: 'BOTH' } as any });
   const store = await prisma.stockLocation.create({ data: { clientId: SHOP, name: 'Main Store', code: 'MAIN-STORE', type: 'STORE' as any, active: true } });
-  let r = await api('PUT', '/fabrics', { fabricsOn: true, fabricMinCut: 25 });
+  let r = await api('PUT', '/fabrics', { fabricMinCut: 25 });
   check('fabrics on, smallest cut 25 cm', r.status === 200 && r.data?.fabricsOn === true, r);
 
   const make = async (body: Record<string, unknown>, sku: string, price: number | null) => {

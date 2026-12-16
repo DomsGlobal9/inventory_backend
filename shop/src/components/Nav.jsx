@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { bagCount, useBag } from '../bag';
+import { bagsInAir, onBagLanded, BAG_FLIGHT_MS } from '../fly';
 import { signedIn, onAccountChange, wishlistOn, forget, stillSignedIn } from '../account';
 import { signOutOf, heldProof } from '../api';
 import { heartsInAir, onHeartLanded } from '../fly';
@@ -27,29 +28,38 @@ import { itemsIn } from '../units';
  * count goes UP: bumping while somebody empties their bag would be cheerful about the wrong thing.
  */
 const Bag = ({ n }) => {
-  const [jolt, setJolt] = useState(false);
+  // shown: the count on the icon. While a piece is flying in (fly.js, 16 Dec 2026), it waits for it to land, then
+  // the bag squashes, sparkles and rolls its number up ('land'); with nothing flying it jolts as before ('jolt').
+  const [shown, setShown] = useState(n);
+  const [moment, setMoment] = useState(null);
   const was = useRef(n);
 
   useEffect(() => {
-    if (n > was.current) {
-      setJolt(true);
-      const t = setTimeout(() => setJolt(false), 460);
-      was.current = n;
-      return () => clearTimeout(t);
-    }
+    const up = n > was.current;
     was.current = n;
-    return undefined;
+    if (!up) { setShown(n); return undefined; }
+    let done = false, t2;
+    const show = (kind) => {
+      if (done) return; done = true;
+      setShown(n); setMoment(kind);
+      t2 = setTimeout(() => setMoment(null), kind === 'land' ? 620 : 460);
+    };
+    if (bagsInAir() === 0) { show('jolt'); return () => clearTimeout(t2); }
+    const off = onBagLanded(() => show('land'));
+    const t1 = setTimeout(() => show('jolt'), BAG_FLIGHT_MS + 600);   // never stuck on the old number
+    return () => { off(); clearTimeout(t1); clearTimeout(t2); };
   }, [n]);
 
   return (
-  <span className={`bagicon${jolt ? ' jolt' : ''}`}>
+  <span className={`bagicon${moment ? ` ${moment}` : ''}`} data-bag-target="">
+    {moment === 'land' ? [0, 60, 120, 180, 240, 300].map(a => <b key={a} className="spark" aria-hidden="true" style={{ '--a': `${a}deg` }} />) : null}
     {/* The bag shoppers know from the big fashion apps (29 Oct): a body a touch wider at the foot,
         the handle arching above it rather than drawn on its front. */}
     <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
       <path d="M5.3 8.2h13.4l1.2 11.4a1.7 1.7 0 0 1-1.7 1.9H5.8a1.7 1.7 0 0 1-1.7-1.9Z" strokeLinejoin="round" />
       <path d="M8.7 8.2V6.6a3.3 3.3 0 0 1 6.6 0v1.6" strokeLinecap="round" />
     </svg>
-    {n > 0 ? <i aria-hidden="true">{n > 9 ? '9+' : n}</i> : null}
+    {shown > 0 ? <i key={shown} aria-hidden="true">{shown > 9 ? '9+' : shown}</i> : null}
   </span>
   );
 };
