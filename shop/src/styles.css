@@ -1996,6 +1996,20 @@ body { overflow-x: hidden; }
  */
 .rolls button[aria-selected='true'] { opacity: 1; outline-color: var(--ink); }
 .rolls button:hover { opacity: 1; }
+/* "+9": the fifth photograph, darkened, with how many more (16 Dec 2026, owner: "show first four and +3, how Myntra
+   works"). Never dimmed like the others: it is a button to read, not a photograph to compare. */
+/* Dark under the photo: the white count stays readable while the photo loads, or if it never does. */
+.rolls .rollmore { position: relative; opacity: 1; background: #26221f; }
+.rolls .rollmore img { filter: brightness(.42); transition: filter .15s ease; }
+.rolls .rollmore:hover img { filter: brightness(.3); }
+.rolls .rollmore span {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: #fff; font-size: 15px; font-weight: 700; letter-spacing: .01em; font-variant-numeric: tabular-nums;
+}
+/* Opened: the rest come in one after another, from where the "+9" was. */
+.rolls[data-opened] button[style] { animation: rollIn 220ms cubic-bezier(.16, 1, .3, 1) both; animation-delay: calc(var(--roll-i, 0) * 30ms); }
+@keyframes rollIn { from { opacity: 0; transform: translateX(-8px) scale(.92); } }
+@media (prefers-reduced-motion: reduce) { .rolls[data-opened] button[style] { animation: none; } }
 /* With a strip to tap, the pips would be saying the same thing twice. */
 .gallery[data-many='true'] .pips { display: none; }
 

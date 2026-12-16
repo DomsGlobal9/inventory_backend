@@ -184,10 +184,21 @@ function usePhoneWidth() {
   return phone;
 }
 
+/*
+ * The thumbnail strip shows the first four and a "+9" tile for the rest (16 Dec 2026, owner: "just show first four
+ * imgs down, show first four and +3 like that, how Myntra works"). Thirteen thumbnails in a row read as clutter and
+ * scroll off the edge; four and a count say the same in one look. The tile is the fifth photograph, darkened, with
+ * the count on it; tapping it opens the whole strip and shows photograph five. Five or fewer: all show (a "+1" would
+ * only hide one photograph behind a button).
+ */
+const ROLL_SHOWN = 4;
+
 function Gallery({ photos, title, product = null, actions = null }) {
   const strip = useRef(null);
   const rail = useRef(null);
   const [at, setAt] = useState(0);
+  const [allRolls, setAllRolls] = useState(false);
+  const folded = photos.length > ROLL_SHOWN + 1 && !allRolls;
   /*
    * The heart and Share (13 Nov, owner: "on mobile they can float on the image, top right"): on a phone they sit
    * on the photograph's top-right corner, as the big fashion apps have them, so they are on screen while the
@@ -212,6 +223,7 @@ function Gallery({ photos, title, product = null, actions = null }) {
   // one, not photograph four of the red.
   useEffect(() => {
     setAt(0);
+    setAllRolls(false);   // a new set (another colour) starts folded again
     if (strip.current) strip.current.scrollLeft = 0;
     if (rail.current) rail.current.scrollLeft = 0;
   }, [photos.map(p => p.url).join('|')]);
@@ -409,14 +421,24 @@ function Gallery({ photos, title, product = null, actions = null }) {
       </div>
 
       {photos.length > 1 && (
-        <div className="rolls" ref={rail} role="tablist" aria-label="Photographs">
-          {photos.map((img, i) => (
+        <div className="rolls" ref={rail} role="tablist" aria-label="Photographs" data-opened={allRolls ? 'true' : undefined}>
+          {(folded ? photos.slice(0, ROLL_SHOWN) : photos).map((img, i) => (
             <button key={img.url} type="button" role="tab" aria-selected={i === at}
               aria-label={i === at ? `Photograph ${i + 1}, showing now` : `Photograph ${i + 1}`}
-              onClick={() => show(i)} data-wide={wide[img.url] ? 'true' : undefined}>
+              onClick={() => show(i)} data-wide={wide[img.url] ? 'true' : undefined}
+              style={allRolls && i >= ROLL_SHOWN ? { '--roll-i': i - ROLL_SHOWN } : undefined}>
               <img src={sized(img.url, THUMB)} alt="" loading="lazy" decoding="async" onLoad={measure(img.url)} onError={orWhole(img.url)} />
             </button>
           ))}
+          {folded && (
+            // Ringed while a photograph it stands for is the one showing (swiped or arrowed past the fourth).
+            <button type="button" role="tab" className="rollmore" data-roll-more aria-selected={at >= ROLL_SHOWN}
+              aria-label={`${photos.length - ROLL_SHOWN} more photographs`}
+              onClick={() => { setAllRolls(true); if (at < ROLL_SHOWN) show(ROLL_SHOWN); }}>
+              <img src={sized(photos[ROLL_SHOWN].url, THUMB)} alt="" loading="lazy" decoding="async" onError={orWhole(photos[ROLL_SHOWN].url)} />
+              <span aria-hidden="true">+{photos.length - ROLL_SHOWN}</span>
+            </button>
+          )}
         </div>
       )}
       {below}
