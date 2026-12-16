@@ -11,6 +11,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { literal } from '../../utils/likeText';
 import { Prisma, StorefrontEventType } from '@prisma/client';
+import { kindTypeOf, mergeDetails, detailsView, kindTypeView, DetailError } from '../../lib/fabric-details';
 import { prisma } from '../../lib/prisma';
 import { afterCommit } from '../../lib/afterCommit';
 import { storefrontEventService } from '../storefront-event.service';
@@ -576,6 +577,13 @@ export type ItemInput = {
   ifNew?: unknown;
   /** The maker's own barcode, if the item carries one. Left out, a new item gets an SVM barcode of ours. */
   barcode?: unknown;
+  /** The sort of its kind (16 Dec 2026): a Border is "TEMPLE", "Korvai"...; a Dori "LATKAN_DORI"... (lib/fabric-details.ts
+   * KIND_TYPES; GET /fabric-details/options). A word not in the list is kept as OTHER with its text. null clears it. */
+  kindType?: unknown;
+  /** The fabric's details (16 Dec 2026): { material, weave, weaving, border, borderWidth, pallu, body, zari, zariColour,
+   * work[], occasions[], blouse, sareeLengthM, blouseLengthM, silkMarkNo, handloomMarkNo, indiaHandloomBrandNo }.
+   * Only the details sent change; one sent as null is cleared. They belong to the design, so every colour shares them. */
+  fabricDetails?: unknown;
 };
 
 /**
@@ -700,6 +708,21 @@ export async function upsertItem(tx: Db, actor: Actor, input: ItemInput) {
       convert = (base: number) => Math.round((base / from) * to);
       convertPrice = (perBase: number) => Math.round(perBase * from / to * 100) / 100;
     }
+    // Fabric details (16 Dec 2026). They are the design's, so a colour joining a design starts from the design's own.
+    let details: { details: Record<string, unknown>; mirrors: Record<string, unknown> } | null = null;
+    let kindType: unknown = undefined;
+    try {
+      if (given('fabricDetails') && input.fabricDetails !== null) {
+        const design = await tx.product.findUnique({ where: { clientId_importKey: { clientId: actor.clientId, importKey } }, select: { fabricDetails: true } });
+        details = mergeDetails(design?.fabricDetails ?? P?.fabricDetails ?? null, input.fabricDetails);
+      }
+      if (given('kindType')) kindType = kindTypeOf(kind, input.kindType);
+      else if (P && kind !== P.kind && P.kindType) kindType = null;   // a new kind: the old kind's type no longer fits
+    } catch (e) {
+      if (e instanceof DetailError) throw problem(`${itemCode}: ${e.message}`);
+      throw e;
+    }
+    const clearedDetails = given('fabricDetails') && input.fabricDetails === null;
     const productData = {
       title: name.slice(0, 200), soldBy, kind, sellInShop, ...(given('sellOnline') ? { sellOnline: input.sellOnline as boolean } : {}), priceOwner: 'BOUTIQUE', productType: productType as any,
       boutiqueCategory: category, itemType, boutiqueDesign: design,
@@ -710,7 +733,10 @@ export async function upsertItem(tx: Db, actor: Actor, input: ItemInput) {
       ...(typeof input.cutReturnable === 'boolean' ? { cutReturnable: input.cutReturnable } : {}),
       ...(typeof input.priceIncludesGst === 'boolean' ? { priceIsExclusive: !input.priceIncludesGst } : {}),
       ...(brand ? { brand } : {}), ...(material ? { fabric: material } : {}),
-      ...(subCategory ? { boutiqueSubCategory: subCategory } : {}), ...(description ? { description } : {})
+      ...(subCategory ? { boutiqueSubCategory: subCategory } : {}), ...(description ? { description } : {}),
+      ...(kindType !== undefined ? { kindType: kindType === null ? Prisma.DbNull : kindType } : {}),
+      ...(details ? { fabricDetails: Object.keys(details.details).length ? details.details : Prisma.DbNull, ...details.mirrors } : {}),
+      ...(clearedDetails ? { fabricDetails: Prisma.DbNull } : {})
     };
     const touched: Touched = new Map();
     if (existing) touched.set(existing.productId, onSale(existing.product));
@@ -729,7 +755,7 @@ export async function upsertItem(tx: Db, actor: Actor, input: ItemInput) {
         const code = await newProductCode(tx, actor.clientId);
         // A colour moving to a design that does not exist yet: the new design starts from its old design's price,
         // width, GST and HSN (fields left out keep their values), then anything sent now.
-        const carried = P ? { basePrice: P.basePrice ?? 0, widthCm: P.widthCm, hsnCode: P.hsnCode, taxRateBps: P.taxRateBps, brand: P.brand, fabric: P.fabric, description: P.description, boutiqueSubCategory: P.boutiqueSubCategory } : {};
+        const carried = P ? { basePrice: P.basePrice ?? 0, widthCm: P.widthCm, hsnCode: P.hsnCode, taxRateBps: P.taxRateBps, brand: P.brand, fabric: P.fabric, description: P.description, boutiqueSubCategory: P.boutiqueSubCategory, kindType: P.kindType ?? undefined, fabricDetails: P.fabricDetails ?? undefined, weave: P.weave, border: P.border, pattern: P.pattern, craft: P.craft, occasions: P.occasions } : {};
         product = await tx.product.create({ data: { clientId: actor.clientId, importKey, productCode: code, slug: code.toLowerCase(), category: 'WOMEN', status: 'ACTIVE', publishedAt: new Date(), ...carried, ...productData } as any });
       } else {
         product = await tx.product.update({ where: { id: product.id }, data: productData as any });
@@ -896,6 +922,7 @@ export function itemView(p: any, v: any, extra?: ItemExtra) {
     sellInShop: p.sellInShop, sellOnline: p.sellOnline !== false, status: p.trashedAt ? 'IN_BIN' : p.status, inBin: !!p.trashedAt, category: p.boutiqueCategory ?? null, subCategory: p.boutiqueSubCategory ?? null,
     itemType: p.itemType ?? null, productType: p.productType, designGroup: p.boutiqueDesign ?? (p.importKey?.startsWith('boutique:') ? p.importKey.slice(9) : null),
     description: p.description ?? null, brand: p.brand ?? null, materialType: p.fabric ?? null,
+    kindType: kindTypeView(p.kind ?? null, p.kindType), fabricDetails: detailsView(p.fabricDetails),
     reorderLevel: (v.reorderLevel ?? 0) / f, minStock: v.minStock != null ? v.minStock / f : null, rackLocation: v.rackNote ?? null,
     barcode: v.barcode ?? null
   };

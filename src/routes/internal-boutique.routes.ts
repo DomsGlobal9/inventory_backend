@@ -30,6 +30,7 @@ import * as bulkPhotos from '../services/boutique/bulk-photos';
 import * as reels from '../services/boutique/reels';
 import * as btqPos from '../services/boutique/pos';
 import * as btqCredit from '../services/boutique/credit';
+import { detailOptions } from '../lib/fabric-details';
 
 /**
  * The boutique (CRM-B) on ScaleEzy Inventory: its items and their stock, nothing else (PLAN-boutique-sync.md §0).
@@ -204,6 +205,8 @@ const mayPlace = (a: Actor) => { if (!a.can.includes('products:write')) throw Ob
 const ok = (data: unknown, status = 200) => ({ status, answer: { success: true, data } });
 const code = (req: any) => String(req.params.itemCode);
 router.get('/placements/options', read(async () => fabricUses.options()));
+// The kind types (a Border is Temple, Korvai...) and a fabric's details (material, weave, zari...), for pickers (16 Dec 2026).
+router.get('/fabric-details/options', read(async () => detailOptions()));
 router.get('/items/:itemCode/placements', read(async req => {
   const a = actorOf(req);
   return fabricUses.forItem(prisma, a.clientId, await fabricItem(a.clientId, code(req)));

@@ -626,6 +626,12 @@ model Product {
   /// What it is: FABRIC, LINING, BORDER, LACE, GOTA, BUTTONS... (lib/units.ts KINDS, the boutique's list). Empty for
   /// ready garments.
   kind      String?
+  /// The sort of its kind (16 Dec 2026): a Border is TEMPLE, KORVAI...; a Dori is LATKAN_DORI... { key, text? } from
+  /// lib/fabric-details.ts KIND_TYPES. JSON, not an enum: the list grows without a migration on this shared database.
+  kindType      Json?   @map("kind_type")
+  /// A fabric's details (16 Dec 2026): material, weave, weaving, border, pallu, body, zari, work, occasions, lengths,
+  /// Silk Mark / Handloom numbers. Keys and rules in lib/fabric-details.ts DETAILS; set through the boutique API.
+  fabricDetails Json?   @map("fabric_details")
   /// The shortest length sold, in base units (25 = 0.25 m). Empty = the shop's default (client_settings).
   minCut    Int?    @map("min_cut")
   /// Cloth width in centimetres, shown on the label and the shop page. Optional.
