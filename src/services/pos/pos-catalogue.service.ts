@@ -87,7 +87,7 @@ export async function listForPos(
 
   const products = page.products.map((p: any) => ({
     ...p,
-    // Fabric details and more (16 Dec 2026): words to show, search and print, and the keys behind them.
+    // Fabric details and more (16 Dec 2026): words to search and show (the POS owner: never printed on the bill), and the keys behind them.
     ...(more.get(p.productCode) ?? { moreDetails: [], kindType: null, fabricDetails: {} }),
     variants: p.variants.map((v: any) => {
       const t = tax.get(v.variantCode) ?? {
