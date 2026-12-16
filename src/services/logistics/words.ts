@@ -4,6 +4,8 @@
  * serviceable"), and it changes without telling us, so this never trusts it: a sentence we know is said our way, one that
  * looks like a machine's is replaced by `otherwise`, and only a plain sentence passes as it is.
  */
+/** A rupee amount from Logistics as a shop owner writes it: ₹300.00 -> ₹300 (paise kept when there are any). */
+const rs = (v: string) => v.replace(/\.00$/, '');
 const KNOWN: [RegExp, string | ((m: RegExpMatchArray) => string)][] = [
   // The courier the shop picked said no: nothing was charged, and another one is picked. Its reason, when it is one we know.
   [/This courier did not take the parcel:[^.]*(pin\s?code|servic)/i, 'This courier does not deliver to this PIN code. Nothing was charged. Please select another courier.'],
@@ -40,10 +42,10 @@ const KNOWN: [RegExp, string | ((m: RegExpMatchArray) => string)][] = [
   [/couriers are not answering/i, 'Courier services are not responding right now. Please try again shortly.'],
   [/could not book this parcel within a day/i, 'This parcel could not be booked within a day, so the reserved amount has been released. You can cancel it, or keep it and it will be booked when possible.'],
   [/Cash on delivery is not open yet/i, 'Cash on delivery is not available yet. Please collect the payment online, then cancel this parcel and pack it again.'],
-  [/can collect up to (₹[\d,.]+) for one parcel; this one is (₹[\d,.]+)/i, m => `Cash on delivery is limited to ${m[1]} per parcel, and this order is ${m[2]}. Please collect the payment online.`],
+  [/can collect up to (₹[\d,]+(?:\.\d+)?) for one parcel; this one is (₹[\d,]+(?:\.\d+)?)/i, m => `Cash on delivery is limited to ${rs(m[1])} per parcel, and this order is ${rs(m[2])}. Please collect the payment online.`],
   [/still being tested/i, 'Courier booking is not active for your store yet. ScaleEzy will inform you once it is ready.'],
   [/needs the customer's email/i, 'A customer email is required for this courier. Please add it to the customer and pack the order again.'],
-  [/smallest recharge is (₹[\d,.]+)/i, m => `The minimum amount is ${m[1]}.`],
+  [/smallest recharge is (₹[\d,]+(?:\.\d+)?)/i, m => `The minimum amount is ${rs(m[1])}.`],
   [/no new price to accept/i, 'There is no new price to accept for this parcel.'],
   [/not waiting to be booked again/i, 'This parcel is not waiting for a booking.'],
   [/Only a parcel whose delivery failed/i, 'This option is available only after a failed delivery.'],
