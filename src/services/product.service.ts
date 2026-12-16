@@ -5,6 +5,8 @@ import { afterCommit } from '../lib/afterCommit';
 import { Prisma } from '@prisma/client';
 import { generateSequentialCode } from '../utils/codeGenerator';
 import { prisma } from '../lib/prisma';
+import { ensureLists, listsFor } from './fabric-details';
+import { mergeDetails, kindTypeOf, DetailError } from '../lib/fabric-details';
 import { supabase } from '../lib/supabase';
 import { storefrontEventService } from './storefront-event.service';
 import { shopperTryOnProductService, type ScanUrlOptions } from './shopper-tryon';
@@ -38,6 +40,52 @@ function refusePieceGstFor(p: { taxSlabbed?: unknown; soldBy?: unknown; dressTyp
   if (fabricLike) {
     throw Object.assign(new Error('A saree or fabric is 5% GST at any price, so "5% or 18% by the piece" does not apply to it. Choose "Saree or fabric" for its GST.'), { statusCode: 400 });
   }
+}
+
+
+/*
+ * Fabric details on a product saved in Inventory (16 Dec 2026). The same rules as the boutique's item save: words
+ * matched against the shop's own lists ("Kanjivaram" is KANCHIPURAM), only the details sent change, null clears.
+ * The six details that are also columns (fabric, weave, border, pattern, craft, occasions) follow the columns when the
+ * form changes those, so the boutique app and the online shop read the same thing -- never the other way round here,
+ * so a shop's own free text in a column is never rewritten.
+ */
+const COLUMN_DETAILS: [string, string][] = [['fabric', 'material'], ['weave', 'weave'], ['border', 'border'], ['pattern', 'body'], ['craft', 'work'], ['occasions', 'occasions'], ['blouse', 'blouse']];
+async function fabricFieldsFor(clientId: string, before: any | null, data: any) {
+  const out: Record<string, unknown> = {};
+  const sentDetails = data.fabricDetails !== undefined, sentType = data.kindType !== undefined;
+  const kind = data.kind !== undefined ? data.kind : before?.kind ?? null;
+  const columns = COLUMN_DETAILS.filter(([c]) => data[c] !== undefined);
+  if (!sentDetails && !sentType && !columns.length && !(before?.kindType && kind !== before?.kind)) return out;
+  const on = (await prisma.clientSettings.findUnique({ where: { clientId }, select: { fabricsOn: true } }))?.fabricsOn === true;
+  if (!on && !sentDetails && !sentType) return out;
+  if (on) await ensureLists(clientId);
+  const words = await listsFor(clientId);
+  try {
+    if (sentType) out.kindType = kindTypeOf(kind, data.kindType, words) ?? Prisma.DbNull;
+    else if (before?.kindType && kind !== before.kind) out.kindType = Prisma.DbNull;
+    if (sentDetails && data.fabricDetails === null) out.fabricDetails = Prisma.DbNull;
+    else if (sentDetails) {
+      const m = mergeDetails(before?.fabricDetails ?? null, data.fabricDetails, words);
+      out.fabricDetails = Object.keys(m.details).length ? m.details : Prisma.DbNull;
+      for (const [c, d] of COLUMN_DETAILS) if (d in data.fabricDetails && data[c] === undefined) out[c] = m.mirrors[c === 'fabric' ? 'fabric' : c] ?? (c === 'occasions' ? [] : null);
+    }
+  } catch (e) {
+    if (e instanceof DetailError) throw { statusCode: 400, message: e.message };
+    throw e;
+  }
+  // The columns the form changed, carried into the details (a word that does not fit a list stays only in the column).
+  if (on && columns.length && !(sentDetails && data.fabricDetails === null)) {
+    const base = out.fabricDetails && out.fabricDetails !== Prisma.DbNull ? out.fabricDetails : before?.fabricDetails ?? null;
+    let merged: any = base && typeof base === 'object' ? { ...(base as any) } : {};
+    for (const [c, d] of columns) {
+      const v = data[c];
+      const sent = c === 'occasions' ? (Array.isArray(v) ? v : []) : c === 'craft' && typeof v === 'string' ? v.split(',').map((x: string) => x.trim()).filter(Boolean) : v;
+      try { merged = mergeDetails(merged, { [d]: Array.isArray(sent) && !sent.length ? null : sent ?? null }, words).details; } catch { /* a column word the lists cannot hold stays in the column only */ }
+    }
+    out.fabricDetails = Object.keys(merged).length ? merged : Prisma.DbNull;
+  }
+  return out;
 }
 
 export class ProductService {
@@ -93,6 +141,7 @@ export class ProductService {
       sellInShop: data.sellInShop !== false,
       sellOnline: data.sellOnline !== false
     };
+    Object.assign(productData, await fabricFieldsFor(clientId, null, { ...data, kind: (productData as any).kind ?? null }));
 
     return productRepository.create(productData);
   }
@@ -156,6 +205,12 @@ export class ProductService {
     // unit once there is stock or sales).
     for (const k of ['soldBy', 'kind', 'minCut', 'widthCm', 'rollSize', 'cutReturnable']) delete (updateData as any)[k];
     Object.assign(updateData, await unitFieldsFor(clientId, id, data));
+    // Fabric details and kind type (16 Dec 2026): checked against the shop's lists; the raw fields replaced by the checked ones.
+    delete (updateData as any).kindType; delete (updateData as any).fabricDetails;
+    if (data.kindType !== undefined || data.fabricDetails !== undefined || data.kind !== undefined || COLUMN_DETAILS.some(([c]) => data[c] !== undefined)) {
+      const was = await prisma.product.findFirst({ where: { id, clientId }, select: { kind: true, kindType: true, fabricDetails: true } });
+      Object.assign(updateData, await fabricFieldsFor(clientId, was, { ...data, ...((updateData as any).kind !== undefined ? { kind: (updateData as any).kind } : {}) }));
+    }
     // On Google (30 Nov 2026): one of each search word, any letter case.
     if (data.searchWords !== undefined) {
       const seen = new Set<string>();

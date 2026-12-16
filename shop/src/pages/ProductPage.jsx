@@ -940,6 +940,8 @@ export default function ProductPage({ slug, shop }) {
                   reached the page: the one person actually choosing between two sarees could not
                   see it. For a saree it says more about the price than the brand does. */}
               {p.craft ? <><dt>Craft</dt><dd>{p.craft}</dd></> : null}
+              {/* More about it (16 Dec 2026): saree type, border, pallu, zari, lengths, Silk Mark... only what is set. */}
+              {(p.moreDetails ?? []).map(d => <React.Fragment key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></React.Fragment>)}
               {p.brand ? <><dt>Brand</dt><dd>{p.brand}</dd></> : null}
               {chosen?.colour ? <><dt>Colour</dt><dd>{chosen.colour}</dd></> : null}
               {/* Cloth: its width is what matters ("Free Size" says nothing about a length of fabric). */}

@@ -83,6 +83,11 @@ export interface StorefrontProduct {
    */
   craft: string | null;
   brand: string | null;
+  /**
+   * More about the piece (16 Dec 2026), as label and value, only on one product (getProduct): saree type, border,
+   * pattern, blouse, occasion, the kind's type, and a fabric's details (weaving, zari, pallu, lengths, Silk Mark...).
+   */
+  moreDetails?: { label: string; value: string }[];
   publishedAt: string | null;
   updatedAt: string;
   images: { url: string; isPrimary: boolean; position: number; variantCode: string | null; kind: string }[];
@@ -91,6 +96,8 @@ export interface StorefrontProduct {
 
 // The two rules for which products are on sale (till, online) live in online-shop/eligible (no import loop).
 import { TILL_PRODUCT, ELIGIBLE_PRODUCT } from './online-shop/eligible';
+import { listsFor } from './fabric-details';
+import { detailsView, kindTypeView, readyMadeOnly, type ListFor } from '../lib/fabric-details';
 export { TILL_PRODUCT, ELIGIBLE_PRODUCT };
 
 /**
@@ -641,7 +648,11 @@ export class StorefrontCatalogueService {
       select: PRODUCT_SELECT
     });
     if (!p) return null;
-    return toStorefrontProduct(p, scoped, currency, scope.allPhotos === true);
+    const shaped = toStorefrontProduct(p, scoped, currency, scope.allPhotos === true);
+    // More about it, read apart so the lists and other websites' feeds stay exactly as they were.
+    const more = await prisma.product.findUnique({ where: { id: (p as any).id }, select: { kind: true, kindType: true, fabricDetails: true, weave: true, pattern: true, border: true, blouse: true, occasions: true } });
+    if (more) shaped.moreDetails = await moreDetailsOf(scope.clientId, more);
+    return shaped;
   }
 
   /**
@@ -720,3 +731,23 @@ function decodeCursor(cursor: string): { updatedAt: Date; id: string } | null {
 }
 
 export const storefrontCatalogueService = new StorefrontCatalogueService();
+
+/** A product's "more about it" as words for a shopper (16 Dec 2026). The shop's own list words when it has fabric details. */
+export type MoreSource = { kind: string | null; kindType: unknown; fabricDetails: unknown; weave: string | null; pattern: string | null; border: string | null; blouse: string | null; occasions: string[] };
+export async function moreDetailsOf(clientId: string, p: MoreSource, given?: ListFor) {
+  const needWords = !!p.kindType || !!p.fabricDetails;
+  const words = given ?? (needWords ? await listsFor(clientId) : readyMadeOnly);
+  const fd = detailsView(p.fabricDetails, words) as Record<string, any>;
+  const kt = kindTypeView(p.kind, p.kindType, words);
+  const one = (v: any) => (v && typeof v === 'object' && 'label' in v ? String(v.label) : v == null ? null : String(v));
+  const rows: [string, string | null][] = [
+    [p.kind ? `${p.kind.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase())} type` : 'Type', kt?.label ?? null],
+    ['Saree type', p.weave], ['Weaving', one(fd.weaving)], ['Border', p.border], ['Border width', one(fd.borderWidth)],
+    ['Pallu', one(fd.pallu)], ['Pattern', p.pattern], ['Zari', one(fd.zari)], ['Zari colour', one(fd.zariColour)],
+    ['Blouse', p.blouse], ['Saree length', fd.sareeLengthM != null ? `${fd.sareeLengthM} m` : null],
+    ['Blouse piece', fd.blouseLengthM != null ? `${fd.blouseLengthM} m` : null],
+    ['Occasion', (p.occasions ?? []).join(', ') || null],
+    ['Silk Mark', fd.silkMarkNo ?? null], ['Handloom Mark', fd.handloomMarkNo ?? null], ['India Handloom Brand', fd.indiaHandloomBrandNo ?? null]
+  ];
+  return rows.filter((r): r is [string, string] => !!r[1]).map(([label, value]) => ({ label, value }));
+}

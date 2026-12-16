@@ -36,6 +36,9 @@ const productFields = z.object({
   pattern: blankIsNone,
   border: blankIsNone,
   blouse: blankIsNone,
+  // Fabric details (16 Dec 2026, lib/fabric-details.ts): checked in full by the product service against the shop's lists.
+  kindType: z.union([z.string().max(60), z.null()]).optional(),
+  fabricDetails: z.union([z.record(z.string(), z.unknown()), z.null()]).optional(),
 
   /*
    * GST. Optional everywhere, because a DRAFT is a save-point for something unfinished and a shop

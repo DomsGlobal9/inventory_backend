@@ -24,6 +24,9 @@
 
 import { pieceRate, LOW_PIECE_RATE, HIGH_PIECE_RATE, PIECE_THRESHOLD_MINOR } from '../pricing/tax';
 import { prisma } from '../../lib/prisma';
+import { moreDetailsOf } from '../storefront-catalogue.service';
+import { listsFor } from '../fabric-details';
+import { detailsView, kindTypeView, readyMadeOnly } from '../../lib/fabric-details';
 import { storefrontCatalogueService, type CatalogueScope } from '../storefront-catalogue.service';
 import { toMinor } from '../pricing/money';
 import { isMeasured, unitOf, factorOf } from '../../lib/units';
@@ -80,9 +83,12 @@ export async function listForPos(
 
   const codes = page.products.flatMap((p: any) => p.variants.map((v: any) => v.variantCode));
   const tax = await taxByVariantCode(scope.clientId, codes);
+  const more = await moreByProduct(scope.clientId, page.products.map((p: any) => p.productCode));
 
   const products = page.products.map((p: any) => ({
     ...p,
+    // Fabric details and more (16 Dec 2026): words to show, search and print, and the keys behind them.
+    ...(more.get(p.productCode) ?? { moreDetails: [], kindType: null, fabricDetails: {} }),
     variants: p.variants.map((v: any) => {
       const t = tax.get(v.variantCode) ?? {
         hsn: null, taxRateBps: null, taxSlabbed: false, priceIsExclusive: false
@@ -167,4 +173,26 @@ export async function stockForPos(scope: CatalogueScope, variantCodes: string[])
       available: Math.max(0, quantity - reserved)
     };
   });
+}
+
+/**
+ * "More about it" for a page of the till's catalogue in two reads (16 Dec 2026, asked by the POS session):
+ *   moreDetails   [{ label, value }] in words -- saree type, border, pallu, zari, lengths, Silk Mark / Handloom numbers
+ *   kindType      { key, label } | null -- the sort of its kind (a Border is Temple...)
+ *   fabricDetails { material: { key, label }, work: [...], sareeLengthM, silkMarkNo, ... } -- the keys, for exact search
+ */
+async function moreByProduct(clientId: string, productCodes: string[]) {
+  const out = new Map<string, { moreDetails: { label: string; value: string }[]; kindType: unknown; fabricDetails: unknown }>();
+  if (!productCodes.length) return out;
+  const rows = await prisma.product.findMany({ where: { clientId, productCode: { in: productCodes } },
+    select: { productCode: true, kind: true, kindType: true, fabricDetails: true, weave: true, pattern: true, border: true, blouse: true, occasions: true } });
+  const words = rows.some(r => r.kindType || r.fabricDetails) ? await listsFor(clientId) : readyMadeOnly;
+  for (const r of rows) {
+    out.set(r.productCode, {
+      moreDetails: await moreDetailsOf(clientId, r as any, words),
+      kindType: kindTypeView(r.kind, r.kindType, words),
+      fabricDetails: detailsView(r.fabricDetails, words)
+    });
+  }
+  return out;
 }

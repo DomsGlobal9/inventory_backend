@@ -100,7 +100,7 @@ const BLOUSE: Option[] = [o('ATTACHED', 'Blouse piece attached', ['attached', 'w
 
 /** Each detail: its list (single or several), or a number / text. Keys are what the API sends and answers. */
 /** type: the shop's list in Settings -> Catalogue (client_catalog_items.type) that holds this detail's words. */
-type Field = { label: string; list?: Option[]; type?: string; many?: boolean; number?: { min: number; max: number; unit: string }; text?: number; mirror?: 'fabric' | 'weave' | 'border' | 'pattern' | 'craft' | 'occasions' };
+type Field = { label: string; list?: Option[]; type?: string; many?: boolean; number?: { min: number; max: number; unit: string }; text?: number; mirror?: 'fabric' | 'weave' | 'border' | 'pattern' | 'craft' | 'occasions' | 'blouse' };
 export const DETAILS: Record<string, Field> = {
   material: { label: 'Material', list: MATERIAL, type: 'MATERIAL', mirror: 'fabric' },
   weave: { label: 'Saree type / where it is from', list: WEAVE, type: 'WEAVE', mirror: 'weave' },
@@ -113,7 +113,7 @@ export const DETAILS: Record<string, Field> = {
   zariColour: { label: 'Zari colour', list: ZARI_COLOUR, type: 'ZARI_COLOUR' },
   work: { label: 'Work on the fabric', list: WORK, type: 'DESIGN_TYPE', many: true, mirror: 'craft' },
   occasions: { label: 'Occasion', list: OCCASION, type: 'OCCASION', many: true, mirror: 'occasions' },
-  blouse: { label: 'Blouse piece', list: BLOUSE, type: 'BLOUSE' },
+  blouse: { label: 'Blouse piece', list: BLOUSE, type: 'BLOUSE', mirror: 'blouse' },
   sareeLengthM: { label: 'Saree length', number: { min: 1, max: 12, unit: 'm' } },
   blouseLengthM: { label: 'Blouse piece length', number: { min: 0.1, max: 3, unit: 'm' } },
   silkMarkNo: { label: 'Silk Mark number', text: 40 },
