@@ -102,7 +102,25 @@ export const getOrders = async (req: Request, res: Response) => {
         res.status(400).json({ success: false, message: 'Those filters could not be read. Clear them and try again.' });
         return;
       }
+      /*
+       * The shop's sales money (16 Dec 2026, owner: found testing the Logistics role on sphl). Seeing orders is
+       * not seeing sales: a packer needs each order, not "₹5,42,372 in sales · ₹47,478 due" or a spreadsheet of
+       * every order's money. Those are for whoever may see the Sales page, or takes payment at the counter.
+       * Each order's own amount stays (cash on delivery is collected by the person who carries it).
+       */
+      const user = (req as any).user;
+      const seesSales = holdsEverything(user?.permissions, user?.roles)
+        || ['analytics:sales', 'sales_order:counter_sale'].some(p => grants(user?.permissions ?? [], p));
+      if (asked.data.export && !seesSales) {
+        res.status(403).json({
+          success: false,
+          message: 'You do not have permission to: download every order with its money. Ask whoever manages your team.',
+          requiredPermission: 'analytics:sales'
+        });
+        return;
+      }
       const found: any = await filterOrders(clientId, asked.data);
+      if (!seesSales && found.summary) found.summary = { count: found.summary.count, capped: found.summary.capped };
       if (!found.ids) { res.json(found); return; }
       const rows = found.ids.length ? await salesOrderService.getOrders(clientId, { ids: found.ids }) : [];
       const byId = new Map(rows.map((o: any) => [o.id, o]));

@@ -206,6 +206,16 @@ async function main() {
   const i4 = await owner.get('/sales-orders', { params: { facets: '1', export: '1' } });
   const x1 = (i4.data?.rows ?? []).find((r: any) => r.orderNumber === o1.number);
   check('the Excel rows carry courier, tracking number and delivered', x1?.courier === 'Blue Dart' && x1?.trackingNumber === '7903 4111 122' && !!x1?.deliveredAt, JSON.stringify(x1));
+  // The shop's sales money (16 Dec 2026): seeing orders is not seeing sales. Warehouse / Logistics people get the count
+  // only and no spreadsheet; whoever takes payment at the counter (sales) or the owner keeps both.
+  const iw = await warehouse.get('/sales-orders', { params: { facets: '1' } });
+  check('a packer (no sales access) sees how many orders, not the sales total or what is due', iw.status === 200 && typeof iw.data?.summary?.count === 'number' && iw.data.summary.total === undefined && iw.data.summary.due === undefined && (iw.data?.orders ?? []).length > 0, JSON.stringify(iw.data?.summary));
+  const xw = await warehouse.get('/sales-orders', { params: { facets: '1', export: '1' } });
+  check('...and cannot download every order with its money (403, in words)', xw.status === 403 && /download every order/.test(xw.data?.message ?? ''), `${xw.status} ${xw.data?.message}`);
+  const is = await sales.get('/sales-orders', { params: { facets: '1' } });
+  const xs = await sales.get('/sales-orders', { params: { facets: '1', export: '1' } });
+  check('...the counter (sales) still sees the sales total and may download', typeof is.data?.summary?.total === 'number' && xs.status === 200 && Array.isArray(xs.data?.rows), `${JSON.stringify(is.data?.summary)} export ${xs.status}`);
+  check('...the owner too', typeof i4.data?.summary?.total === 'number' && i4.status === 200, `${i4.status}`);
 
   console.log('\nJ. THE CUSTOMER\'S ORDER PAGE');
   // A fresh online-shop order each run, with its own link for the customer.
