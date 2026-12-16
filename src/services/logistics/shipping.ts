@@ -64,9 +64,12 @@ export async function payments(clientId: string) {
   };
 }
 
+// Only a plain number (or a number typed as text) counts: Number([500]) is 500, so a list must not slip through as one.
 const rupeesIn = (v: unknown) => {
-  const paise = Math.round(Number(v) * 100);
-  if (!Number.isFinite(paise) || paise <= 0 || paise > 500_000_00) throw badRequest('Please enter an amount up to ₹5,00,000.');
+  const plain = typeof v === 'number' || (typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v));
+  const paise = plain ? Math.round(Number(v) * 100) : NaN;
+  if (!Number.isFinite(paise) || paise <= 0) throw badRequest('Please enter a valid amount.');
+  if (paise > 500_000_00) throw badRequest('The maximum amount is ₹5,00,000.');
   return paise;
 };
 
