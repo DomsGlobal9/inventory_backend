@@ -81,8 +81,13 @@ export async function like(clientId: string, token: unknown, productCode: unknow
   const variant = vCode
     ? await prisma.productVariant.findFirst({ where: { clientId, productId: product.id, variantCode: vCode }, select: { id: true } })
     : null;
-  const likedAt = liked === false ? null : now;
-  const likedFrom = likedAt ? from : null;
+  // Already saved and hearted again (another colour, a second tap, the same piece online): it stays saved where and
+  // when it first was -- "Saved in the shop · 15 Dec" must not turn into "Saved online · today" (16 Dec 2026).
+  const had = liked === false ? null : await prisma.shopProductView.findUnique({
+    where: { clientId_phone_productId: { clientId, phone, productId: product.id } }, select: { likedAt: true, likedFrom: true }
+  });
+  const likedAt = liked === false ? null : had?.likedAt ?? now;
+  const likedFrom = likedAt ? (had?.likedAt ? had.likedFrom ?? from : from) : null;
   await prisma.shopProductView.upsert({
     where: { clientId_phone_productId: { clientId, phone, productId: product.id } },
     create: { clientId, phone, productId: product.id, views: 0, tryOns: 0, likedAt, likedFrom, variantId: variant?.id ?? null, firstAt: now, lastAt: now },

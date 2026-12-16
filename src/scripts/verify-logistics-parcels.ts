@@ -66,6 +66,8 @@ const internal = (method: string, path: string, body?: unknown, claims: Record<s
   const shop = await makeThrowawayShop('Parcels');
   tokens = shop.tokens; ids = { clientId: shop.clientId, locationId: shop.locationId, customerId: shop.customerId }; C = shop.clientId;
   const { prisma } = await import('../lib/prisma');
+  // Couriers refuse a parcel without an HSN code, so packing asks for one first (11 Dec 2026): the saree has one here.
+  await prisma.product.updateMany({ where: { clientId: shop.clientId }, data: { hsnCode: '5007' } as any });
   const { salesOrderService } = await import('../services/sales-order.service');
   const { inventoryMutationService } = await import('../services/inventory-mutation.service');
   const { ModuleOutboxDispatcher } = await import('../services/module-outbox');
@@ -125,15 +127,15 @@ const internal = (method: string, path: string, body?: unknown, claims: Record<s
     restoreStore = () => prisma.stockLocation.update({ where: { id: ids.locationId }, data: { address: storeBefore.address, phone: storeBefore.phone } });
     await prisma.stockLocation.update({ where: { id: ids.locationId }, data: { address: null, phone: '9000011111' } });
     r = await call('SUPER_ADMIN', 'POST', '/logistics/parcels', packBody());
-    eq('refused: the store has no address (nowhere to pick up from)', [r.status, r.body?.message], [400, `${storeBefore.name} has no address saved, so the courier cannot be sent to pick up. Add it in Settings → Stock locations, then pack.`]);
+    eq('refused: the store has no address (nowhere to pick up from)', [r.status, r.body?.message], [400, `${storeBefore.name} has no address saved, which is required for courier pickup. Please add it in Settings → Stock locations before packing.`]);
     await prisma.stockLocation.update({ where: { id: ids.locationId }, data: { address: '22 Market Street, Vijayawada 520002', phone: '  ' } });
     r = await call('SUPER_ADMIN', 'POST', '/logistics/parcels', packBody());
-    eq('refused: the store has no phone number', [r.status, r.body?.message], [400, `${storeBefore.name} has no phone number saved, so the courier cannot be sent to pick up. Add it in Settings → Stock locations, then pack.`]);
+    eq('refused: the store has no phone number', [r.status, r.body?.message], [400, `${storeBefore.name} has no phone number saved, which is required for courier pickup. Please add it in Settings → Stock locations before packing.`]);
     await prisma.stockLocation.update({ where: { id: ids.locationId }, data: { address: '22 Market Street, Vijayawada 520002', phone: '9000011111' } });
     for (const [why, extra, want] of [
-      ['no weight', { weightKg: undefined }, 'Weigh the parcel and enter its weight in kg.'],
-      ['weight 0', { weightKg: 0 }, 'Weigh the parcel and enter its weight in kg.'],
-      ['150 kg', { weightKg: 150 }, '150 kg is more than one parcel can be (100 kg). Check the weight.'],
+      ['no weight', { weightKg: undefined }, 'Please enter the parcel weight in kg.'],
+      ['weight 0', { weightKg: 0 }, 'Please enter the parcel weight in kg.'],
+      ['150 kg', { weightKg: 150 }, '150 kg exceeds the limit of 100 kg per parcel. Please check the weight.'],
       ['a box the shop does not have', { box: 'Huge' }, 'There is no box called "Huge". Choose one of your box sizes.'],
       ['no box and no sides', { box: undefined }, 'Choose a box, or enter its length, breadth and height in cm.'],
       ['nothing picked', { items: [] }, 'Choose at least one item to send out.']
@@ -143,7 +145,7 @@ const internal = (method: string, path: string, body?: unknown, claims: Record<s
     }
     const noAddr = await order(null);
     r = await call('SUPER_ADMIN', 'POST', '/logistics/parcels', { salesOrderId: noAddr.id, items: [{ salesOrderItemId: noAddr.itemId, quantity: 1 }], box: 'Small', weightKg: 0.5 });
-    eq('refused: an order with no delivery address', [r.status, r.body?.message], [400, 'This order has no delivery address. Add it on the order, then pack it.']);
+    eq('refused: an order with no delivery address', [r.status, r.body?.message], [400, 'A delivery address is required. Please add it to the order before packing.']);
     r = await call('SALES', 'POST', '/logistics/parcels', packBody());
     eq('refused: someone who cannot send orders out', r.status, 403);
     eq('after all that: stock, order and dispatches unchanged', [await onHand(), (await orderState(o1.id)).status, (await orderState(o1.id))._count.dispatches, (await orderState(noAddr.id))._count.dispatches], [stock0, 'CONFIRMED', 0, 0]);
@@ -151,6 +153,7 @@ const internal = (method: string, path: string, body?: unknown, claims: Record<s
     console.log('\n3. PACKING');
     r = await call('SUPER_ADMIN', 'POST', '/logistics/parcels', packBody());
     const p1 = r.body?.data;
+    if (r.status !== 201) console.log('  packing answered:', r.status, JSON.stringify(r.body).slice(0, 500));
     eq('packed: 201, the parcel', [r.status, p1?.status, p1?.box, p1?.weightKg, [p1?.lengthCm, p1?.breadthCm, p1?.heightCm]], [201, 'READY', 'Medium', 0.72, [35, 30, 6]]);
     parcelIds.push(p1?.id);
     const s1 = await orderState(o1.id);
