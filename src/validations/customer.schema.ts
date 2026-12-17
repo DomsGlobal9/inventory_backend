@@ -42,7 +42,12 @@ const fields = {
       .max(254, 'That email address is too long. Check it, or leave the box empty.')
       .email("That email address doesn't look right. Check it, or leave the box empty.")
       .optional().nullable()),
-  gstNumber: text('The GSTIN').optional().nullable(),
+  // A GSTIN goes on the buyer's tax bill, so it must be one (17 Dec 2026, the whole-app walk: "12345" was saved).
+  // Spaces and small letters are tidied first; an empty box is no GSTIN. Same pattern as customer import.
+  gstNumber: z.preprocess(v => (typeof v === 'string' ? (v.replace(/\s+/g, '').toUpperCase() || null) : v),
+    text('The GSTIN')
+      .regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "That GSTIN doesn't look right. A GSTIN has 15 characters, like 36ABCDE1234F1Z5. Check it, or leave the box empty.")
+      .optional().nullable()),
   billingAddress: text('The billing address').optional().nullable(),
   shippingAddress: text('The delivery address').optional().nullable(),
   status: z.enum(['ACTIVE', 'INACTIVE', 'ARCHIVED'], { error: () => 'A customer can only be Active, Inactive or Archived.' }).optional(),

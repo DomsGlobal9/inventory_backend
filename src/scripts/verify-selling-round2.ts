@@ -107,7 +107,8 @@ async function main() {
     // ── B ─────────────────────────────────────────────────────────────────────────────
     console.log('\nB. THE CUSTOMER FORM IS REFUSED IN PLAIN ENGLISH');
     const developer = /Invalid email|Expected string|Required|Invalid enum|received/;
-    const said = (r: any) => (r.success ? '(accepted)' : r.error.errors[0].message);
+    // zod 4 keeps them in `issues` (`errors` went with the 3 Dec upgrade, and this section stopped running).
+    const said = (r: any) => (r.success ? '(accepted)' : (r.error.issues ?? r.error.errors)[0].message);
     const refusals: [string, any, RegExp][] = [
       ['an email with no @', { name: 'Priya', phone: '9848022338', email: 'not an email' }, /doesn't look right.*leave the box empty/],
       ['an email sent as a number', { name: 'Priya', phone: '9848022338', email: 12345 }, /email must be written as text/],
@@ -115,6 +116,8 @@ async function main() {
       ['no name at all', { phone: '9848022338' }, /Enter the customer's name/],
       ['a status that does not exist', { name: 'Priya', phone: '9848022338', status: 'DELETED' }, /Active, Inactive or Archived/],
       ['a group sent as a number', { name: 'Priya', phone: '9848022338', tags: [7] }, /group name must be written as text/],
+      ['a 5-character GSTIN', { name: 'Lakshmi Traders', phone: '9900011122', gstNumber: '12345' }, /GSTIN doesn't look right.*15 characters/],
+      ['a GSTIN with a letter where a digit goes', { name: 'Lakshmi Traders', phone: '9900011122', gstNumber: '3AABCDE1234F1Z5' }, /GSTIN doesn't look right/],
     ];
     for (const [label, body, want] of refusals) {
       const r = customerSchema.safeParse(body);
@@ -126,6 +129,10 @@ async function main() {
     check('an empty email box is still no email, not a bad one', blank.success && blank.data.email == null, said(blank));
     const good = customerSchema.safeParse({ name: 'Priya', phone: '9848022338', email: ' priya@example.com ' });
     check('a real email is accepted and trimmed', good.success && good.data.email === 'priya@example.com', said(good));
+    const gst = customerSchema.safeParse({ name: 'Lakshmi Traders', phone: '9900011122', gstNumber: ' 36abcde1234f1z5 ' });
+    check('a real GSTIN typed in small letters with spaces is accepted, tidied', gst.success && gst.data.gstNumber === '36ABCDE1234F1Z5', said(gst));
+    const noGst = customerSchema.safeParse({ name: 'Priya', phone: '9848022338', gstNumber: '' });
+    check('an empty GSTIN box is no GSTIN', noGst.success && noGst.data.gstNumber == null, said(noGst));
 
     console.log(`\n================ RESULT: ${passed} passed | ${failed} failed ================`);
     if (failures.length) { console.log('\nFailed:'); failures.forEach(x => console.log('  - ' + x)); process.exitCode = 1; }
