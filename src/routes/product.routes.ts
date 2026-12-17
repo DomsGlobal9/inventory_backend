@@ -8,6 +8,7 @@ import { requirePermission } from '../middleware/permission.middleware';
 import { upsertVariantLocationProfile } from '../controllers/variant-location.controller';
 import { garmentTryOns } from '../services/garment-tryons';
 import { respondWithError } from '../utils/respondWithError';
+import { hsnGaps, saveHsnGaps } from '../services/hsn-gaps';
 
 const router = Router();
 
@@ -23,6 +24,15 @@ router.get('/try-ons/most-tried', requirePermission('product:view'), async (req,
 });
 router.get('/:id/try-ons', requirePermission('product:view'), async (req, res) => {
   try { res.json({ success: true, data: await garmentTryOns.forProduct((req as any).clientId, String(req.params.id), req.query.days) }); }
+  catch (error) { return respondWithError(res, error, { status: 500 }); }
+});
+// Products with no HSN code or GST rate, with the usual code suggested (17 Dec 2026). Before /:id.
+router.get('/hsn-gaps', requirePermission('product:update'), async (req, res) => {
+  try { res.json({ success: true, data: await hsnGaps((req as any).clientId) }); }
+  catch (error) { return respondWithError(res, error, { status: 500 }); }
+});
+router.post('/hsn-gaps', requirePermission('product:update'), async (req, res) => {
+  try { res.json({ success: true, data: await saveHsnGaps((req as any).clientId, req.body) }); }
   catch (error) { return respondWithError(res, error, { status: 500 }); }
 });
 router.get('/:id', requirePermission('product:view'), productController.getOne);
