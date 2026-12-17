@@ -1009,7 +1009,12 @@ export default function ProductPage({ slug, shop }) {
                     {added ? <><Ticked /> Added</> : inBag > 0 ? `In bag · ${metre ? lengthText(inBag) : inBag}` : 'Add to bag'}
                   </button>
                   <button type="button" className="go" onClick={() => add(true)}>
-                    {full ? 'Go to bag' : 'Buy now'}{!full && chosen ? <span className="amt"> · {money(metre ? Math.round(cm * Number(chosen.price) * 100) / 100 : chosen.price, currency)}</span> : null}
+                    {/* What they will pay: the Best price above, offer taken off (17 Dec 2026, the whole-app walk -- the
+                        bar said "Buy now · ₹12,500" over "Best price ₹11,250", and the bag charged 11,250). */}
+                    {full ? 'Go to bag' : 'Buy now'}{!full && chosen ? (() => {
+                      const each = Math.max(0, Number(chosen.price) - Number(chosen.offer?.saves ?? 0));
+                      return <span className="amt"> · {money(metre ? Math.round(cm * each * 100) / 100 : each, currency)}</span>;
+                    })() : null}
                   </button>
                 </>
               ) : buying && chosen && !chosen.sellable ? (
