@@ -26,6 +26,11 @@ async function main() {
   const made: any = await platformAdminService.onboardClient(`Walk Silks ${S}`, 'Lakshmi Owner', `walk-owner-${S}@example.invalid`, null,
     { ownerPhone: '9848012345', modules: ['inventory'] } as any);
   const clientId: string = made.clientId;
+  // WALK_SELLS=BOTH (or FABRICS): what ScaleEzy sets at onboarding in the Console, for the fabric stories (17 Dec 2026).
+  if (process.env.WALK_SELLS) {
+    const { seedSells } = await import('../services/shop-setup');
+    await seedSells(clientId, process.env.WALK_SELLS as any);
+  }
   await prisma.platformClient.upsert({ where: { clientId }, create: { clientId, name: `Walk Silks ${S}`, version: 1 }, update: {} });
   await prisma.clientModule.upsert({ where: { clientId_module: { clientId, module: 'inventory' } }, create: { clientId, module: 'inventory', on: true, source: 'console' }, update: {} });
   const owner = await prisma.user.findFirstOrThrow({ where: { clientId, roles: { some: { role: { name: 'SUPER_ADMIN' } } } } });
@@ -40,7 +45,8 @@ async function main() {
   }
   const store = await prisma.stockLocation.findFirstOrThrow({ where: { clientId, active: true }, orderBy: { createdAt: 'asc' } });
   const out = { clientId, storeId: store.id, storeName: store.name, made: new Date().toISOString(), people };
-  fs.writeFileSync('../PLAN-help/robot/app-walk-shop.json', JSON.stringify(out, null, 1));
+  // WALK_SHOP_FILE: a second shop beside the first (the fabric stories run on their own shop, 17 Dec 2026).
+  fs.writeFileSync(process.env.WALK_SHOP_FILE || '../PLAN-help/robot/app-walk-shop.json', JSON.stringify(out, null, 1));
   console.log(JSON.stringify({ clientId, storeName: store.name, roles: Object.keys(people) }));
 }
 

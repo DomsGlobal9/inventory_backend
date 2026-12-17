@@ -29,6 +29,10 @@ import { post as postCredit, rupees } from '../store-credit';
 import { normalisePhone } from '../../lib/phone';
 import * as onlinePayments from '../payments/online-payment.service';
 import { OnlineShopRuleError } from '../online-shop/rules';
+import { isMeasured } from '../../lib/units';
+
+/** Cloth sold by length (or weight): what "Cut cloth can be returned" is about. Pieces and packets return as always. */
+const isCutCloth = (product: { soldBy?: string | null }) => isMeasured(product.soldBy);
 import { refundOntoVouchers } from '../gift-vouchers';
 
 export type Actor = { id: string; clientId: string; name?: string | null; permissions?: string[]; roles?: string[] };
@@ -135,7 +139,7 @@ export async function saleForReturn(clientId: string, orderId: string) {
                 salesOrderItem: {
                   select: {
                     id: true, quantity: true, totalPrice: true, unitPrice: true,
-                    variant: { select: { sku: true, colorName: true, size: true, product: { select: { title: true } } } }
+                    variant: { select: { sku: true, colorName: true, size: true, product: { select: { title: true, soldBy: true, cutReturnable: true, minCut: true } } } }
                   }
                 }
               }
@@ -156,7 +160,14 @@ export async function saleForReturn(clientId: string, orderId: string) {
       salesOrderItemId: i.salesOrderItem.id,
       title: v.product.title, colorName: v.colorName, size: v.size, sku: v.sku,
       sold: i.quantity, returned: i.returnedQty, onOpenReturn: open,
-      canReturn: Math.max(0, i.quantity - i.returnedQty - open),
+      /*
+       * Cut cloth (17 Dec 2026, the whole-app walk). Fabric is kept in centimetres, so the screen needs the unit to
+       * show "3.50 m", not "350 pieces". And a cut the shop does not take back (the product's own "Cut cloth can be
+       * returned", off by default, which the online shop tells the customer) was offered for return like a piece.
+       */
+      soldBy: v.product.soldBy, minCut: v.product.minCut,
+      cutNotTaken: isCutCloth(v.product) && !v.product.cutReturnable,
+      canReturn: isCutCloth(v.product) && !v.product.cutReturnable ? 0 : Math.max(0, i.quantity - i.returnedQty - open),
       paidEach: Number(i.salesOrderItem.quantity ? Number(i.salesOrderItem.totalPrice) / i.salesOrderItem.quantity : 0)
     };
   }));
@@ -207,13 +218,17 @@ async function worth(db: Prisma.TransactionClient | typeof prisma, clientId: str
     select: {
       id: true, quantity: true, returnedQty: true,
       returnItems: { where: { salesReturn: { status: { in: ['REQUESTED', 'RECEIVED', 'INSPECTED'] } } }, select: { quantity: true } },
-      salesOrderItem: { select: { id: true, quantity: true, totalPrice: true } }
+      salesOrderItem: { select: { id: true, quantity: true, totalPrice: true, variant: { select: { product: { select: { title: true, soldBy: true, cutReturnable: true } } } } } }
     }
   });
   if (items.length !== lines.length) throw badRequest('An item on this return is not on that bill. Search for the bill again.');
   let totalMinor = 0;
   for (const l of lines) {
     const it = items.find(i => i.id === l.dispatchItemId)!;
+    const product = it.salesOrderItem.variant?.product;
+    if (product && isCutCloth(product) && !product.cutReturnable) {
+      throw Object.assign(conflict(`${product.title} is cut cloth, and it is set not to be taken back once cut. To take it back, tick "Cut cloth can be returned" on the product first.`), { details: { code: 'CUT_CLOTH', dispatchItemId: l.dispatchItemId } });
+    }
     const open = it.returnItems.reduce((s, r) => s + r.quantity, 0);
     const can = it.quantity - it.returnedQty - open;
     if (l.quantity > can) {
