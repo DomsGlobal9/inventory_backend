@@ -125,14 +125,55 @@ export class TransactionRepository {
               colorName: true,
               product: { select: { title: true, soldBy: true } }
             }
-          }
+          },
+          location: { select: { name: true } }
         }
       })
     ]);
 
-    // Who, as a name or "System" -- never the shop's id or a raw user id (lib/performerNames).
-    return { total, data: await withPerformerNames(clientId, data), page: filters.page, limit: filters.limit };
+    // Who, as a name or "System" -- never the shop's id or a raw user id (lib/performerNames). What it came from, as the
+    // shop knows it (SO-000003, RET-000001, PO-000001), never an internal id.
+    const named = await withPerformerNames(clientId, data);
+    const refs = await readableRefs(clientId, named);
+    return { total, data: named.map((t: any, i: number) => ({ ...t, ref: refs[i] })), page: filters.page, limit: filters.limit };
   }
 }
 
 export const transactionRepository = new TransactionRepository();
+
+/**
+ * Each movement's source, as words and a page to open: a sale's order number, a return's number, a purchase order's
+ * number. The ledger showed the raw reference id, which for sales, returns, shelf counts and unpacking is an internal
+ * id nobody can read (18 Dec 2026, the whole-app walk). A handful of lookups per page, never one per row.
+ */
+async function readableRefs(clientId: string, rows: Array<{ referenceType?: string | null; referenceId?: string | null; boutiqueOrderRef?: string | null }>) {
+  const ids = (type: string) => [...new Set(rows.filter(r => r.referenceType === type && r.referenceId).map(r => r.referenceId as string))];
+  const poNumbers = [...new Set(rows.filter(r => (r.referenceType === 'PO' || r.referenceType === 'PURCHASE_ORDER') && r.referenceId).map(r => r.referenceId as string))];
+  const [dispatches, returns, pos] = await Promise.all([
+    ids('DISPATCH').length ? prisma.dispatch.findMany({ where: { clientId, id: { in: ids('DISPATCH') } }, select: { id: true, salesOrder: { select: { id: true, orderNumber: true } } } }) : [],
+    ids('SALES_RETURN').length ? prisma.salesReturn.findMany({ where: { clientId, id: { in: ids('SALES_RETURN') } }, select: { id: true, returnNumber: true } }) : [],
+    poNumbers.length ? prisma.purchaseOrder.findMany({ where: { clientId, OR: [{ poNumber: { in: poNumbers } }, { id: { in: poNumbers } }] }, select: { id: true, poNumber: true } }) : []
+  ]);
+  const byDispatch = new Map(dispatches.map(d => [d.id, d.salesOrder]));
+  const byReturn = new Map(returns.map(r => [r.id, r]));
+  const byPo = new Map<string, { id: string; poNumber: string }>();
+  for (const p of pos) { byPo.set(p.poNumber, p); byPo.set(p.id, p); }
+  return rows.map((r) => {
+    const id = r.referenceId || '';
+    switch (r.referenceType) {
+      case 'DISPATCH': { const o = byDispatch.get(id); return o ? { kind: 'Order', label: o.orderNumber, link: `/orders/${o.id}` } : { kind: 'Order', label: null, link: null }; }
+      case 'SALES_RETURN': { const x = byReturn.get(id); return { kind: 'Return', label: x?.returnNumber ?? null, link: x ? `/returns/${x.id}` : null }; }
+      // Stock received by hand carries the kind with no number: it did not come from a purchase order, so say nothing.
+      case 'PO': case 'PURCHASE_ORDER': { if (!id) return null; const p = byPo.get(id); return { kind: 'Purchase order', label: p?.poNumber ?? (id || null), link: p ? `/inventory/purchase-orders/${p.id}` : null }; }
+      case 'IMPORT': return { kind: 'Import', label: id || null, link: null };
+      case 'TRANSFER': return { kind: 'Moved between stores', label: null, link: '/inventory/transfers' };
+      case 'SHELF_COUNT': return { kind: 'Shelf count', label: null, link: null };
+      case 'UNPACK': return { kind: 'Unpacked', label: null, link: null };
+      case 'BOUTIQUE': return { kind: 'Boutique', label: r.boutiqueOrderRef || null, link: null };
+      case 'VARIANT_CREATION': return { kind: 'Opening stock', label: null, link: null };
+      case 'REVALUATION': return { kind: 'Cost changed', label: null, link: null };
+      case 'CONSIGNMENT': return { kind: 'Goods on credit', label: null, link: null };
+      default: return null;
+    }
+  });
+}
