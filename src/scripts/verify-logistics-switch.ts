@@ -18,7 +18,7 @@ import { makeThrowawayShop } from './lib/throwaway-shop';
 let C = '';
 const API = process.env.VERIFY_API_URL || 'http://localhost:4016/api/v1';
 // The local test keys' folder: TEST_SCRATCHPAD when given (16 Nov 2026), else the old one.
-const SP = process.env.TEST_SCRATCHPAD || 'C:/Users/HP/AppData/Local/Temp/claude/D--villy-inventory/00d435a0-68b0-4933-9758-bcc19e3e6522/scratchpad';
+const SP = process.env.TEST_SCRATCHPAD || 'D:/villy/inventory/backend/dev-keys';
 let tokens: Record<string, string> = {};
 const KEY = fs.readFileSync(`${SP}/test-logistics-keys/private.pem`);
 let passed = 0, failed = 0;

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { parcelView, PARCEL_SELECT } from '../shipping';
 import { prisma } from '../../lib/prisma';
 import { salesOrderService } from '../sales-order.service';
@@ -938,6 +939,46 @@ export async function releaseExpiredHolds(now = new Date()) {
   return released;
 }
 
+/** What the customer's page reads of an order (summary, and trackView for an order made in the app). */
+const ORDER_FOR_CUSTOMER = {
+  orderNumber: true, status: true, createdAt: true,
+  customerName: true, customerPhone: true, shippingAddress: true,
+  subtotal: true, discountAmount: true, shippingAmount: true, total: true,
+  // What has been paid, so a cash-on-delivery order the courier collected says so.
+  roundOff: true, writtenOff: true, payments: { select: { kind: true, amount: true } },
+  // The parcels and their tracking numbers, for the customer (services/shipping, ./tracking).
+  dispatches: { orderBy: { createdAt: 'asc' }, select: PARCEL_SELECT },
+  items: {
+    select: {
+      // listUnitPrice is what one costs before anything came off; totalPrice is what the
+      // line actually came to. Both, so a customer can see the saving on their own order.
+      quantity: true, listUnitPrice: true, totalPrice: true,
+      variant: {
+        select: {
+          id: true, variantCode: true, size: true, colorName: true, hexCode: true,
+          product: {
+            select: {
+              title: true, productCode: true, soldBy: true,
+              // Photographs belong to a colour, so this cannot be a `take: 1` on the
+              // product: it took whichever image sorted first and showed it against
+              // every line, so an order for one Royal Blue and two Crimson put the
+              // Crimson photograph next to the Royal Blue one. The picking is done
+              // per line below, where the variant is known; the cap is generous
+              // enough for a product's whole set and still bounded.
+              images: {
+                where: { imageType: { in: ['COVER', 'GALLERY'] } },
+                select: { url: true, variantId: true, isPrimary: true },
+                orderBy: [{ isPrimary: 'desc' }, { orderIndex: 'asc' }],
+                take: 24
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+} satisfies Prisma.SalesOrderSelect;
+
 /**
  * One order, for the customer holding its link.
  *
@@ -953,57 +994,58 @@ export async function summary(clientId: string, token: unknown) {
     where: { token: key },
     include: {
       salesOrder: {
-        select: {
-          orderNumber: true, status: true, createdAt: true,
-          customerName: true, customerPhone: true, shippingAddress: true,
-          subtotal: true, discountAmount: true, shippingAmount: true, total: true,
-          // What has been paid, so a cash-on-delivery order the courier collected says so.
-          roundOff: true, writtenOff: true, payments: { select: { kind: true, amount: true } },
-          // The parcels and their tracking numbers, for the customer (services/shipping, ./tracking).
-          dispatches: { orderBy: { createdAt: 'asc' }, select: PARCEL_SELECT },
-          items: {
-            select: {
-              // listUnitPrice is what one costs before anything came off; totalPrice is what the
-              // line actually came to. Both, so a customer can see the saving on their own order.
-              quantity: true, listUnitPrice: true, totalPrice: true,
-              variant: {
-                select: {
-                  id: true, variantCode: true, size: true, colorName: true, hexCode: true,
-                  product: {
-                    select: {
-                      title: true, productCode: true, soldBy: true,
-                      // Photographs belong to a colour, so this cannot be a `take: 1` on the
-                      // product: it took whichever image sorted first and showed it against
-                      // every line, so an order for one Royal Blue and two Crimson put the
-                      // Crimson photograph next to the Royal Blue one. The picking is done
-                      // per line below, where the variant is known; the cap is generous
-                      // enough for a product's whole set and still bounded.
-                      images: {
-                        where: { imageType: { in: ['COVER', 'GALLERY'] } },
-                        select: { url: true, variantId: true, isPrimary: true },
-                        orderBy: [{ isPrimary: 'desc' }, { orderIndex: 'asc' }],
-                        take: 24
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
+        select: ORDER_FOR_CUSTOMER
       }
     }
   });
   if (!row || row.clientId !== clientId) throw new OnlineShopRuleError('That order could not be found.');
 
-  const o = row.salesOrder;
+  return viewForCustomer(clientId, row.salesOrderId, row.salesOrder, { token: row.token, payWay: row.payWay, paid: row.paid, cancellable: true });
+}
+
+/**
+ * An order made in the app, for the customer holding our tracking link (/t/<token> on the shop address, 18 Dec 2026,
+ * services/shipping/track-link). The same page as an online order's, with the shop's name and colour beside it, and
+ * nothing the customer could change: no cancelling, no paying. Read whether or not the shop sells online.
+ */
+export async function trackView(token: unknown) {
+  const key = typeof token === 'string' ? token.trim() : '';
+  if (!key || key.length > 64) throw new OnlineShopRuleError('That order could not be found.');
+  const link = await prisma.orderTrackLink.findUnique({ where: { token: key }, select: { clientId: true, salesOrderId: true, token: true } });
+  const o: any = link && await prisma.salesOrder.findFirst({ where: { id: link.salesOrderId, clientId: link.clientId, deletedAt: null }, select: ORDER_FOR_CUSTOMER });
+  if (!link || !o) throw new OnlineShopRuleError('That order could not be found.');
+  const due = paymentSummary(toMinor(o.total) + toMinor(o.roundOff ?? 0), o.payments ?? [], toMinor(o.writtenOff ?? 0)).due;
+  const [order, settings, shop] = await Promise.all([
+    viewForCustomer(link.clientId, link.salesOrderId, o, { token: link.token, payWay: null, paid: due <= 0, cancellable: false }),
+    prisma.clientSettings.findUnique({ where: { clientId: link.clientId }, select: { businessName: true, logoUrl: true, businessPhone: true } }),
+    prisma.onlineShop.findUnique({ where: { clientId: link.clientId }, select: { slug: true, displayName: true, logoUrl: true, accent: true, isLive: true, grievancePhone: true } }).catch(() => null)
+  ]);
+  return {
+    order,
+    shop: {
+      name: shop?.displayName?.trim() || settings?.businessName?.trim() || 'The shop',
+      logoUrl: shop?.logoUrl ?? settings?.logoUrl ?? null,
+      accent: shop?.accent ?? null,
+      // Where "Ask the shop" goes: the shop's own phone, as on the online shop.
+      whatsapp: settings?.businessPhone ?? shop?.grievancePhone ?? null,
+      // A link back to the shop only when it is open online.
+      slug: shop?.slug && shop.isLive ? shop.slug : null
+    }
+  };
+}
+
+/**
+ * The page's view of one order: an online order's own (token, how it was to be paid), or one made in the app and sent
+ * with our tracking link (18 Dec 2026, services/shipping/track-link) -- there payWay is null and nothing can be cancelled.
+ */
+async function viewForCustomer(clientId: string, salesOrderId: string, o: any, row: { token: string; payWay: string | null; paid: boolean; cancellable: boolean }) {
   /*
    * Where it has got to (./tracking). For a shop on Logistics the dispatch is made at packing, so
    * each Logistics parcel's own status decides, not the dispatch. Stage, tracking number and the
    * tracking page per parcel -- never the courier's name, ids or dispatch numbers.
    */
   const logistics = await prisma.logisticsParcel.findMany({
-    where: { clientId, salesOrderId: row.salesOrderId },
+    where: { clientId, salesOrderId },
     select: { dispatchId: true, status: true, awb: true, trackingUrl: true, lastStatusAt: true }
   });
   const parcels = customerParcels((o as any).dispatches.map(parcelView), logistics);
@@ -1011,7 +1053,7 @@ export async function summary(clientId: string, token: unknown) {
   // Cash on delivery: paid once the courier collected it (recorded from Logistics), or once delivered.
   const due = paymentSummary(toMinor(o.total) + toMinor((o as any).roundOff ?? 0), (o as any).payments ?? [], toMinor((o as any).writtenOff ?? 0)).due;
   const paidOnDelivery = row.payWay === 'ON_DELIVERY' && !row.paid && (due <= 0 || state === 'DELIVERED');
-  const upiClaim = await prisma.upiClaim.findUnique({ where: { salesOrderId: row.salesOrderId }, select: { status: true, utr: true } }).catch(() => null);
+  const upiClaim = await prisma.upiClaim.findUnique({ where: { salesOrderId }, select: { status: true, utr: true } }).catch(() => null);
   return {
     token: row.token,
     orderNumber: o.orderNumber,
@@ -1027,7 +1069,7 @@ export async function summary(clientId: string, token: unknown) {
     parcels,
     delivered: state === 'DELIVERED',
     /** Whether the customer can still call it off themselves. */
-    mayCancel: o.status === 'CONFIRMED' || o.status === 'DRAFT',
+    mayCancel: row.cancellable && (o.status === 'CONFIRMED' || o.status === 'DRAFT'),
     name: o.customerName,
     phone: o.customerPhone,
     address: o.shippingAddress,

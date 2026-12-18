@@ -341,6 +341,15 @@ router.get('/sitemap.xml', async (req: Request, res: Response) => {
     `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${open.map(sl => `  <sitemap><loc>${xmlEsc(`${origin}/${encodeURIComponent(sl)}/sitemap.xml`)}</loc></sitemap>`).join('\n')}\n</sitemapindex>\n`
   );
 });
+/*
+ * Our tracking page for an order made in the shop's app (18 Dec 2026, services/shipping/track-link): the token alone finds
+ * the order, so there is no shop here to name. Never indexed: it is one customer's order.
+ */
+router.get('/t/:token', (_req: Request, res: Response) => {
+  const html = shell();
+  if (!html) return res.status(503).type('text/plain').send('The shop is not built yet. Run `npm run build` in shop/.');
+  res.set('Cache-Control', 'no-store').type('html').send(withTags(html, { robots: 'noindex' }, 'Your order', 'Where your order has got to.'));
+});
 router.get('/:slug/sitemap.xml', shopSitemap);
 router.get('/:slug', page);
 router.get('/:slug/p/:productCode', page);

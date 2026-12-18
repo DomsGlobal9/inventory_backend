@@ -22,6 +22,7 @@ const MyOrdersPage = lazy(() => import('./pages/MyOrdersPage'));
 const AccountPage = lazy(() => import('./pages/AccountPage'));
 const PaymentPage = lazy(() => import('./pages/PaymentPage'));
 const UpiPage = lazy(() => import('./pages/UpiPage'));
+const TrackPage = lazy(() => import('./pages/TrackPage'));
 import Nav from './components/Nav';
 import Footer from './components/Footer';
 import UpiWaiting from './components/UpiWaiting';
@@ -101,11 +102,11 @@ function Shop({ page }) {
    * on Razorpay's page. Every other page of a closed shop says it is closed; this one carries on,
    * in a plain frame, because it is about money already taken.
    */
-  if (state.error && (page === 'pay' || page === 'upi') && state.error.kind === 'CLOSED') {
+  if (state.error && (page === 'pay' || page === 'upi' || page === 'order') && state.error.kind === 'CLOSED') {
     return (
       <main className="wrap grow">
         <Suspense fallback={<div className="bone" style={{ height: 260, borderRadius: 14, margin: '20px 0' }} />}>
-          {page === 'upi' ? <UpiPage shop={null} /> : <PaymentPage shop={null} />}
+          {page === 'upi' ? <UpiPage shop={null} /> : page === 'order' ? <OrderPage shop={null} /> : <PaymentPage shop={null} />}
         </Suspense>
       </main>
     );
@@ -208,6 +209,8 @@ export default function App() {
         <Route path="/:slug/p/:code/:words" element={<Shop page="product" />} />
         <Route path="/_look/:code" element={<LookRedirect />} />
         <Route path="/pay/:token" element={<PayLinkPage />} />
+        {/* Our tracking page for an order made in the shop's app (18 Dec 2026): the token alone finds it. */}
+        <Route path="/t/:token" element={<Suspense fallback={null}><TrackPage /></Suspense>} />
         <Route path="/:slug/look/:code" element={<Shop page="look" />} />
         <Route path="/:slug/reels" element={<Shop page="reels" />} />
         <Route path="/:slug/bag" element={<Shop page="bag" />} />

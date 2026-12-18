@@ -5209,3 +5209,8 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { opacity: .45; cu
 
 /* Where a saved piece was saved (15 Dec 2026): 'Saved in the shop · 15 Dec' under its name. */
 .wish-saved-when { margin: 2px 0 6px; font-size: 12.5px; color: var(--muted, #6b7280); }
+
+/* Our tracking page (/t/<token>, 18 Dec 2026): the shop's name on top, nothing else to do there. */
+.trackbar { gap: 10px; min-height: 56px; }
+.tracklogo { width: 34px; height: 34px; border-radius: 9px; object-fit: contain; }
+.trackname { font-size: 17px; }

@@ -67,15 +67,22 @@ function remember(slug, token, orderNumber) {
   } catch { /* a browser that will not store: the link in their WhatsApp still works */ }
 }
 
-export default function OrderPage({ shop }) {
-  const { slug, token } = useParams();
-  const [state, setState] = useState({ loading: true, error: null, order: null });
+/*
+ * `plain` (18 Dec 2026): an order made in the shop's app, opened from our tracking link (/t/<token>, TrackPage). The same
+ * receipt, already loaded, with nothing that needs the online shop: no links into it unless it is open, no reviews, no
+ * cancelling, no sign-in.
+ */
+export default function OrderPage({ shop, preset = null, plain = false }) {
+  const { slug: routeSlug, token } = useParams();
+  const slug = plain ? (shop?.slug ?? null) : routeSlug;
+  const [state, setState] = useState(preset ? { loading: false, error: null, order: preset } : { loading: true, error: null, order: null });
   /* 'no' -> 'asking' -> 'doing'. Asked properly, because a cancelled order cannot be un-cancelled. */
   const [calling, setCalling] = useState('no');
   const [refused, setRefused] = useState(null);
   const [copied, setCopied] = useState(null);
 
   const load = useCallback((signal) => {
+    if (plain) return;
     setState(s => ({ ...s, loading: true, error: null }));
     getOrder(slug, token, { signal })
       .then(order => {
@@ -83,7 +90,7 @@ export default function OrderPage({ shop }) {
         remember(slug, order.token, order.orderNumber);
       })
       .catch(e => { if (e?.name !== 'AbortError') setState({ loading: false, error: e, order: null }); });
-  }, [slug, token]);
+  }, [slug, token, plain]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -96,10 +103,10 @@ export default function OrderPage({ shop }) {
    * sign-in (90 days), so their orders, addresses and hearts are there next time without asking.
    * Quiet either way; nothing on this page waits for it.
    */
-  useEffect(() => { if (shop?.accounts !== false) void becomeSignedIn(slug); }, [slug, shop?.accounts]);
+  useEffect(() => { if (!plain && shop?.accounts !== false) void becomeSignedIn(slug); }, [plain, slug, shop?.accounts]);
   // A delivered order can be rated, item by item, and the store told anything privately.
   const [reviewState, setReviewState] = useState(null);
-  const reviewable = shop?.reviews !== false && !!state.order?.delivered;
+  const reviewable = !plain && shop?.reviews !== false && !!state.order?.delivered;
   useEffect(() => {
     if (!reviewable) return undefined;
     const ac = new AbortController();
@@ -115,7 +122,7 @@ export default function OrderPage({ shop }) {
       <>
         <Problem error={state.error} shopName={shop?.name} onRetry={() => load()} />
         <div style={{ textAlign: 'center', paddingBottom: 40 }}>
-          <Link className="go quiet" style={{ display: 'inline-flex' }} to={`/${slug}`}>Continue shopping</Link>
+          {slug ? <Link className="go quiet" style={{ display: 'inline-flex' }} to={`/${slug}`}>Continue shopping</Link> : null}
         </div>
       </>
     );
@@ -236,7 +243,7 @@ export default function OrderPage({ shop }) {
         <ul className="baglines flat">
           {o.items.map((i, n) => {
             // The item opens its product page on the size and colour that was ordered (3 Nov, as Myntra).
-            const to = i.productCode ? `/${slug}/p/${encodeURIComponent(i.productCode)}${i.variantCode ? `?v=${encodeURIComponent(i.variantCode)}` : ''}` : null;
+            const to = i.productCode && slug ? `/${slug}/p/${encodeURIComponent(i.productCode)}${i.variantCode ? `?v=${encodeURIComponent(i.variantCode)}` : ''}` : null;
             return (
             <li key={`${i.variantCode}-${n}`}>
               {to ? (
@@ -313,7 +320,7 @@ export default function OrderPage({ shop }) {
               Ask {shop?.name || 'the shop'} about this order
             </a>
           ) : null}
-          <Link className="go quiet" to={`/${slug}`}>Continue shopping</Link>
+          {slug ? <Link className="go quiet" to={`/${slug}`}>Continue shopping</Link> : null}
 
           {/*
             Calling it off, while it is still sitting at the shop. Offered rather than hidden: a

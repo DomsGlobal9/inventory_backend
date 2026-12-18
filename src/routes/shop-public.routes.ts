@@ -156,6 +156,12 @@ router.get('/_pay/:token', priceLimiter, paying(req => payLinks.view(req.params.
 router.post('/_pay/:token/checkout', buyLimiter, paying(req => payLinks.checkout(req.params.token)));
 router.post('/_pay/:token/confirm', buyLimiter, paying(req => payLinks.confirm(req.params.token)));
 
+/*
+ * Our tracking page for an order made in the app (18 Dec 2026, services/shipping/track-link): shop.scaleezy.com/t/<token>.
+ * Not a shop's address: the token alone finds the order and its shop. Read whether or not the shop sells online.
+ */
+router.get('/_track/:token', priceLimiter, buying(req => shopCheckout.trackView(req.params.token)));
+
 router.get('/_look/:code', async (req: Request, res: Response) => {
   const slug = await reelLinks.slugForCode(req.params.code).catch(() => null);
   if (!slug) return res.status(404).json({ success: false, message: 'This link is not available.' });
@@ -451,10 +457,10 @@ router.get('/:slug/pay/:token', priceLimiter, buying(async (req) => {
  * The token is the whole of the permission, which is why it is 24 random bytes rather than an
  * order number somebody could count upwards from.
  */
+// Read whether or not the shop is open now (18 Dec 2026): a customer whose order is on its way must still see where it is
+// after the shop stops selling online -- the link in their WhatsApp is the shop's promise. Like the UPI page above.
 router.get('/:slug/orders/:token', priceLimiter, buying(async (req) => {
-  const shop = await onlineShop.publicShop(req.params.slug);
-  if (shop.state !== 'OPEN') throw new OnlineShopRuleError('This shop is not open just now.');
-  return shopCheckout.summary(shop.clientId, req.params.token);
+  return shopCheckout.summary(await upiShop(String(req.params.slug)), req.params.token);
 }));
 
 /** Pay by UPI straight to the shop (26 Nov 2026): the page's QR, amount and state, and "I have paid" with the reference. */

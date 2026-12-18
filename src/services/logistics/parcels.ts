@@ -174,7 +174,9 @@ export async function pack(clientId: string, by: { id: string | null; name: stri
   }
 
   return runTransaction(async (tx) => {
-    const dispatch = await dispatchService.dispatchInTransaction(tx, clientId, salesOrderId, body?.items ?? [], {});
+    // Our page for the customer (18 Dec 2026): CRM sends THIS from the dispatch row, never the courier partner's page.
+    const trackLink = await (await import('../shipping/track-link')).trackLinkFor(clientId, salesOrderId, tx);
+    const dispatch = await dispatchService.dispatchInTransaction(tx, clientId, salesOrderId, body?.items ?? [], { trackLink });
     const payload = await payloadFor(tx, clientId, salesOrderId, dispatch, { box, weightGrams, by });
     const parcel = await tx.logisticsParcel.create({
       data: {

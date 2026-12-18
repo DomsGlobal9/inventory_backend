@@ -1,7 +1,7 @@
 import { prisma } from '../../lib/prisma';
 import { literal } from '../../utils/likeText';
 import { badRequest, notFound, conflict } from '../../utils/httpError';
-import { usable, trackingFor } from './couriers';
+import { usable, trackingFor, cleanLink } from './couriers';
 import { receiverOf } from './receiver';
 export { receiverOf } from './receiver';
 import { paymentSummary } from '../payments/payment-rules';
@@ -28,6 +28,16 @@ function cleanNumber(raw: unknown): string | null {
   return n;
 }
 
+/**
+ * A parcel's own tracking page, typed or pasted by the shop (18 Dec 2026) for a courier with no saved link -- or to
+ * replace it for this one parcel. https only; "{number}" in it takes the tracking number.
+ */
+function ownLink(raw: unknown, number: string | null): string | null {
+  const link = cleanLink(raw);
+  if (!link) return null;
+  return link.includes('{number}') ? (number ? link.split('{number}').join(encodeURIComponent(number)) : null) : link;
+}
+
 /** What a dispatch row needs to remember about its courier, or null when none was chosen. */
 export async function shippingFor(clientId: string, input: any) {
   if (input?.method === 'PICKUP') return { courierId: null, courierName: PICKUP_NAME, trackingNumber: null };
@@ -35,7 +45,8 @@ export async function shippingFor(clientId: string, input: any) {
   const c = await usable(clientId, input.courierId);
   const trackingNumber = cleanNumber(input.trackingNumber);
   await notTaken(clientId, c.name, trackingNumber, null);
-  return { courierId: c.id, courierName: c.name, trackingNumber };
+  const trackingUrl = ownLink(input.trackingUrl, trackingNumber);
+  return { courierId: c.id, courierName: c.name, trackingNumber, ...(trackingUrl ? { trackingUrl } : {}) };
 }
 
 /**
@@ -95,13 +106,16 @@ export function parcelView(d: any) {
     needsNumber: d.courier ? d.courier.needsNumber : (!!d.courierName && d.courierName !== PICKUP_NAME),
     pickup: d.courierName === PICKUP_NAME,
     deliveredAt: d.deliveredAt ?? null,
+    // Our page for the customer, and when they were sent it on WhatsApp (18 Dec 2026, ./track-link).
+    trackLink: d.trackLink ?? null,
+    notifiedAt: d.notifiedAt ?? null,
     pieces: (d.items ?? []).reduce((t: number, i: any) => t + (i.quantity ?? 0), 0)
   };
 }
 
 export const PARCEL_SELECT = {
   id: true, dispatchNumber: true, status: true, dispatchedAt: true,
-  courierId: true, courierName: true, trackingNumber: true, trackingUrl: true, deliveredAt: true,
+  courierId: true, courierName: true, trackingNumber: true, trackingUrl: true, deliveredAt: true, trackLink: true, notifiedAt: true,
   courier: { select: { trackingLink: true, needsNumber: true } },
   items: { select: { quantity: true } }
 } as const;
@@ -131,6 +145,10 @@ export async function setParcel(clientId: string, dispatchId: string, body: any)
       ...(courier ? { courierId: courier.id, courierName: courier.name, trackingUrl: null } : {}),
       ...(body?.trackingNumber !== undefined ? { trackingNumber: cleanNumber(body.trackingNumber) } : {})
     };
+    // A link typed for this parcel (18 Dec): empty takes it off, so the courier's saved page is used again.
+    if (body?.trackingUrl !== undefined) {
+      data.trackingUrl = ownLink(body.trackingUrl, data.trackingNumber !== undefined ? data.trackingNumber : d.trackingNumber);
+    }
   }
   await notTaken(clientId, data.courierName ?? d.courierName ?? null, data.trackingNumber !== undefined ? data.trackingNumber : d.trackingNumber, d.id);
   const saved = await prisma.dispatch.update({ where: { id: d.id }, data, select: PARCEL_SELECT });
@@ -147,6 +165,8 @@ export async function setDelivered(clientId: string, dispatchId: string, deliver
     data: yes ? { status: 'DELIVERED', deliveredAt: d.deliveredAt ?? new Date() } : { status: 'SHIPPED', deliveredAt: null },
     select: PARCEL_SELECT
   });
+  // The customer told it was coming is told it arrived (./track-link: only after an "on its way").
+  if (yes && d.status !== 'DELIVERED') void (await import('./track-link')).sendParcelNotice(clientId, d.id, 'DELIVERED');
   return parcelView(saved);
 }
 
@@ -283,5 +303,10 @@ export async function deliverMany(clientId: string, orderIds: unknown) {
   const done = toMark.length
     ? await prisma.dispatch.updateMany({ where: { clientId, id: { in: toMark }, status: { not: 'DELIVERED' } }, data: { status: 'DELIVERED', deliveredAt: now } })
     : { count: 0 };
+  // Each customer told their parcel was coming is told it arrived, after the reply (./track-link).
+  if (toMark.length) {
+    const { sendParcelNotice } = await import('./track-link');
+    void (async () => { for (const id of toMark) await sendParcelNotice(clientId, id, 'DELIVERED'); })();
+  }
   return { parcels: done.count, alreadyDelivered: already, skipped };
 }

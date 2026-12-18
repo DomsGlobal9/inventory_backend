@@ -41,7 +41,7 @@ function cleanName(raw: unknown): string {
 }
 
 /** An https address, or nothing. `{number}` may appear in it. */
-function cleanLink(raw: unknown): string | null {
+export function cleanLink(raw: unknown): string | null {
   if (raw === undefined || raw === null) return null;
   const link = String(raw).trim();
   if (!link) return null;

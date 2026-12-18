@@ -20,9 +20,9 @@ export class DispatchService {
    * Shopify fulfilment come through. Serializable, because a dispatch reads what is still reserved
    * and writes against it.
    */
-  async createDispatch(clientId: string, salesOrderId: string, items: { salesOrderItemId: string; quantity: number; fromSpots?: unknown }[], shipping: ParcelShipping | null = null) {
+  async createDispatch(clientId: string, salesOrderId: string, items: { salesOrderItemId: string; quantity: number; fromSpots?: unknown }[], shipping: ParcelShipping | null = null, trackLink: string | null = null) {
     return runTransaction(
-      (tx) => this.dispatchInTransaction(tx, clientId, salesOrderId, items, { shipping }),
+      (tx) => this.dispatchInTransaction(tx, clientId, salesOrderId, items, { shipping, trackLink }),
       {
         label: 'send an order out',
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
@@ -47,7 +47,7 @@ export class DispatchService {
    * that can never change back. Off for every other caller, who are all deciding whether goods
    * MAY leave.
    */
-  async dispatchInTransaction(tx: any, clientId: string, salesOrderId: string, items: { salesOrderItemId: string; quantity: number; fromSpots?: unknown }[], opts: { allowNegative?: boolean; shipping?: ParcelShipping | null } = {}) {
+  async dispatchInTransaction(tx: any, clientId: string, salesOrderId: string, items: { salesOrderItemId: string; quantity: number; fromSpots?: unknown }[], opts: { allowNegative?: boolean; shipping?: ParcelShipping | null; trackLink?: string | null } = {}) {
     // Paid by UPI straight to the shop: not sent until the owner has seen the money (online-shop/upi.ts).
     await (await import('./online-shop/upi')).assertPaidBeforeSending(tx, clientId, salesOrderId);
     if (!Array.isArray(items) || items.length === 0) {
@@ -105,6 +105,9 @@ export class DispatchService {
           // Who carried it, when the person sending it out said (services/shipping). Checked before
           // the transaction began, so a wrong courier never leaves half a dispatch behind.
           ...(opts.shipping ?? {}),
+          // The customer's page (services/shipping/track-link), on the row from its first write: CRM's feed sees the
+          // INSERT first and may send "on its way" from it, so the link cannot come in a later update.
+          ...(opts.trackLink ? { trackLink: opts.trackLink } : {}),
           items: {
             create: items.map((item: any) => ({
               salesOrderItemId: item.salesOrderItemId,

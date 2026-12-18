@@ -1703,6 +1703,11 @@ model Dispatch {
   trackingUrl    String?      @map("tracking_url")
   /// When it reached the customer. Set with status DELIVERED, cleared with it.
   deliveredAt    DateTime?    @map("delivered_at")
+  /// The customer's page for this order on OUR shop address (18 Dec 2026, services/shipping/track-link.ts). What the
+  /// customer is sent, never a courier partner's own page; CRM reads it from the feed for its parcel messages.
+  trackLink      String?      @map("track_link")
+  /// When the shop's "on its way" WhatsApp went to the customer. "Delivered" is sent only after one.
+  notifiedAt     DateTime?    @map("notified_at")
 
   items DispatchItem[]
 
@@ -4580,6 +4585,19 @@ enum OnlineShopPayWay {
 /// or a Shopify order becomes, holding the same stock, priced by the same offers. This row holds
 /// only what is true of an order that came from OUR shop page and nowhere else: the secret in the
 /// customer's link, what the browser sent so a double tap makes one order, and how it was paid.
+/// Our tracking page for an order made in the app (18 Dec 2026, services/shipping/track-link.ts): /t/<token> on the shop
+/// address. An online-shop order uses its own page (online_shop_orders.token) instead. The token is the whole permission.
+model OrderTrackLink {
+  id           String   @id @default(uuid())
+  clientId     String   @map("client_id")
+  salesOrderId String   @unique @map("sales_order_id")
+  token        String   @unique
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([clientId])
+  @@map("order_track_links")
+}
+
 model OnlineShopOrder {
   id       String @id @default(uuid())
   clientId String @map("client_id")

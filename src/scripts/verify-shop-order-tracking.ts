@@ -37,7 +37,7 @@ const eq = (name: string, got: unknown, want: unknown) => check(name, JSON.strin
 const PORT = Number(new URL(process.env.VERIFY_API_URL || 'http://localhost:4016/api/v1').port);
 const API = process.env.VERIFY_API_URL || 'http://localhost:4016/api/v1';
 // The local test keys' folder: TEST_SCRATCHPAD when given (16 Nov 2026), else the old one.
-const SP = process.env.TEST_SCRATCHPAD || 'C:/Users/HP/AppData/Local/Temp/claude/D--villy-inventory/00d435a0-68b0-4933-9758-bcc19e3e6522/scratchpad';
+const SP = process.env.TEST_SCRATCHPAD || 'D:/villy/inventory/backend/dev-keys';
 const KEY = fs.readFileSync(`${SP}/test-logistics-keys/private.pem`);
 const tokens: Record<string, string> = JSON.parse(fs.readFileSync(process.env.ROLE_TOKENS!, 'utf8'));
 const ids = JSON.parse(fs.readFileSync(process.env.IDS!, 'utf8'));
@@ -82,7 +82,10 @@ const page = (token: string) => shopCall('GET', `/_api/shop/${SLUG}/orders/${tok
   // Its own shopper, every run (4 Dec 2026): these bills used to go to the shared test customer (Bhavana Rao), and
   // stayed on her -- CRM's week check then counted six online bills nobody bought. A shopper of its own keeps them apart.
   const shopper = await prisma.customer.create({ data: { clientId: C, customerCode: `VSOT-${STAMP}`, name: `Tracking Test Shopper ${STAMP}`, phone: `+917${String(STAMP).slice(-9)}` } as any, select: { id: true } });
-  const variant = await prisma.productVariant.findFirstOrThrow({ where: { clientId: C, product: { status: 'ACTIVE', trashedAt: null } }, orderBy: { sku: 'asc' }, select: { id: true } });
+  const variant = await prisma.productVariant.findFirstOrThrow({ where: { clientId: C, product: { status: 'ACTIVE', trashedAt: null } }, orderBy: { sku: 'asc' }, select: { id: true, productId: true } });
+  // Logistics refuses to pack a product with no HSN code (fixFirst, 11 Dec 2026): given one for this run, put back after.
+  const hsnBefore = (await prisma.product.findUniqueOrThrow({ where: { id: variant.productId }, select: { hsnCode: true } })).hsnCode;
+  if (!hsnBefore) await prisma.product.update({ where: { id: variant.productId }, data: { hsnCode: '5007' } });
   const have = (await prisma.inventoryStock.findFirst({ where: { clientId: C, variantId: variant.id, locationId: ids.locationId } }))?.quantity ?? 0;
   if (have < 30) await inventoryMutationService.applyMovement({ clientId: C, variantId: variant.id, locationId: ids.locationId, movementType: 'IN', reason: 'PURCHASE_RECEIPT', quantityDelta: 60, unitCost: 1000, notes: 'verify-shop-order-tracking top-up', createdBy: 'verify-shop-order-tracking' } as any);
 
@@ -127,6 +130,9 @@ const page = (token: string) => shopCall('GET', `/_api/shop/${SLUG}/orders/${tok
     eq('placed: nothing packed yet, can still be cancelled, cash to have ready', [o?.state, o?.progress, o?.parcels?.length, o?.mayCancel, o?.paidOnDelivery], ['PLACED', { packed: false, moving: false, delivered: false }, 0, true, false]);
     const pa = await pack(a);
     o = await view(a.token);
+    // Our page for the customer, on the dispatch from its first save (18 Dec 2026): the online order's own page, never a courier's.
+    const da = await prisma.dispatch.findFirst({ where: { salesOrderId: a.id }, select: { trackLink: true } });
+    eq('packed: the parcel carries OUR page for the customer (this order\'s own link)', String(da?.trackLink ?? '').endsWith(`/order/${a.token}`), true);
     eq('packed, no courier yet: "packed" -- not "on its way"', [o?.state, o?.progress, stages(o), o?.parcels?.[0]?.trackingNumber, o?.parcels?.[0]?.trackingUrl, o?.mayCancel], ['PACKED', { packed: true, moving: false, delivered: false }, ['PACKED'], null, null, false]);
     await say(pa, 'BOOKED', { courier: 'Delhivery', awb: `AWB-A-${STAMP}`, tracking_url: 'https://track.example/a', label_url: 'https://labels.example/a.pdf' });
     let r = await page(a.token);
@@ -155,12 +161,15 @@ const page = (token: string) => shopCall('GET', `/_api/shop/${SLUG}/orders/${tok
     await say(pb, 'BOOKED', { courier: 'Delhivery', awb: `AWB-B-${STAMP}`, tracking_url: 'https://track.example/b' });
     await say(pb, 'CANCELLED', { note: 'Courier refused the pickup' });
     o = await view(b.token);
-    eq('a booking cancelled: being arranged again, still "packed"', [o?.state, stages(o)], ['PACKED', ['REARRANGING']]);
-    await say(pb, 'BOOKED', { courier: 'Xpressbees', awb: `AWB-B2-${STAMP}`, tracking_url: 'https://track.example/b2' });
+    // Since 10 Dec 2026 (a61272a) a booking cancelled before pickup UNPACKS the parcel: the pieces go back and the order is
+    // placed again, nothing packed -- the shop packs it again. (It used to stay packed, "being arranged again".)
+    eq('a booking cancelled before pickup: the pieces are back, the order is placed again', [o?.state, stages(o)], ['PLACED', []]);
+    const pbAgain = await pack(b);
+    await say(pbAgain, 'BOOKED', { courier: 'Xpressbees', awb: `AWB-B2-${STAMP}`, tracking_url: 'https://track.example/b2' });
     o = await view(b.token);
-    eq('booked again: the new tracking number and page', [stages(o), o?.parcels?.[0]?.trackingNumber, o?.parcels?.[0]?.trackingUrl], [['BOOKED'], `AWB-B2-${STAMP}`, 'https://track.example/b2']);
-    await say(pb, 'IN_TRANSIT');
-    await say(pb, 'RTO_INITIATED', { note: 'Address not found' });
+    eq('packed and booked again: the new tracking number and page', [stages(o), o?.parcels?.[0]?.trackingNumber, o?.parcels?.[0]?.trackingUrl], [['BOOKED'], `AWB-B2-${STAMP}`, 'https://track.example/b2']);
+    await say(pbAgain, 'IN_TRANSIT');
+    await say(pbAgain, 'RTO_INITIATED', { note: 'Address not found' });
     o = await view(b.token);
     eq('going back to the shop: a problem, not "on its way"', [o?.state, stages(o), o?.delivered, o?.paidOnDelivery], ['TROUBLE', ['RETURNING'], false, false]);
     const b2 = await shopOrder();
@@ -214,6 +223,7 @@ const page = (token: string) => shopCall('GET', `/_api/shop/${SLUG}/orders/${tok
     console.error(err);
     check(`the suite reached the end (stopped at: ${String(err?.message ?? err).split('\n')[0]})`, false);
   } finally {
+    if (!hsnBefore) await prisma.product.update({ where: { id: variant.productId }, data: { hsnCode: hsnBefore } }).catch(x => console.log('left the HSN code', x.message));
     await prisma.stockLocation.update({ where: { id: ids.locationId }, data: { address: store.address, phone: store.phone } }).catch(x => console.log('left the store address', x.message));
     if (!hadLogistics) await prisma.moduleSubscription.deleteMany({ where: { clientId: C, module: 'logistics' } }).catch(() => null);
     if (consoleLogistics && !consoleLogistics.on) await prisma.clientModule.update({ where: { clientId_module: { clientId: C, module: 'logistics' } }, data: { on: false } }).catch(x => console.log('left the Console switch on', x.message));

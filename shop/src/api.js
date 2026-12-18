@@ -336,6 +336,8 @@ ${url}`)}`
 };
 
 /* ── Pay links (20 Nov 2026): what is due on one order, paid online from a link the shop sent ── */
+/** Our tracking page for an order made in the shop's app (18 Dec 2026): shop.scaleezy.com/t/<token>. */
+export const trackView = (token, opts) => get(`/shop/_track/${encodeURIComponent(token)}`, opts);
 export const payLinkView = (token, opts) => get(`/shop/_pay/${encodeURIComponent(token)}`, opts);
 export const payLinkCheckout = (token) => get(`/shop/_pay/${encodeURIComponent(token)}/checkout`, { send: {} });
 export const payLinkConfirm = (token) => get(`/shop/_pay/${encodeURIComponent(token)}/confirm`, { send: {} });

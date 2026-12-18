@@ -40,7 +40,7 @@ const eq = (name: string, got: unknown, want: unknown) => check(name, JSON.strin
 
 const API = process.env.VERIFY_API_URL || 'http://localhost:4016/api/v1';
 // The local test keys' folder: TEST_SCRATCHPAD when given (16 Nov 2026), else the old one.
-const SP = process.env.TEST_SCRATCHPAD || 'C:/Users/HP/AppData/Local/Temp/claude/D--villy-inventory/00d435a0-68b0-4933-9758-bcc19e3e6522/scratchpad';
+const SP = process.env.TEST_SCRATCHPAD || 'D:/villy/inventory/backend/dev-keys';
 const KEY = fs.readFileSync(`${SP}/test-logistics-keys/private.pem`);
 // Its own throwaway shop (26 Nov 2026): switching Logistics is a real module change every module is told about, so not
 // on verify-suites-tenant, which the CRM and POS suites share (scripts/lib/throwaway-shop).

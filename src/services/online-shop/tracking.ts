@@ -10,6 +10,8 @@
  * Logistics chooses and may change, and which tells a customer nothing they can act on.
  */
 
+import { partnerNamed } from '../logistics/api';
+
 export type Stage =
   | 'PACKED'            // packed, no courier yet
   | 'BOOKED'            // a courier is booked; it collects soon
@@ -64,8 +66,11 @@ export function customerParcels(dispatches: Viewed[], logistics: Logistics[]): C
     const lp = byDispatch.get(d.id);
     const stage = stageOf(d, lp);
     const number = lp?.awb ?? d.trackingNumber ?? null;
-    // Logistics' own page first (https only, checked when it came in); else the old courier link.
-    const url = lp?.trackingUrl ?? (lp ? null : d.trackingUrl) ?? null;
+    // Logistics' own page first (https only, checked when it came in); else the old courier link. Never a courier
+    // PARTNER's page (Shiprocket, iThink: owner 18 Dec 2026, "our tracking link, not Shiprocket's") -- this page is ours
+    // and already says where the parcel is; the tracking number stays for the customer to quote.
+    const raw = lp?.trackingUrl ?? (lp ? null : d.trackingUrl) ?? null;
+    const url = raw && !partnerNamed(raw) ? raw : null;
     return {
       stage,
       trackingNumber: number,

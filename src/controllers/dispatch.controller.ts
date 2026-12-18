@@ -24,12 +24,24 @@ export const createDispatch = async (req: Request, res: Response) => {
      * is written on the parcel. Checked first, so a wrong courier or a number already used sends nothing out.
      */
     const shipping = await shippingFor(clientId, courier);
-    const dispatch: any = await dispatchService.createDispatch(clientId, salesOrderId, items, shipping);
+    // The customer's page, written with the dispatch itself (services/shipping/track-link). Never stops a dispatch.
+    const { trackLinkFor, sendParcelNotice } = await import('../services/shipping/track-link');
+    const trackLink = typeof salesOrderId === 'string' ? await trackLinkFor(clientId, salesOrderId).catch(() => null) : null;
+    const dispatch: any = await dispatchService.createDispatch(clientId, salesOrderId, items, shipping, trackLink);
     // Collected at the shop: handed over, so delivered now.
     if (courier?.method === 'PICKUP' && dispatch?.id) {
       await prisma.dispatch.update({ where: { id: dispatch.id }, data: { status: 'DELIVERED', deliveredAt: new Date() } });
     }
-    res.status(201).json(dispatch);
+    /*
+     * Our tracking page for the customer, and (owner 18 Dec 2026) the "on its way" WhatsApp with it, from the shop's
+     * own number -- unless the person sending it unticks "Send ... on WhatsApp". After the dispatch is saved: WhatsApp
+     * being down never stops an order going out; the reply says what happened so the screen can say it.
+     */
+    let notified: string | null = null;
+    if (dispatch?.id) {
+      if (shipping && courier?.method !== 'PICKUP' && courier?.notify !== false) notified = await sendParcelNotice(clientId, dispatch.id, 'SENT');
+    }
+    res.status(201).json({ ...dispatch, notified });
   } catch (error: any) {
     return respondWithError(res, error, { status: 400 });
   }
