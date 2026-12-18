@@ -364,6 +364,11 @@ function Frame({ slug, shop, look, p, index, total, colour, onColour, next, onGo
             </div>
           )}
           {/* The shop's offer is taken off in the bag, so it is said only where there is a bag to put this in. */}
+          {/* What they will pay, as the product page says it (18 Dec 2026: the reel page showed ₹12,500 and "10% off in
+              your bag", the product page "Best price ₹11,250" -- one piece, two ways). Only for one price per piece. */}
+          {d.deal && buying && !d.spread && !d.measured && Number(d.deal.saves) > 0 ? (
+            <div className="lk-best">Best price <b>{money(Math.max(0, Number(d.from) - Number(d.deal.saves)), d.currency)}</b></div>
+          ) : null}
           {d.deal && buying ? <div className="lk-deal">{d.deal.name ? <b>{d.deal.name}: </b> : null}{offerWords(d.deal, d.currency)}</div> : null}
           {d.fewLeft != null ? <div className="lk-few">Only {p.soldBy === 'METRE' ? lengthText(d.fewLeft) : d.fewLeft} left</div> : null}
           {colours.length > 0 && (

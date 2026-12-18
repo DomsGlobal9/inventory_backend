@@ -4885,6 +4885,8 @@ a.shot { display: block; }
 .lk-price s { font-size: 14px; color: var(--muted); }
 .lk-off { font-size: 13.5px; font-weight: 700; color: var(--save); }
 .lk-few { margin-top: 2px; font-size: 12.5px; font-weight: 650; color: var(--lk-link); }
+.lk-best { margin-top: 4px; font-size: 14px; color: var(--save); }
+.lk-best b { font-weight: 800; }
 .lk-deal { margin-top: 3px; font-size: 13px; color: var(--save); }
 .lk-deal b { font-weight: 700; }
 .lk-colours { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
