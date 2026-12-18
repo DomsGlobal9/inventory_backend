@@ -687,6 +687,7 @@ model Product {
   @@index([clientId, category])
   @@index([clientId, catalogueChangedAt, id])
   @@map("inventory_products")
+  pieceBacks PieceBack[]
 }
 
 // 2. PRODUCT VARIANT
@@ -4596,6 +4597,53 @@ model OrderTrackLink {
 
   @@index([clientId])
   @@map("order_track_links")
+}
+
+/// Back in stock (18 Dec 2026, services/piece-backs): one row per person per return of a piece they hearted or asked
+/// to be told about. CRM reads it from the feed (piece_backs_capture, CRM only) for its To do today line.
+model PieceBack {
+  id          String    @id @default(uuid())
+  clientId    String    @map("client_id")
+  phone       String
+  customerId  String?   @map("customer_id")
+  productId   String    @map("product_id")
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productCode String    @map("product_code")
+  /// null: a heart on the whole product (no colour chosen).
+  colour      String?
+  /// Only when they asked about one size of a product that comes in several.
+  size        String?
+  title       String
+  pricePaise  Int?      @map("price_paise")
+  photoUrl    String?   @map("photo_url")
+  storeName   String?   @map("store_name")
+  leftQty     Int       @default(0) @map("left_qty")
+  /// saved_shop | saved_online | asked -- the earliest of them.
+  wantedHow   String    @map("wanted_how")
+  wantedAt    DateTime  @map("wanted_at")
+  interestId  String?   @map("interest_id")
+  tryOns      Int       @default(0) @map("try_ons")
+  backAt      DateTime  @map("back_at")
+  closedAt    DateTime? @map("closed_at")
+  /// sold_out | bought
+  closedWhy   String?   @map("closed_why")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([clientId, phone])
+  @@map("piece_backs")
+}
+
+/// Each watched piece's free stock at the last look (services/piece-backs). colour '*' = the whole product.
+model PieceStockSeen {
+  clientId  String   @map("client_id")
+  productId String   @map("product_id")
+  colour    String
+  free      Int
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@id([clientId, productId, colour])
+  @@map("piece_stock_seen")
 }
 
 model OnlineShopOrder {

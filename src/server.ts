@@ -28,6 +28,7 @@ import { ModuleOutboxDispatcher } from './services/module-outbox';
 import { CrmLinkWorker } from './services/crm-identity';
 import { SnapshotScheduler } from './jobs/snapshot.scheduler';
 import { SupplierCreditScheduler } from './jobs/supplier-credit.scheduler';
+import { PieceBacksScheduler } from './jobs/piece-backs.scheduler';
 import { HousekeepingScheduler } from './jobs/housekeeping.scheduler';
 import { LogisticsStoresScheduler } from './jobs/logistics-stores.scheduler';
 import { WhatsAppDayBookScheduler } from './jobs/whatsapp-daybook.scheduler';
@@ -318,6 +319,8 @@ app.listen(PORT, () => {
     LogisticsStoresScheduler.start();
     // Suppliers on credit: deliveries past their due date become due, their pieces held (services/supplier-credit).
     SupplierCreditScheduler.start();
+    // Back in stock: pieces people hearted or asked about, back from 0, for CRM's To do today (services/piece-backs).
+    PieceBacksScheduler.start();
     WhatsAppDayBookScheduler.start();
     CampaignsScheduler.start();
     OfferMirrorWorker.start();
