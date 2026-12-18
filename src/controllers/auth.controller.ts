@@ -9,6 +9,9 @@ import { WILDCARD_PERMISSION, expandPermissions, holdsEverything } from '../conf
 import { respondWithError } from '../utils/respondWithError';
 import { forgetIdentity } from '../lib/identityCache';
 import { recordAccountEvent } from '../services/security-log';
+
+/** What a refused sign-in says (one sentence for every reason: it must not tell a stranger which part was wrong). */
+const SIGN_IN_REFUSED = 'The email or password is not right, or this login is switched off. Check both, or ask your shop owner.';
 import { identityFromToken, UserWithRoles } from '../middleware/auth.middleware';
 
 const userWithRolesInclude = {
@@ -112,7 +115,9 @@ export const login = async (req: Request, res: Response) => {
     if (!user || user.status !== 'ACTIVE') {
       recordFailure(throttleKey);
       noteRefusedSignIn(email, clientId, user, req.ip);
-      return res.status(401).json({ success: false, message: 'Invalid credentials or inactive user' });
+      // One sentence for both (18 Dec 2026: it said "Invalid credentials or inactive user"): plain words, and never which
+      // part was wrong or whether the login exists. Help's sign-in page answers it under this same title.
+      return res.status(401).json({ success: false, message: SIGN_IN_REFUSED });
     }
 
     const isValidPassword = await AuthService.passwordMatches(password, user.password);
@@ -120,7 +125,7 @@ export const login = async (req: Request, res: Response) => {
     if (!isValidPassword) {
       recordFailure(throttleKey);
       recordAccountEvent({ clientId: user.clientId, accountUserId: user.id, action: 'SIGN_IN_FAILED', ipAddress: req.ip });
-      return res.status(401).json({ success: false, message: 'Invalid credentials' });
+      return res.status(401).json({ success: false, message: SIGN_IN_REFUSED });
     }
     clearFailures(throttleKey);
     recordAccountEvent({ clientId: user.clientId, accountUserId: user.id, actorUserId: user.id, action: 'SIGNED_IN', ipAddress: req.ip });
