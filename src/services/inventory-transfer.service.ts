@@ -19,13 +19,21 @@ export class InventoryTransferService {
     createdBy?: string
   ) {
     if (originLocationId === destinationLocationId) {
-      throw new Error("Origin and destination locations must be different");
+      throw new Error('Choose two different places: stock cannot move to where it already is.');
     }
+    // Names, not ids, in the history a person reads (18 Dec 2026: it said "Transfer IN from a6d6e794-..."), and both
+    // places checked to be this shop's.
+    const places = await prisma.stockLocation.findMany({ where: { clientId, id: { in: [originLocationId, destinationLocationId] } }, select: { id: true, name: true } });
+    const nameOf = (id: string) => places.find(p => p.id === id)?.name;
+    if (!nameOf(originLocationId) || !nameOf(destinationLocationId)) {
+      throw Object.assign(new Error('That store or godown was not found. Refresh and choose again.'), { statusCode: 404 });
+    }
+    const from = nameOf(originLocationId)!, to = nameOf(destinationLocationId)!;
 
     return runTransaction(async (tx) => {
       for (const item of items) {
-        if (item.quantity <= 0) {
-          throw new Error(`Transfer quantity for variant ${item.variantId} must be greater than 0`);
+        if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+          throw new Error('Move at least one piece of each item.');
         }
 
         // Deduct from origin
@@ -36,7 +44,7 @@ export class InventoryTransferService {
           movementType: 'OUT',
           reason: 'TRANSFER' as InventoryReason,
           quantityDelta: -item.quantity,
-          notes: notes ? `Transfer OUT to ${destinationLocationId}: ${notes}` : `Transfer OUT to ${destinationLocationId}`,
+          notes: notes ? `Moved to ${to}: ${notes}` : `Moved to ${to}`,
           referenceType: 'TRANSFER',
           createdBy,
           spots: item.spots,
@@ -51,7 +59,7 @@ export class InventoryTransferService {
           movementType: 'IN',
           reason: 'TRANSFER' as InventoryReason,
           quantityDelta: item.quantity,
-          notes: notes ? `Transfer IN from ${originLocationId}: ${notes}` : `Transfer IN from ${originLocationId}`,
+          notes: notes ? `Moved from ${from}: ${notes}` : `Moved from ${from}`,
           referenceType: 'TRANSFER',
           createdBy,
           tx
