@@ -156,13 +156,22 @@ async function targetFor(clientId: string, kind: SendKind, id: string): Promise<
   if (kind === 'BILL') {
     const order = await prisma.salesOrder.findFirst({ where: { id, clientId }, include: { customer: true } });
     if (!order) throw fail(404, 'That sale was not found.');
-    if (order.sourceSystem !== COUNTER_SOURCE) throw fail(409, 'Bills are only for sales made at the counter with New sale.');
+    const atCounter = order.sourceSystem === COUNTER_SOURCE;
+    // An online or app-made order's invoice too (owner, 18 Dec 2026). Not the POS till's (it prints its own), not
+    // Shopify's (Shopify sends its own), never a draft or a cancelled order.
+    if (!atCounter && (['SCALEEZY_POS', 'SHOPIFY'].includes(String(order.sourceSystem)) || ['DRAFT', 'CANCELLED'].includes(String(order.status)))) {
+      throw fail(409, `${order.orderNumber} has no invoice to send from here.`);
+    }
+    // An online order may carry a number its customer record does not (an unproved number stays on the order).
+    const name = order.customer?.name || order.customerName || null;
     return {
-      to: whatsappDigits(order.customer.phone, order.customer.name || 'This customer'),
-      recipientName: order.customer.name || 'the customer',
+      to: whatsappDigits(order.customer?.phone || order.customerPhone, name || 'This customer'),
+      recipientName: name || 'the customer',
       reference: order.orderNumber,
-      text: `Thank you for shopping at ${shop}${order.customer.name ? `, ${order.customer.name}` : ''}.\n\nYour bill *${order.orderNumber}* is attached.`,
-      fileName: `Bill-${order.orderNumber}`
+      text: atCounter
+        ? `Thank you for shopping at ${shop}${name ? `, ${name}` : ''}.\n\nYour bill *${order.orderNumber}* is attached.`
+        : `Hello${name ? ` ${name.split(' ')[0]}` : ''},\n\nThe invoice for your order *${order.orderNumber}* is attached.\n\n${shop}`,
+      fileName: `${atCounter ? 'Bill' : 'Invoice'}-${order.orderNumber}`
     };
   }
 

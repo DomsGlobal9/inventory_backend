@@ -220,6 +220,8 @@ export class CounterSaleService {
           createdAt: true, subtotal: true, discountAmount: true, taxAmount: true, shippingAmount: true, total: true, roundOff: true,
           writtenOff: true, writtenOffReason: true, writtenOffBy: true, writtenOffAt: true,
           customerName: true, customerPhone: true, buyerName: true, buyerGstin: true, buyerAddress: true,
+          // An online order's invoice (18 Dec 2026): which document it is, where it went, and the place of supply.
+          documentKind: true, shippingAddress: true, placeOfSupplyStateCode: true, interState: true,
           customer: { select: { id: true, name: true, customerCode: true, phone: true } },
           location: { select: { id: true, name: true, address: true, phone: true } },
           createdBy: { select: { id: true, name: true } }
@@ -262,6 +264,11 @@ export class CounterSaleService {
       channel: order.channel,
       handover: order.handover,
       atCounter: order.sourceSystem === COUNTER_SOURCE,
+      // TAX_INVOICE (registered), BILL_OF_SUPPLY (composition) or RECEIPT -- frozen when the order was made.
+      documentKind: order.documentKind ?? null,
+      shipTo: order.shippingAddress ?? null,
+      placeOfSupply: order.placeOfSupplyStateCode ?? null,
+      interState: !!order.interState,
       createdAt: order.createdAt,
       soldBy: order.createdBy?.name ?? null,
       store: order.location,
