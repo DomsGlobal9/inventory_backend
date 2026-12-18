@@ -138,6 +138,8 @@ export function planShelfLegs(input: PlanInput): { legs: PlannedLeg[]; issues: P
   const inWalk = (list: ShelfState[]) => list.sort(compareWalk);
 
   if (reason === 'SALE') {
+    // SALE is every piece that leaves as sold: the till, an online order, a phone order. The words say "sold", never
+    // "at the till" (18 Dec 2026: an online order's Problem said it was sold at the till).
     // Decision 1: a till sale comes off shop-floor shelves in walking order, then Not shelved.
     // During a first fill (D1) that is turned around: Not shelved is used first, and a shelf is only
     // touched once Not shelved has run out.
@@ -163,7 +165,7 @@ export function planShelfLegs(input: PlanInput): { legs: PlannedLeg[]; issues: P
       if (!hasFloorShelves) continue;
       issues.push({
         kind: 'SOLD_FROM_BACK_ROOM', spotId: shelf.spotId, address: shelf.address, quantity: n,
-        message: `${pieces(n)} of ${itemName} sold at the till came from ${shelf.address}, which is not on the shop floor. ` +
+        message: `${pieces(n)} of ${itemName} ${n === 1 ? 'was' : 'were'} sold from ${shelf.address}, which is not on the shop floor. ` +
           'Nothing was moved to the floor first, so check that shelf.'
       });
     }
@@ -176,7 +178,7 @@ export function planShelfLegs(input: PlanInput): { legs: PlannedLeg[]; issues: P
       excess -= n;
       issues.push({
         kind: 'AUTO_TAKEN_FROM_SHELF', spotId: shelf.spotId, address: shelf.address, quantity: n,
-        message: `${pieces(n)} of ${itemName} sold at the till while the shelves were being filled. Nothing was left ` +
+        message: `${pieces(n)} of ${itemName} ${n === 1 ? 'was' : 'were'} sold while the shelves were being filled. Nothing was left ` +
           `off the shelves, so ${n === 1 ? 'it was' : 'they were'} taken off ${shelf.address}. Check that shelf.`
       });
     }
