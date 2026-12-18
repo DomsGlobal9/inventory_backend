@@ -549,6 +549,9 @@ a.announce:hover { text-decoration: none; }
 .baglines .cash .off { display: block; font-size: 11.5px; margin-top: 2px; }
 .baglines.flat li { grid-template-columns: 64px minmax(0, 1fr) auto; }
 .baglines.flat .shot { width: 64px; }
+/* The customer's own order page: the photo as big as in the bag (owner, 18 Dec 2026: at 64 px the saree looked lost). */
+.obill .baglines.flat li { grid-template-columns: 84px minmax(0, 1fr) auto; }
+.obill .baglines.flat .shot { width: 84px; }
 
 .drop {
   border: 0; background: none; color: var(--muted); cursor: pointer;
