@@ -387,7 +387,7 @@ export const doorCheckins = {
  * must end the same way -- otherwise the QR would open a chat nobody reads.
  */
 export function doorNumber(linked: { status: string; digits: string | null } | null, businessPhone: string | null | undefined): { digits: string } | { fix: string; reason: string } {
-  if (linked?.status !== 'CONNECTED') return { fix: 'WHATSAPP', reason: "Link the shop's WhatsApp number in Settings first. The QR opens a chat with that number." };
+  if (linked?.status !== 'CONNECTED') return { fix: 'WHATSAPP', reason: "Link the shop's WhatsApp number in Inventory's Settings first. The QR opens a chat with that number." };
   const own = normalisePhone(businessPhone);
   const digits = own.ok ? own.value.replace(/\D/g, '') : null;
   const last4 = (linked.digits ?? '').replace(/\D/g, '').slice(-4);

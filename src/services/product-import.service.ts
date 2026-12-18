@@ -88,6 +88,8 @@ export interface ImportPlan {
   };
   errors: ImportIssue[];
   warnings: ImportIssue[];
+  /** Where the new stock goes, by name (18 Dec 2026): the screen says it before anything is saved. */
+  stockTo?: string[];
   /** Binds an apply to the exact rows that were previewed. */
   fingerprint: string;
   canApply: boolean;
@@ -136,9 +138,36 @@ class ProductImportService {
   /**
    * What this file would do. Reads only.
    */
-  async plan(clientId: string, rows: ImportRow[], heldPermissions: string[]): Promise<ImportPlan> {
+  /**
+   * Where a row's opening stock goes (18 Dec 2026). It went to the first active place by CODE, so a shop with a godown
+   * ("GODOWN" sorts before "MAIN-STORE") had every added product's stock land there while the screen said Main Store.
+   * Now: the store or godown the row names (its "location" column, by code or name); else the one the person is working
+   * in; else the shop's first store (the oldest; a godown only when there is no store).
+   */
+  private async stockPlaces(clientId: string) {
+    return prisma.stockLocation.findMany({ where: { clientId, active: true }, orderBy: [{ createdAt: 'asc' }], select: { id: true, code: true, name: true, type: true } });
+  }
+  private placeFor(row: ImportRow, places: { id: string; code: string; name: string; type: unknown }[], chosenId?: string | null) {
+    const named = String(row.locationCode ?? '').trim().toLowerCase();
+    if (named) return places.find(p => p.code.toLowerCase() === named || p.name.trim().toLowerCase() === named) ?? null;
+    return places.find(p => p.id === chosenId) ?? places.find(p => String(p.type) === 'STORE') ?? places[0] ?? null;
+  }
+
+  async plan(clientId: string, rows: ImportRow[], heldPermissions: string[], chosenLocationId?: string | null): Promise<ImportPlan> {
     const errors: ImportIssue[] = [];
     const warnings: ImportIssue[] = [];
+    const places = await this.stockPlaces(clientId);
+    if (chosenLocationId && !places.some(p => p.id === chosenLocationId)) {
+      errors.push({ rowNumber: 0, message: 'The store chosen at the top is not one of this shop\'s open stores. Choose the store again.' });
+    }
+    const stockTo = new Set<string>();
+    rows.forEach((row, i) => {
+      const qty = this.num(row.quantity);
+      if (row.productCode || qty === undefined || qty <= 0) return;
+      const place = this.placeFor(row, places, chosenLocationId);
+      if (!place) errors.push({ rowNumber: (row as any).rowNumber ?? i + 2, message: row.locationCode?.trim() ? `"${row.locationCode.trim()}" is not one of your stores or godowns. Use its name or code, or leave it empty.` : 'This shop has no stock location, so its stock has nowhere to go.' });
+      else stockTo.add(place.name);
+    });
 
     if (rows.length === 0) {
       return {
@@ -556,6 +585,7 @@ class ProductImportService {
       },
       errors,
       warnings,
+      stockTo: [...stockTo],
       fingerprint: this.fingerprintOf(rows),
       canApply: errors.length === 0
     };
@@ -572,9 +602,10 @@ class ProductImportService {
     rows: ImportRow[],
     heldPermissions: string[],
     userId: string | undefined,
-    fingerprint: string
+    fingerprint: string,
+    chosenLocationId?: string | null
   ) {
-    const plan = await this.plan(clientId, rows, heldPermissions);
+    const plan = await this.plan(clientId, rows, heldPermissions, chosenLocationId);
 
     if (plan.fingerprint !== fingerprint) {
       throw { statusCode: 409, message: 'This file has changed since it was previewed. Upload it again to see what it would do.' };
@@ -584,12 +615,8 @@ class ProductImportService {
     }
 
     const importId = `IMP-${Date.now().toString(36).toUpperCase()}`;
-    const location = await prisma.stockLocation.findFirst({
-      where: { clientId, active: true },
-      orderBy: [{ code: 'asc' }],
-      select: { id: true, code: true }
-    });
-    if (!location) throw { statusCode: 400, message: 'This shop has no stock location, so imported stock has nowhere to go.' };
+    const places = await this.stockPlaces(clientId);
+    if (!places.length) throw { statusCode: 400, message: 'This shop has no stock location, so imported stock has nowhere to go.' };
 
     const swatches = await this.swatchesFor(clientId);
     const shopLevel = await lowStockAtOf(clientId);
@@ -751,7 +778,7 @@ class ProductImportService {
           const qty = this.num(row.quantity);
           if (!existing && qty !== undefined && qty > 0) {
             await inventoryMutationService.applyMovement({
-              clientId, variantId, locationId: location.id,
+              clientId, variantId, locationId: this.placeFor(row, places, chosenLocationId)!.id,
               movementType: 'IN', reason: 'INITIAL_STOCK',
               quantityDelta: qty,
               unitCost: this.num(row.costPrice),

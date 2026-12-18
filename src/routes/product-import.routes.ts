@@ -39,7 +39,7 @@ const handle = (fn: (req: Request) => Promise<unknown>) =>
  */
 router.post('/validate', requirePermission('product:view'), handle(req => {
   const { clientId, held } = ctx(req);
-  return productImportService.plan(clientId, rowsOf(req), held);
+  return productImportService.plan(clientId, rowsOf(req), held, typeof req.body?.locationId === 'string' ? req.body.locationId : null);
 }));
 
 router.post('/apply', requirePermission('product:view'), handle(req => {
@@ -50,7 +50,7 @@ router.post('/apply', requirePermission('product:view'), handle(req => {
     // is the one thing the preview exists to prevent.
     throw { statusCode: 400, message: 'Preview the file before importing it.' };
   }
-  return productImportService.apply(clientId, rowsOf(req), held, userId, fingerprint);
+  return productImportService.apply(clientId, rowsOf(req), held, userId, fingerprint, typeof req.body?.locationId === 'string' ? req.body.locationId : null);
 }));
 
 /** The shop's products in the import's own layout, to edit and import back (2 Dec 2026). */
