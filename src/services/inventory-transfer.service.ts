@@ -97,6 +97,18 @@ export class TransferListService {
         variant: { select: { id: true, sku: true, colorName: true, size: true, product: { select: { id: true, title: true } } } }
       }
     });
+    // Where each item went: from its note ("Moved to Main Store"), else -- older moves wrote an id there -- from the IN
+    // line of the same item written in the same second.
+    const since = rows.length ? rows[rows.length - 1].createdAt : new Date();
+    const ins = await prisma.inventoryTransaction.findMany({
+      where: { clientId, referenceType: 'TRANSFER', quantity: { gt: 0 }, createdAt: { gte: new Date(since.getTime() - 5000) } },
+      select: { variantId: true, createdAt: true, location: { select: { name: true } } }
+    });
+    const inAt = new Map(ins.map(i => [`${i.variantId}|${Math.floor(i.createdAt.getTime() / 1000)}`, i.location?.name ?? null]));
+    const inOf = (variantId: string | undefined, at: Date) => {
+      const t = Math.floor(at.getTime() / 1000);
+      return inAt.get(`${variantId}|${t}`) ?? inAt.get(`${variantId}|${t + 1}`) ?? inAt.get(`${variantId}|${t - 1}`) ?? null;
+    };
     const userIds = [...new Set(rows.map(r => r.createdBy).filter((x): x is string => !!x && x !== 'SYSTEM'))];
     const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
     const who = new Map(users.map(u => [u.id, u.name]));
@@ -106,7 +118,7 @@ export class TransferListService {
       const [, to = null, note = null] = /^Moved to ([^:]+)(?::\s*(.*))?$/s.exec(r.notes ?? '') ?? [];
       let m = moves.get(key);
       if (!m) {
-        m = { id: key, at: r.createdAt, from: r.location?.name ?? null, to, note, by: r.createdBy === 'SYSTEM' ? null : who.get(r.createdBy ?? '') ?? null, pieces: 0, items: [] };
+        m = { id: key, at: r.createdAt, from: r.location?.name ?? null, to: to ?? inOf(r.variant?.id, r.createdAt), note, by: r.createdBy === 'SYSTEM' ? null : who.get(r.createdBy ?? '') ?? null, pieces: 0, items: [] };
         moves.set(key, m);
       }
       m.pieces += -r.quantity;
