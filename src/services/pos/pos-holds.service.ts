@@ -20,7 +20,7 @@ import { getSettings, mostUsable, pointsForPayment, valueOf, rupeesOf } from '..
 import { post as postPoints } from '../loyalty/loyalty.service';
 import { spendOnSale as spendCredit, payOutIn } from '../store-credit/store-credit.service';
 import { groupNamesOf } from '../customer-groups';
-import { lockForHold, spendOnSale as spendVoucher } from '../gift-vouchers';
+import { lockForHold, heldOn, spendOnSale as spendVoucher } from '../gift-vouchers';
 
 type Tx = Prisma.TransactionClient;
 export const HOLD_TTL_MS = 10 * 60 * 1000;
@@ -117,7 +117,15 @@ export async function reserve(clientId: string, connectionId: string, body: any)
   if (!Number.isInteger(billPaise) || billPaise <= 0) throw badRequest('Say the bill in whole paise, in billPaise.');
 
   const same = await prisma.posHold.findUnique({ where: { clientId_idempotencyKey: { clientId, idempotencyKey: key } } });
-  if (same) return shape(same);
+  if (same) {
+    // A replayed voucher hold answers its balance too (20 Dec 2026, POS #25): what the voucher has left once every live
+    // hold on it, this one included, is taken.
+    if (same.kind === 'VOUCHER' && same.giftVoucherId) {
+      const v = await prisma.giftVoucher.findUnique({ where: { id: same.giftVoucherId }, select: { balancePaise: true } });
+      return { ...shape(same), balanceAfterPaise: Math.max(0, (v?.balancePaise ?? 0) - await heldOn(prisma, clientId, same.giftVoucherId)) };
+    }
+    return shape(same);
+  }
 
   if (kind === 'VOUCHER') {
     // A voucher is spent by whoever holds the code -- a walk-in too -- so the lock is the voucher's row.
@@ -129,7 +137,8 @@ export async function reserve(clientId: string, connectionId: string, body: any)
       const made = await tx.posHold.create({
         data: { clientId, connectionId, customerId: null, giftVoucherId: voucher.id, kind, amount, valuePaise: amount, billPaise, idempotencyKey: key, status: 'RESERVED', expiresAt: new Date(now.getTime() + HOLD_TTL_MS) }
       });
-      return shape(made);
+      // What the voucher has left after this hold (20 Dec 2026, POS #25: the till prints it on the bill).
+      return { ...shape(made), balanceAfterPaise: available - amount };
     });
   }
 
