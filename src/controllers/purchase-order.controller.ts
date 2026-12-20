@@ -53,6 +53,19 @@ export const createPO = async (req: Request, res: Response, next: NextFunction) 
   }
 };
 
+/** A draft's lines, replaced (20 Dec 2026). Body: { items: [{ variantId, orderedQty, unitPrice }] }. */
+export const setDraftLines = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const clientId = getClientId(req, res);
+    if (!clientId) return;
+    const items = Array.isArray(req.body?.items) ? req.body.items.map((i: any) => ({ variantId: String(i?.variantId ?? ''), orderedQty: Number(i?.orderedQty), unitPrice: Number(i?.unitPrice) })) : [];
+    const po = await purchaseOrderService.setDraftLines(clientId, req.params.id as string, items);
+    res.json({ success: true, data: po });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const setDeliverTo = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const clientId = getClientId(req, res);

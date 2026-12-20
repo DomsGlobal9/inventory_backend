@@ -4,6 +4,9 @@ export const stockCountCreateSchema = z.object({
   name: z.string().trim().min(1, "Give the count a name"),
   locationId: z.string().min(1, "Location ID is required"),
   categoryId: z.string().optional().nullable(),
+  // A smaller count (20 Dec 2026): chosen products only, or only what this store holds.
+  productIds: z.array(z.string().min(1)).max(500).optional(),
+  onlyHeld: z.boolean().optional(),
   createdBy: z.string().optional().nullable()
 });
 

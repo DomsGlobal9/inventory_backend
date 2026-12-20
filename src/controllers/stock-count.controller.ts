@@ -36,11 +36,11 @@ export class StockCountController {
         return res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Validation error', errors: parsed.error.issues });
       }
 
-      const { name, locationId, categoryId } = parsed.data;
+      const { name, locationId, categoryId, productIds, onlyHeld } = parsed.data;
       // From the login. Taken from the request, anyone could write anyone's name on an audit.
       const createdBy = (req as any).user?.name || (req as any).user?.email || (req as any).user?.id;
 
-      const count = await stockCountService.createCount(clientId, name, locationId, categoryId as string, createdBy as string);
+      const count = await stockCountService.createCount(clientId, name, locationId, categoryId as string, createdBy as string, { productIds, onlyHeld });
       res.status(201).json({ success: true, data: count });
     } catch (error) {
       next(error);

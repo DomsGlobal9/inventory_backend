@@ -19,7 +19,13 @@
  * this only supplies the default so that nothing is ever nameless.
  */
 
-/** The CSS named colours, written the way a person would say them. */
+/**
+ * The CSS named colours, written the way a person would say them -- and, where an Indian clothing shop has its own word
+ * for the same colour, that word (20 Dec 2026, owner's sphl test: "Gainsboro, Thistle, Lemon Chiffon" are computer
+ * words). Dark Goldenrod is Mustard, Medium Violet Red Rani Pink, Dark Cyan Peacock Blue, Olive Mehendi Green, Lemon
+ * Chiffon Cream, Thistle Lilac, Firebrick Brick Red, Gainsboro Light Grey, White Smoke Off White; Bottle Green added.
+ * Only names a shade gets by default: a shade or product colour already saved keeps the name it has.
+ */
 const CSS_COLOR_NAMES: Record<string, string> = {
   '#f0f8ff': 'Alice Blue',
   '#faebd7': 'Antique White',
@@ -42,8 +48,8 @@ const CSS_COLOR_NAMES: Record<string, string> = {
   '#fff8dc': 'Cornsilk',
   '#dc143c': 'Crimson',
   '#00008b': 'Dark Blue',
-  '#008b8b': 'Dark Cyan',
-  '#b8860b': 'Dark Goldenrod',
+  '#008b8b': 'Peacock Blue',
+  '#b8860b': 'Mustard',
   '#a9a9a9': 'Dark Grey',
   '#006400': 'Dark Green',
   '#bdb76b': 'Dark Khaki',
@@ -62,11 +68,11 @@ const CSS_COLOR_NAMES: Record<string, string> = {
   '#00bfff': 'Deep Sky Blue',
   '#696969': 'Dim Grey',
   '#1e90ff': 'Dodger Blue',
-  '#b22222': 'Firebrick',
+  '#b22222': 'Brick Red',
   '#fffaf0': 'Floral White',
   '#228b22': 'Forest Green',
   '#ff00ff': 'Fuchsia',
-  '#dcdcdc': 'Gainsboro',
+  '#dcdcdc': 'Light Grey',
   '#f8f8ff': 'Ghost White',
   '#ffd700': 'Gold',
   '#daa520': 'Goldenrod',
@@ -82,7 +88,7 @@ const CSS_COLOR_NAMES: Record<string, string> = {
   '#e6e6fa': 'Lavender',
   '#fff0f5': 'Lavender Blush',
   '#7cfc00': 'Lawn Green',
-  '#fffacd': 'Lemon Chiffon',
+  '#fffacd': 'Cream',
   '#add8e6': 'Light Blue',
   '#f08080': 'Light Coral',
   '#e0ffff': 'Light Cyan',
@@ -108,7 +114,7 @@ const CSS_COLOR_NAMES: Record<string, string> = {
   '#7b68ee': 'Medium Slate Blue',
   '#00fa9a': 'Medium Spring Green',
   '#48d1cc': 'Medium Turquoise',
-  '#c71585': 'Medium Violet Red',
+  '#c71585': 'Rani Pink',
   '#191970': 'Midnight Blue',
   '#f5fffa': 'Mint Cream',
   '#ffe4e1': 'Misty Rose',
@@ -116,7 +122,7 @@ const CSS_COLOR_NAMES: Record<string, string> = {
   '#ffdead': 'Navajo White',
   '#000080': 'Navy',
   '#fdf5e6': 'Old Lace',
-  '#808000': 'Olive',
+  '#808000': 'Mehendi Green',
   '#6b8e23': 'Olive Drab',
   '#ffa500': 'Orange',
   '#ff4500': 'Orange Red',
@@ -151,15 +157,16 @@ const CSS_COLOR_NAMES: Record<string, string> = {
   '#4682b4': 'Steel Blue',
   '#d2b48c': 'Tan',
   '#008080': 'Teal',
-  '#d8bfd8': 'Thistle',
+  '#d8bfd8': 'Lilac',
   '#ff6347': 'Tomato',
   '#40e0d0': 'Turquoise',
   '#ee82ee': 'Violet',
   '#f5deb3': 'Wheat',
   '#ffffff': 'White',
-  '#f5f5f5': 'White Smoke',
+  '#f5f5f5': 'Off White',
   '#ffff00': 'Yellow',
-  '#9acd32': 'Yellow Green'
+  '#9acd32': 'Yellow Green',
+  '#006a4e': 'Bottle Green'
 };
 
 /** #abc and #AABBCC both become #aabbcc. Returns null for anything that is not a hex colour. */

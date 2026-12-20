@@ -57,7 +57,7 @@ export class StockCountService {
     return { ...count, items };
   }
 
-  async createCount(clientId: string, name: string, locationId: string, categoryId?: string, createdBy?: string) {
+  async createCount(clientId: string, name: string, locationId: string, categoryId?: string, createdBy?: string, scope: { productIds?: string[]; onlyHeld?: boolean } = {}) {
     // The store is this shop's and still open. An id from another shop created an audit that could
     // only fail when it was completed, after somebody had counted a whole store for it.
     const store = await prisma.stockLocation.findFirst({ where: { id: locationId, clientId }, select: { active: true, name: true } });
@@ -72,8 +72,11 @@ export class StockCountService {
         product: {
           trashedAt: null,
           status: { notIn: ['ARCHIVED', 'TRASHED'] },
-          ...(categoryId ? { category: categoryId as any } : {})
-        }
+          ...(categoryId ? { category: categoryId as any } : {}),
+          ...(scope.productIds?.length ? { id: { in: scope.productIds } } : {})
+        },
+        // Only what this store holds: a small shop counting one shelf need not open all its items (owner's sphl test).
+        ...(scope.onlyHeld ? { stocks: { some: { locationId, quantity: { gt: 0 } } } } : {})
       },
       include: {
         stocks: {
@@ -84,7 +87,7 @@ export class StockCountService {
     });
 
     if (variants.length === 0) {
-      throw badRequest('There is nothing to count yet: this shop has no products on sale. Add products first.');
+      throw badRequest(scope.productIds?.length || scope.onlyHeld ? `None of those have stock at ${store.name} to count. Choose others, or count everything.` : 'There is nothing to count yet: this shop has no products on sale. Add products first.');
     }
 
     const count = await prisma.stockCount.create({

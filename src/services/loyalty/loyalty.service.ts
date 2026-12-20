@@ -622,9 +622,11 @@ export async function customerPoints(clientId: string, customerId: string) {
   });
   const orderIds = [...new Set(entries.map(e => e.salesOrderId).filter(Boolean) as string[])];
   const orders = orderIds.length
-    ? await prisma.salesOrder.findMany({ where: { id: { in: orderIds }, clientId }, select: { id: true, orderNumber: true } })
+    ? await prisma.salesOrder.findMany({ where: { id: { in: orderIds }, clientId }, select: { id: true, orderNumber: true, externalOrderId: true, sourceSystem: true } })
     : [];
-  const numberOf = new Map(orders.map(o => [o.id, o.orderNumber]));
+  // The number the customer holds (20 Dec 2026, owner's sphl test): a till bill is INV/2026-27/0021 on their paper, not
+  // our inside SO-000099. Other orders keep their order number.
+  const numberOf = new Map(orders.map(o => [o.id, o.sourceSystem === 'SCALEEZY_POS' && o.externalOrderId ? o.externalOrderId : o.orderNumber]));
   const lapses = customer.loyaltyPoints > 0 ? lapseDate(customer.loyaltyActiveAt, s.expiryMonths) : null;
   return {
     enabled: s.enabled,

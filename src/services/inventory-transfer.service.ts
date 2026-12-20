@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { prisma } from '../lib/prisma';
 import { runTransaction } from '../lib/txRetry';
 import { inventoryMutationService } from './inventory-mutation.service';
@@ -30,6 +31,8 @@ export class InventoryTransferService {
     }
     const from = nameOf(originLocationId)!, to = nameOf(destinationLocationId)!;
 
+    // One id on every line of this move, so the Transfers list shows it as one move (20 Dec 2026).
+    const moveId = randomUUID();
     return runTransaction(async (tx) => {
       for (const item of items) {
         if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
@@ -46,6 +49,7 @@ export class InventoryTransferService {
           quantityDelta: -item.quantity,
           notes: notes ? `Moved to ${to}: ${notes}` : `Moved to ${to}`,
           referenceType: 'TRANSFER',
+          referenceId: moveId,
           createdBy,
           spots: item.spots,
           tx
@@ -61,6 +65,7 @@ export class InventoryTransferService {
           quantityDelta: item.quantity,
           notes: notes ? `Moved from ${from}: ${notes}` : `Moved from ${from}`,
           referenceType: 'TRANSFER',
+          referenceId: moveId,
           createdBy,
           tx
         });
@@ -74,5 +79,43 @@ export class InventoryTransferService {
     });
   }
 }
+
+export class TransferListService {
+  /**
+   * Past moves between stores (20 Dec 2026, owner's sphl test: /inventory/transfers only opened the Move stock window,
+   * and moves could be found only line by line in the ledger). Built from the ledger's own TRANSFER lines: the OUT line
+   * of each item. Lines of one move share a referenceId; older moves (before it) are grouped by second, person and store.
+   */
+  async list(clientId: string, take = 300) {
+    const rows = await prisma.inventoryTransaction.findMany({
+      where: { clientId, referenceType: 'TRANSFER', quantity: { lt: 0 } },
+      orderBy: { createdAt: 'desc' },
+      take,
+      select: {
+        referenceId: true, createdAt: true, createdBy: true, quantity: true, notes: true, locationId: true,
+        location: { select: { name: true } },
+        variant: { select: { id: true, sku: true, colorName: true, size: true, product: { select: { id: true, title: true } } } }
+      }
+    });
+    const userIds = [...new Set(rows.map(r => r.createdBy).filter((x): x is string => !!x && x !== 'SYSTEM'))];
+    const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
+    const who = new Map(users.map(u => [u.id, u.name]));
+    const moves = new Map<string, any>();
+    for (const r of rows) {
+      const key = r.referenceId ?? `${r.createdAt.toISOString().slice(0, 19)}|${r.createdBy}|${r.locationId}`;
+      const [, to = null, note = null] = /^Moved to ([^:]+)(?::\s*(.*))?$/s.exec(r.notes ?? '') ?? [];
+      let m = moves.get(key);
+      if (!m) {
+        m = { id: key, at: r.createdAt, from: r.location?.name ?? null, to, note, by: r.createdBy === 'SYSTEM' ? null : who.get(r.createdBy ?? '') ?? null, pieces: 0, items: [] };
+        moves.set(key, m);
+      }
+      m.pieces += -r.quantity;
+      m.items.push({ variantId: r.variant?.id, productId: r.variant?.product?.id, title: r.variant?.product?.title, sku: r.variant?.sku, colour: r.variant?.colorName, size: r.variant?.size, pieces: -r.quantity });
+    }
+    return [...moves.values()];
+  }
+}
+
+export const transferListService = new TransferListService();
 
 export const inventoryTransferService = new InventoryTransferService();

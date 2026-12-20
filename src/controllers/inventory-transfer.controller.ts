@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { legsTakenFrom } from '../services/shelves/from-spots';
-import { inventoryTransferService } from '../services/inventory-transfer.service';
+import { inventoryTransferService, transferListService } from '../services/inventory-transfer.service';
 import { respondWithError } from '../utils/respondWithError';
 
 export const transferStock = async (req: Request, res: Response) => {
@@ -37,5 +37,15 @@ export const transferStock = async (req: Request, res: Response) => {
     res.status(200).json(result);
   } catch (error: any) {
     return respondWithError(res, error, { status: 400 });
+  }
+};
+
+/** Past moves between stores (20 Dec 2026). */
+export const listTransfers = async (req: Request, res: Response) => {
+  try {
+    const clientId = (req as any).clientId as string;
+    res.json({ success: true, data: await transferListService.list(clientId) });
+  } catch (error) {
+    respondWithError(res, error, { status: 500 });
   }
 };

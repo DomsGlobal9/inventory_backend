@@ -152,6 +152,48 @@ export class PurchaseOrderService {
     return created;
   }
 
+  /**
+   * A draft's lines changed (20 Dec 2026, owner's sphl test: PO-000007 was made with the wrong quantity and could be
+   * neither fixed nor removed). Only while it is a DRAFT -- once sent the supplier has it, and cancelling is the way.
+   * Same checks as a new order: the shop's own pieces, whole pieces only; the total recounted in paise.
+   */
+  async setDraftLines(clientId: string, id: string, items: { variantId: string; orderedQty: number; unitPrice: number }[]) {
+    if (!Array.isArray(items) || items.length === 0) throw refuse('A purchase order needs at least one item.', 400);
+    for (const i of items) {
+      if (!(Number.isInteger(i.orderedQty) && i.orderedQty > 0)) throw refuse('Each line needs a whole number to order, 1 or more.', 400);
+      if (!(Number(i.unitPrice) >= 0)) throw refuse('Each line needs what you pay for one.', 400);
+    }
+    return prisma.$transaction(async (tx) => {
+      const po = await tx.purchaseOrder.findFirst({ where: { id, clientId }, select: { id: true, status: true, supplierId: true, poNumber: true } });
+      if (!po) throw refuse('That purchase order could not be found.', 404);
+      if (po.status !== PurchaseOrderStatus.DRAFT) throw refuse(`${po.poNumber} has been sent, so its lines can no longer change. Cancel it and make a new one if it is wrong.`, 409);
+      const ids = items.map(i => i.variantId);
+      const variants = await tx.productVariant.findMany({ where: { clientId, id: { in: ids } }, include: { product: true } });
+      const missing = ids.find(v => !variants.some(x => x.id === v));
+      if (missing) throw refuse('One of those items could not be found.', 404);
+      const measured = variants.find(v => isMeasured((v.product as any)?.soldBy));
+      if (measured) throw refuse(`${measured.product.title} is sold by the metre. Purchase orders count whole pieces, so add it with Stock in on the Inventory page instead.`, 400);
+      const byId = new Map(variants.map(v => [v.id, v]));
+      const links = await tx.supplierProduct.findMany({ where: { clientId, supplierId: po.supplierId, variantId: { in: ids } }, select: { variantId: true, supplierSku: true } });
+      const supplierSku = new Map(links.map(l => [l.variantId, l.supplierSku]));
+      await tx.purchaseOrderItem.deleteMany({ where: { poId: po.id } });
+      const at = Date.now();
+      for (const [index, item] of items.entries()) {
+        const v = byId.get(item.variantId)!;
+        await tx.purchaseOrderItem.create({ data: {
+          poId: po.id, createdAt: new Date(at + index), variantId: v.id, sku: v.sku, variantCode: v.variantCode, barcode: v.barcode,
+          supplierSku: supplierSku.get(v.id) || null, productTitle: v.product?.title || 'Unknown Product', color: v.colorName, size: v.size,
+          orderedQty: item.orderedQty, unitPrice: item.unitPrice
+        } as any });
+      }
+      return tx.purchaseOrder.update({
+        where: { id: po.id },
+        data: { totalAmount: items.reduce((sum, i) => sum + Math.round(i.orderedQty * Number(i.unitPrice) * 100), 0) / 100 },
+        include: { items: { orderBy: ITEM_ORDER }, supplier: true, location: { select: DELIVER_TO_SELECT } }
+      });
+    });
+  }
+
   async getPOs(clientId: string) {
     return prisma.purchaseOrder.findMany({
       where: { clientId },

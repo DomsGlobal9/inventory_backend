@@ -64,6 +64,10 @@ export const getAlerts = async (req: Request, res: Response) => {
             reorderLevel: true,
             mostStock: true,
             productId: true,
+            // For "Create PO" (20 Dec 2026): who it is usually bought from and what it cost, so the order opens filled.
+            costPrice: true,
+            lastPurchaseCost: true,
+            supplierLinks: { orderBy: [{ isPreferred: 'desc' }, { updatedAt: 'desc' }], take: 1, select: { supplierId: true, costPrice: true } },
             product: { select: { title: true, soldBy: true } }
           }
         },
@@ -133,6 +137,8 @@ export const getAlerts = async (req: Request, res: Response) => {
         colorName: alert.variant?.colorName,
         hexCode: alert.variant?.hexCode,
         size: alert.variant?.size,
+        supplierId: alert.variant?.supplierLinks?.[0]?.supplierId ?? null,
+        costPrice: Number(alert.variant?.supplierLinks?.[0]?.costPrice ?? alert.variant?.lastPurchaseCost ?? alert.variant?.costPrice ?? 0) || null,
         quantity: alert.currentQuantity, // Frontend expects quantity
         reorderLevel: level, // Frontend expects reorderLevel
         locationId: alert.location?.id,

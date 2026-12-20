@@ -95,10 +95,11 @@ export async function customerCredit(clientId: string, customerId: string) {
   const orderIds = [...new Set(entries.map(e => e.salesOrderId).filter(Boolean) as string[])];
   const returnIds = [...new Set(entries.map(e => e.salesReturnId).filter(Boolean) as string[])];
   const [orders, returns] = await Promise.all([
-    orderIds.length ? prisma.salesOrder.findMany({ where: { id: { in: orderIds }, clientId }, select: { id: true, orderNumber: true } }) : [],
+    orderIds.length ? prisma.salesOrder.findMany({ where: { id: { in: orderIds }, clientId }, select: { id: true, orderNumber: true, externalOrderId: true, sourceSystem: true } }) : [],
     returnIds.length ? prisma.salesReturn.findMany({ where: { id: { in: returnIds }, clientId }, select: { id: true, returnNumber: true } }) : []
   ]);
-  const orderNo = new Map(orders.map(o => [o.id, o.orderNumber]));
+  // The bill number the customer holds for a till bill (INV/...), as the points history (20 Dec 2026).
+  const orderNo = new Map(orders.map(o => [o.id, o.sourceSystem === 'SCALEEZY_POS' && o.externalOrderId ? o.externalOrderId : o.orderNumber]));
   const returnNo = new Map(returns.map(r => [r.id, r.returnNumber]));
   return {
     credit: c.storeCreditPaise / 100,

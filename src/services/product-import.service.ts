@@ -878,7 +878,11 @@ class ProductImportService {
   private buildSku(productCode: string, color?: string, size?: string): string {
     const safe = (v: string | undefined, len: number) =>
       (v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, len);
-    return `${productCode}-${safe(color, 3) || 'STD'}-${safe(size, 8) || 'STD'}`;
+    // A colour's part as the app makes it (frontend utils/skuUtils colourPart): Dark Red DRED, not DAR (20 Dec 2026).
+    const words = (color || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+    const part = !words.length ? '' : words.length === 1 ? words[0].slice(0, 3)
+      : (words.slice(0, -1).map(w => w[0]).join('') + words[words.length - 1].slice(0, 3)).slice(0, 6);
+    return `${productCode}-${part || 'STD'}-${safe(size, 8) || 'STD'}`;
   }
 
   /**

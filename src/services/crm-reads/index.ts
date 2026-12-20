@@ -243,7 +243,10 @@ export async function savedPieces(clientId: string, rawPhone: unknown, now = new
     const price = saved && Number(saved.sellingPrice) > 0 ? Number(saved.sellingPrice) : prices.length ? Math.min(...prices) : null;
     const colourIds = new Set(ofColour.map(v => v.id));
     const ofPiece = images.filter(i => i.productId === r.productId || i.variant?.productId === r.productId);
-    const photo = ofPiece.find(i => i.variantId === r.variantId) ?? ofPiece.find(i => i.variantId && colourIds.has(i.variantId)) ?? ofPiece[0] ?? null;
+    // Never another colour's photo (20 Dec 2026, owner's sphl test: Dark Goldenrod showed the Steel Blue one): the
+    // colour's own, else a photo of the whole piece (no colour), else none -- CRM then says it has no photo.
+    const photo = ofPiece.find(i => i.variantId === r.variantId) ?? ofPiece.find(i => i.variantId && colourIds.has(i.variantId))
+      ?? (saved?.colorName ? ofPiece.find(i => !i.variantId) : ofPiece[0]) ?? null;
     return {
       productCode: r.product.productCode ?? null,
       variantCode: saved?.variantCode ?? null,
