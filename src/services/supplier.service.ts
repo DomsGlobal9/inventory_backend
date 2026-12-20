@@ -2,7 +2,8 @@ import { refuseIfOnCredit } from './supplier-credit';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { generateSequentialCode } from '../utils/codeGenerator';
-import { notFound, conflict } from '../utils/httpError';
+import { notFound, conflict, badRequest } from '../utils/httpError';
+import { normalisePhone } from '../lib/phone';
 
 /** "  Surat  Silk Mills " and "surat silk mills" are the same supplier to a person. */
 const tidyName = (name: string) => name.trim().replace(/\s+/g, ' ');
@@ -35,11 +36,34 @@ async function refuseTakenName(tx: Prisma.TransactionClient, clientId: string, n
 /** Four round trips at about a second each: Prisma's 5-second default is too tight. */
 const SLOW_DB = { maxWait: 15000, timeout: 30000 };
 
+
+/**
+ * A supplier's phone, tidied like a customer's (20 Dec 2026): "70322 22707", "+91 7032222707" and "07032222707" are one
+ * number, stored as +917032222707, so it is shown one way and a second supplier with it can be noticed. Purchase orders
+ * go to suppliers on WhatsApp, so it must be a real mobile; an empty box clears it.
+ */
+function tidyPhone(raw: unknown): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || String(raw).trim() === '') return null;
+  const r = normalisePhone(raw);
+  if (!r.ok) throw badRequest(r.reason.replace("the customer's", "the supplier's"));
+  return r.value;
+}
+/** Another supplier already on this number: said, and saved only when the person says it is right (samePhoneOk). */
+async function askSamePhone(tx: Prisma.TransactionClient, clientId: string, phone: string | null | undefined, ok: unknown, exceptId?: string) {
+  if (!phone || ok === true) return;
+  const other = await tx.supplier.findFirst({ where: { clientId, phone, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { name: true, supplierCode: true } });
+  if (other) throw conflict(`${other.name} (${other.supplierCode}) already has this number. Save anyway if both really share it.`);
+}
+
 export class SupplierService {
-  async createSupplier(clientId: string, data: { name: string; email?: string; phone?: string; address?: string }) {
+  async createSupplier(clientId: string, input: { name: string; email?: string; phone?: string; address?: string; samePhoneOk?: boolean }) {
+    const { samePhoneOk, ...data } = input;
     const name = tidyName(data.name);
+    const phone = tidyPhone(data.phone);
     return prisma.$transaction(async (tx) => {
       await refuseTakenName(tx, clientId, name);
+      await askSamePhone(tx, clientId, phone, samePhoneOk);
       // Numbered after the name check, so a refused supplier uses no number.
       const supplierCode = await generateSequentialCode(clientId, 'SUP', 'SUPPLIER', tx as any);
       return tx.supplier.create({
@@ -47,6 +71,7 @@ export class SupplierService {
           clientId,
           supplierCode,
           ...data,
+          ...(phone !== undefined ? { phone } : {}),
           name,
         },
       });
@@ -85,7 +110,8 @@ export class SupplierService {
     });
 
     const openOrders = allPos.filter(po => ['DRAFT', 'SENT', 'PARTIALLY_RECEIVED'].includes(po.status)).length;
-    const totalSpend = allPos.reduce((sum, po) => sum + Number(po.totalAmount || 0), 0);
+    // Money really committed (20 Dec 2026): a draft never sent and a cancelled order are not spend.
+    const totalSpend = allPos.filter(po => po.status !== 'DRAFT' && po.status !== 'CANCELLED').reduce((sum, po) => sum + Number(po.totalAmount || 0), 0);
     const lastOrderDate = allPos.length > 0 ? allPos.reduce((latest, po) => po.createdAt > latest ? po.createdAt : latest, new Date(0)) : null;
 
     return {
@@ -99,19 +125,25 @@ export class SupplierService {
     };
   }
 
-  async updateSupplier(clientId: string, id: string, data: { name?: string; email?: string; phone?: string; address?: string; isActive?: boolean }) {
-    if (data.name === undefined) {
-      return prisma.supplier.update({ where: { id, clientId }, data });
-    }
-    const name = tidyName(data.name);
+  async updateSupplier(clientId: string, id: string, input: { name?: string; email?: string; phone?: string; address?: string; isActive?: boolean; samePhoneOk?: boolean }) {
+    const { samePhoneOk, ...data } = input;
     return prisma.$transaction(async (tx) => {
-      // The edit form sends the name with every save. Only a real rename is checked: a shop that
-      // already had two suppliers of one name (from before this rule) must still be able to fix
-      // a phone number on either of them.
-      const current = await tx.supplier.findFirst({ where: { id, clientId }, select: { name: true } });
+      const current = await tx.supplier.findFirst({ where: { id, clientId }, select: { name: true, phone: true } });
       if (!current) throw notFound('Supplier not found');
+      // The edit form sends every box with every save. A phone is tidied and checked only when it really changed, so a
+      // supplier saved long ago with an odd number can still have its address fixed.
+      const typed = data.phone === undefined ? undefined : (data.phone === null || String(data.phone).trim() === '' ? null : String(data.phone));
+      const changed = typed !== undefined && (typed ?? '').replace(/\D/g, '').slice(-10) !== (current.phone ?? '').replace(/\D/g, '').slice(-10);
+      const phone = changed ? tidyPhone(typed) : undefined;
+      if (changed) await askSamePhone(tx, clientId, phone, samePhoneOk, id);
+      const { phone: _drop, ...rest } = data;
+      const write = { ...rest, ...(changed ? { phone } : {}) };
+      if (data.name === undefined) return tx.supplier.update({ where: { id, clientId }, data: write });
+      const name = tidyName(data.name);
+      // A shop that already had two suppliers of one name (from before this rule) must still be able to fix
+      // a phone number on either of them: only a real rename is checked.
       if (nameKey(current.name) !== nameKey(name)) await refuseTakenName(tx, clientId, name, id);
-      return tx.supplier.update({ where: { id, clientId }, data: { ...data, name } });
+      return tx.supplier.update({ where: { id, clientId }, data: { ...write, name } });
     }, SLOW_DB);
   }
 

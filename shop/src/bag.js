@@ -53,6 +53,11 @@ export function addToBag(slug, variantCode, quantity = 1, extra = {}) {
   const found = lines.find(l => l.variantCode === variantCode);
   // Never more than the shop can sell (extra.max: one store's stock, from the product page), nor the line's own limit.
   const { max: left, ...rest } = extra;
+  // Cloth by the metre is a LENGTH in centimetres (20 Dec 2026): a line once marked METRE stays METRE, and an add that
+  // does not say METRE (a wishlist or reel button) never adds "1" to it -- that was 1 cm, counted as a piece, and the
+  // bag read "1691 items". An old line written without the mark is mended when the piece's own page adds to it.
+  if (found && found.soldBy === 'METRE' && rest.soldBy !== 'METRE') return lines;
+  if (found && rest.soldBy === 'METRE' && found.soldBy !== 'METRE') { found.soldBy = 'METRE'; if (rest.minCut) found.minCut = rest.minCut; }
   const max = Math.min(lineMax(rest.soldBy ?? found?.soldBy), Number.isFinite(left) ? left : Infinity);
   if (max <= 0) return lines;
   if (found) found.quantity = Math.min(found.quantity + quantity, max);

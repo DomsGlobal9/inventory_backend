@@ -15,6 +15,7 @@ import * as crmExtras from '../services/crm-extras';
 import { createPicks } from '../services/reel-links';
 import { crmGroups } from '../services/crm-groups';
 import * as crmReads from '../services/crm-reads';
+import { pricesToday } from '../services/crm-reads/prices-today';
 import { customerService } from '../services/customer.service';
 import * as customerDelete from '../services/customer-delete';
 import { pastPurchases } from '../services/past-purchases';
@@ -320,6 +321,8 @@ router.get('/shops/:clientId/shop-link', shop, readable, act(req => crmReads.sho
 router.get('/shops/:clientId/shop-link/products', shop, readable,
   act(req => (req.query.variantIds !== undefined || req.query.productIds !== undefined) ? crmReads.linksForIds(cid(req), req.query) : crmReads.linksFor(cid(req), req.query.codes)));
 router.get('/shops/:clientId/offers/aimed', shop, readable, act(req => crmReads.offersAimed(cid(req))));
+// A piece's price today after the running offers (CRM #64, 20 Dec 2026): ?variantIds=a,b&channel=POS|ONLINE&locationId=
+router.get('/shops/:clientId/prices-today', shop, readable, act(req => pricesToday(cid(req), req.query as any)));
 router.get('/shops/:clientId/new-arrivals', shop, readable, act(req => crmReads.newArrivals(cid(req), req.query)));
 router.get('/shops/:clientId/product-likes', shop, readable, act(req => crmReads.productLikes(cid(req), req.query.productIds)));
 // Saved pieces of one customer (15 Dec 2026, the tag wishlist): ?phone=<E.164>, newest first, at most 20, last 180 days.

@@ -125,7 +125,7 @@ export const getOrders = async (req: Request, res: Response) => {
       const rows = found.ids.length ? await salesOrderService.getOrders(clientId, { ids: found.ids }) : [];
       const byId = new Map(rows.map((o: any) => [o.id, o]));
       const { ids, ...rest } = found;
-      res.json({ ...rest, orders: ids.map((id: string) => byId.get(id)).filter(Boolean) });
+      res.json({ ...rest, orders: ids.map((id: string) => byId.get(id)).filter(Boolean).map((o: any) => (found.shown?.[o.id] ? { ...o, shownStatus: found.shown[o.id] } : o)) });
       return;
     }
     const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);

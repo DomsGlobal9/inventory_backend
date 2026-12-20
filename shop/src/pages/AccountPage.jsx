@@ -370,6 +370,8 @@ function WishlistView({ slug, shop, me, said, unheart }) {
   const handleAdd = (h, e) => {
     e.preventDefault();
     e.stopPropagation();
+    // Cloth by the metre needs a length (20 Dec 2026): its own page asks for one; adding "1" here put 1 cm in the bag.
+    if (h.soldBy === 'METRE' || h.soldBy === 'KILOGRAM') { nav(`/${slug}/p/${h.productCode}`); return; }
     addToBag(slug, h.buyCode, 1);
     setAddedCodes(prev => ({ ...prev, [h.productCode]: true }));
     setTimeout(() => {
@@ -379,7 +381,7 @@ function WishlistView({ slug, shop, me, said, unheart }) {
 
   const handleMoveAll = () => {
     if (!ready.length) return;
-    for (const h of ready) addToBag(slug, h.buyCode, 1);
+    for (const h of ready) if (h.soldBy !== 'METRE' && h.soldBy !== 'KILOGRAM') addToBag(slug, h.buyCode, 1);   // cloth: a length is chosen on its page
     setMovingAll(true);
     setTimeout(() => setMovingAll(false), 2500);
   };

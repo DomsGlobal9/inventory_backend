@@ -88,14 +88,16 @@ export async function suggest(actor: Actor, raw: unknown): Promise<{ q: string; 
       },
       orderBy: { createdAt: 'desc' },
       take: PER_KIND,
-      select: { id: true, orderNumber: true, externalOrderId: true, total: true, status: true, createdAt: true, customerName: true, customer: { select: { name: true } } }
+      select: { id: true, orderNumber: true, externalOrderId: true, sourceSystem: true, total: true, status: true, createdAt: true, customerName: true, customer: { select: { name: true } } }
     }).then(rows => ({
       type: 'order' as const,
       items: rows.map(o => ({
         type: 'order' as const, id: o.id,
         label: words(o.orderNumber, money(o.total))!,
         // Who, when and how it stands first; the till's or website's own long number last (it may be cut off).
-        detail: words(o.customer?.name ?? o.customerName, day(o.createdAt), titleCase(String(o.status)), o.externalOrderId),
+        // The other system's number only where people know it by that (the till's INV/…, Shopify's #1001); an online shop
+        // order's id is an internal key ("mxsyks93-9vh7…", 20 Dec 2026), so it is left out.
+        detail: words(o.customer?.name ?? o.customerName, day(o.createdAt), titleCase(String(o.status)), o.sourceSystem === 'SCALEEZY_SHOP' ? null : o.externalOrderId),
         url: `/orders/${o.id}`
       }))
     })));

@@ -226,7 +226,10 @@ export class CustomerService {
   }
 
   async getCustomers(clientId: string, filters: any = {}) {
-    const where: any = { clientId, deletedAt: null };
+    // The one shared walk-in row the till's anonymous bills hang on (pos-events WALK_IN_KEY) is not a customer: it
+    // stays out of the list and its count (20 Dec 2026). Its bills still open from Orders.
+    // Written as "empty, or anything but the walk-in": a bare NOT would also drop every row where it is empty (SQL NULL).
+    const where: any = { clientId, deletedAt: null, AND: [{ OR: [{ externalCustomerId: null }, { externalCustomerId: { not: 'POS:WALK-IN' } }] }] };
 
     if (filters.search) {
       const search = String(filters.search).trim();
@@ -271,7 +274,7 @@ export class CustomerService {
       // The day of a load is not the day somebody became a customer, so a load is never "added lately".
       and.push({ importSource: null, createdAt: { gte: new Date(startOfLocalDay(todayKey(timezone), timezone).getTime() - days * 86_400_000) } });
     }
-    if (and.length) where.AND = and;
+    if (and.length) where.AND = [...(where.AND ?? []), ...and];   // added to the walk-in rule above, never in place of it
 
     // A bulk load shares one createdAt, so the code keeps the order the same between looks and pages.
     const orderBy: Prisma.CustomerOrderByWithRelationInput[] = filters.sort === 'old' ? [{ createdAt: 'asc' }, { customerCode: 'asc' }]

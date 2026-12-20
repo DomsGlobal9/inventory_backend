@@ -213,6 +213,8 @@ function ChooseSheet({ slug, p, start, onClose, onAdded }) {
   };
   const add = () => {
     if (!chosen?.sellable) return;
+    // Cloth by the metre is bought as a length, chosen on its own page (20 Dec 2026), never as "1".
+    if (MEASURED.has(p.soldBy)) { window.location.assign(`/${slug}/p/${p.productCode}`); return; }
     addToBag(slug, chosen.variantCode, 1, { title: p.title, size: chosen.size, colour: chosen.colour, colourHex: chosen.colourHex });
     onAdded(p);
   };
@@ -606,6 +608,7 @@ export default function LookPage({ slug, code, shop, footer, announcement }) {
      the shopper off to the bag they never asked for, so for a moment after adding it does nothing. */
   const tooSoon = (e) => { if (Date.now() - addedAt.current < 700) e.preventDefault(); };
   const addOne = (p) => {
+    if (MEASURED.has(p.soldBy)) { nav(`/${slug}/p/${p.productCode}`); return; }   // a length is chosen on its page
     const d = describe(p, colourFor(p));
     // A piece already in the bag stays as it is: a second press must not turn one saree into two.
     if (d.only) { if (!getBag(slug).some(l => l.variantCode === d.only.variantCode)) put(p, d.only); added(p); }
@@ -615,7 +618,7 @@ export default function LookPage({ slug, code, shop, footer, announcement }) {
     const have = new Set(getBag(slug).map(l => l.variantCode));
     let n = 0;
     for (const s of addable) {
-      if (have.has(s.d.only.variantCode)) continue;
+      if (have.has(s.d.only.variantCode) || MEASURED.has(s.p.soldBy)) continue;   // cloth: a length is chosen on its page
       put(s.p, s.d.only);
       n++;
     }

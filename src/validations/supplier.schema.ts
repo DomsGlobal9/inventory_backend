@@ -10,4 +10,6 @@ export const supplierSchema = z.object({
   phone: z.string().optional().nullable(),
   address: z.string().optional().nullable(),
   isActive: z.boolean().optional(),
+  // Yes, another supplier really shares this number (asked in a pop-up first).
+  samePhoneOk: z.boolean().optional(),
 });

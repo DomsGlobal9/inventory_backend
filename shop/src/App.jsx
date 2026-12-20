@@ -50,7 +50,7 @@ function Shop({ page }) {
    * tapping a fabric or a price chip far down a product page opened the shop already 900px down,
    * past its own filters. Back (POP) is left alone: returning to where you were is the point of it.
    */
-  const { pathname } = useLocation();
+  const { pathname, search: query } = useLocation();
   const how = useNavigationType();
   useEffect(() => { if (how !== 'POP') window.scrollTo(0, 0); }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -140,7 +140,9 @@ function Shop({ page }) {
       <Announcement slug={slug} announcement={shop.announcement} />
       <Nav shop={shop} compact={page !== 'home'} />
 
-      {page === 'home' ? <Banners slug={slug} banners={placed(banners, 'HOME_TOP')} /> : null}
+      {/* Not while showing a search or a filter (20 Dec 2026): on a phone the big banner pushed the results below the
+          first screen. The plain front page keeps it. */}
+      {page === 'home' && !/[?&](q|category)=/.test(query) ? <Banners slug={slug} banners={placed(banners, 'HOME_TOP')} /> : null}
 
       <main className="wrap grow">
         {/* A UPI order this browser left waiting, on every other page (the phone's back button can land anywhere).

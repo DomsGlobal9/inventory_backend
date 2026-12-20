@@ -1,4 +1,5 @@
 import { CampaignsScheduler } from './jobs/campaigns.scheduler';
+import { realClientIp } from './lib/cloudflare';
 import { startLive } from './services/live';
 import { startPosPush } from './services/pos-push';
 import { startPosKeyDoctor } from './services/pos-switch/doctor';
@@ -55,6 +56,9 @@ const app = express();
 if (env.NODE_ENV === 'production') {
   app.set('trust proxy', 1);
 }
+// The visitor's own address when that hop is Cloudflare (lib/cloudflare.ts): the security log, audit and rate limits
+// saw only Cloudflare edges before (20 Dec 2026).
+app.use(realClientIp);
 
 // Global Middleware
 app.use(helmet()); // HTTP Security Headers

@@ -35,3 +35,20 @@ export const lineMax = (soldBy) => (isMetre(soldBy) ? 10_000 : 10);
 
 /** How many ITEMS a line is, for the bag count: a length is one item, never 225. */
 export const itemsIn = (line) => (isMetre(line?.soldBy) ? 1 : Number(line?.quantity) || 0);
+
+/**
+ * Sizes in the order a shopper reads them (20 Dec 2026: the kurti showed S, XL, L, M -- the order they were saved):
+ * XXS…5XL by letter, then numbers low to high (28, 30, 32 / 3-4Y, 5-6Y), then anything else as entered, Free Size last.
+ */
+const LETTERS = ['XXXS', 'XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL', '6XL'];
+const LETTER_RANK = { XXL: 7, '2XL': 7, XXXL: 9, '3XL': 9 };
+export function sizeRank(size) {
+  const s = String(size ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  if (/^FREE(SIZE)?$|^ONESIZE$/.test(s)) return [3, 0];
+  const at = s in LETTER_RANK ? LETTER_RANK[s] : LETTERS.indexOf(s);
+  if (at >= 0) return [0, at];
+  const n = s.match(/^(\d+(?:\.\d+)?)/);
+  if (n) return [1, Number(n[1])];
+  return [2, 0];
+}
+export const bySize = (a, b) => { const x = sizeRank(a), y = sizeRank(b); return x[0] - y[0] || x[1] - y[1]; };

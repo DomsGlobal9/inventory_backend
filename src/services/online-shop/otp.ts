@@ -240,6 +240,13 @@ export async function sendCode(clientId: string, rawPhone: unknown, purpose: Cod
      */
     forgetLink(clientId);
     console.warn('[online-shop] a code could not be sent:', (e as Error)?.message);
+    // The number has had today's WhatsApp messages from this shop (20 Dec 2026): said as that, not "just now" --
+    // trying again in a minute would only fail again. The order itself can still go.
+    if (/person_daily_limit|already been sent \d+ WhatsApp messages/i.test(String((e as any)?.code ?? '') + ' ' + String((e as Error)?.message ?? ''))) {
+      throw new OnlineShopRuleError(forTryOn
+        ? 'This number has had all the WhatsApp messages it can get from the shop today, so no code can go to it until tomorrow.'
+        : 'This number has had all the WhatsApp messages it can get from the shop today, so no code can go to it until tomorrow. You can still place your order; the shop will ring you to confirm it.');
+    }
     throw new OnlineShopRuleError(forTryOn
       ? 'That code could not be sent just now. Check the number is on WhatsApp and try again.'
       : 'That code could not be sent just now. Place your order and the shop will ring you to confirm it.');

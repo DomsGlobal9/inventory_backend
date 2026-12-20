@@ -134,7 +134,16 @@ export async function filterOrders(clientId: string, query: OrderFilterQuery) {
       : parcels.some(d => d.status !== 'DELIVERED' && !d.trackingNumber && d.courier?.needsNumber !== false && d.courierName !== 'Collected at the shop') ? 'NO_NUMBER'
       : parcels.some(d => d.status !== 'DELIVERED') ? 'ON_THE_WAY'
       : 'DELIVERED';
-    return { o, payable: payableMinor / 100, pay, kept, source: sourceOf(o.sourceSystem), parcels, courier, delivery };
+    /*
+     * The word for a sent order (20 Dec 2026). DISPATCHED only says the stock left the shelf: a till bill taken home,
+     * an online order packed and waiting for a courier, and a parcel on its way all read "Dispatched", and sphl's
+     * packed online order looked sent. Kept orders say Handed over through `kept`.
+     */
+    const shown = o.status !== 'DISPATCHED' || kept ? null
+      : (o.sourceSystem === 'SCALEEZY_POS' || o.handover === 'TAKEN_NOW') && !parcels.length ? 'TAKEN_HOME'
+      : !parcels.length ? 'PACKED'
+      : delivery === 'DELIVERED' ? 'DELIVERED' : 'SENT';
+    return { o, payable: payableMinor / 100, pay, kept, source: sourceOf(o.sourceSystem), parcels, courier, delivery, shown };
   });
   type O = typeof orders[number];
 
@@ -243,6 +252,7 @@ export async function filterOrders(clientId: string, query: OrderFilterQuery) {
     // Just the ids of this page, in order; the caller reads the full orders for them.
     ids: pageRows.map(x => x.o.id),
     kept: Object.fromEntries(pageRows.filter(x => x.kept).map(x => [x.o.id, { state: x.kept, promisedAt: x.o.promisedAt, handedOverAt: x.o.handedOverAt }])),
+    shown: Object.fromEntries(pageRows.filter(x => x.shown).map(x => [x.o.id, x.shown])),
     meta: { page: query.page, limit: query.limit, total: matched.length, totalPages: Math.max(1, Math.ceil(matched.length / query.limit)) }
   };
 }

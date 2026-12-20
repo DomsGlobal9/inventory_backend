@@ -22,6 +22,7 @@
  * one. That is the commonest exchange in a saree shop and refusing it was not acceptable.
  */
 import { Prisma } from '@prisma/client';
+import { reasonFromTill } from './pos-returns.service';
 import { prisma } from '../../lib/prisma';
 import { runTransaction } from '../../lib/txRetry';
 import { fromMinor, toMinor } from '../pricing';
@@ -155,8 +156,8 @@ export async function applyExchange(
     // ── what came back ──────────────────────────────────────────────────────────────────
     const created = await returnService.createReturnIn(
       tx, clientId, order.id, taking,
-      event.note ? String(event.note).slice(0, 500) : `POS exchange ${exchangeNo}`,
-      'OTHER'
+      event.note ? String(event.note).slice(0, 500) : `POS exchange ${exchangeNo}${(event as any).reason ? ` · ${String((event as any).reason).slice(0, 80)}` : ''}`,
+      reasonFromTill((event as any).reason)
     );
     for (const item of created.items) {
       await tx.salesReturnItem.update({ where: { id: item.id }, data: { disposition: 'RESTOCK' } });

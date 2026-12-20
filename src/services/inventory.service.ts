@@ -294,6 +294,9 @@ export class InventoryService {
         productId: v.productId,
         sku: v.sku,
         productTitle: v.product.title,
+        // Colour and size in words (20 Dec 2026): two colours can share SKU letters (DAR = Dark Red and Dark Goldenrod).
+        colorName: (v as any).colorName ?? null,
+        size: (v as any).size ?? null,
         // How it is sold (PLAN-fabrics.md): METRE rows are centimetres and per-centimetre costs; the screen shows metres.
         soldBy: (v.product as any).soldBy ?? 'PIECE',
         minCut: (v.product as any).minCut ?? null,

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { bagCount, useBag } from '../bag';
 import { bagsInAir, onBagLanded, BAG_FLIGHT_MS } from '../fly';
 import { signedIn, onAccountChange, wishlistOn, forget, stillSignedIn } from '../account';
-import { signOutOf, heldProof } from '../api';
+import { signOutOf, heldProof, getProducts } from '../api';
 import { heartsInAir, onHeartLanded } from '../fly';
 import { itemsIn } from '../units';
 
@@ -227,6 +227,38 @@ function useFitName(name) {
   return ref;
 }
 
+/**
+ * Pieces suggested while a shopper types (20 Dec 2026: "kanchi" showed nothing until Enter, as Inventory's search
+ * does). Two letters, a short pause, then up to six of the shop's own pieces; Enter still runs the full search.
+ */
+function Suggest({ slug, typed, onPick }) {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    const t = String(typed || '').trim();
+    if (t.length < 2) { setList([]); return undefined; }
+    let gone = false;
+    const timer = setTimeout(() => {
+      getProducts(slug, { q: t, limit: 6 }).then(d => { if (!gone) setList((d?.products ?? []).slice(0, 6)); }).catch(() => { if (!gone) setList([]); });
+    }, 250);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [slug, typed]);
+  if (!list.length) return null;
+  return (
+    <ul className="suggest" role="listbox" aria-label="Suggested pieces"
+      style={{ position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 40, margin: '4px 0 0', padding: 4, listStyle: 'none', background: 'var(--card, #fff)', color: 'inherit', borderRadius: 12, boxShadow: '0 8px 24px rgba(0,0,0,.18)' }}>
+      {list.map(p => (
+        <li key={p.productCode} role="option" aria-selected="false">
+          <Link to={`/${slug}/p/${p.productCode}`} onClick={onPick}
+            style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 8px', borderRadius: 8, textDecoration: 'none', color: 'inherit' }}>
+            {p.imageUrl ? <img src={p.imageUrl} alt="" width="36" height="36" style={{ objectFit: 'cover', borderRadius: 6, flex: '0 0 auto' }} /> : null}
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function Nav({ shop, compact = false }) {
   const nameRef = useFitName(shop?.name);
   const { slug } = useParams();
@@ -298,12 +330,13 @@ export default function Nav({ shop, compact = false }) {
           </Link>
 
           {/* On a wide screen the search sits in the bar; on a phone it opens from the glass. */}
-          <form className="find" role="search" onSubmit={e => { e.preventDefault(); search(typed.trim()); }}>
+          <form className="find" role="search" style={{ position: 'relative' }} onSubmit={e => { e.preventDefault(); search(typed.trim()); }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" strokeLinecap="round" />
             </svg>
             <input value={typed} onChange={e => setTyped(e.target.value)} type="search" maxLength={60}
               placeholder={`Search ${shop?.name ?? 'the shop'}`} aria-label="Search this shop" />
+            {typed.trim() !== q ? <Suggest slug={slug} typed={typed} onPick={() => { setSeeking(false); }} /> : null}
           </form>
 
           {/*
@@ -334,7 +367,7 @@ export default function Nav({ shop, compact = false }) {
               <OrdersGlyph />
               <span className="word" aria-hidden="true">Orders</span>
             </Link> : null}
-            <Link to={`/${slug}/bag`} className="icon worded" aria-label={count ? `Your bag, ${count} items` : 'Your bag'}>
+            <Link to={`/${slug}/bag`} className="icon worded" aria-label={count ? `Your bag, ${count} ${count === 1 ? 'item' : 'items'}` : 'Your bag'}>
               <Bag n={count} />
               <span className="word" aria-hidden="true">Bag</span>
             </Link>
@@ -342,7 +375,7 @@ export default function Nav({ shop, compact = false }) {
         </div>
 
         {seeking && (
-          <form className="seek only-phone" role="search" onSubmit={e => { e.preventDefault(); search(typed.trim()); }}>
+          <form className="seek only-phone" role="search" style={{ position: 'relative' }} onSubmit={e => { e.preventDefault(); search(typed.trim()); }}>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ opacity: .45, flex: '0 0 auto' }} aria-hidden="true">
               <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" strokeLinecap="round" />
             </svg>
@@ -350,6 +383,7 @@ export default function Nav({ shop, compact = false }) {
               placeholder={`Search ${shop?.name ?? 'the shop'}`} aria-label="Search this shop" />
             {typed ? <button type="button" className="icon" style={{ width: 30, height: 30 }} aria-label="Clear"
               onClick={() => { setTyped(''); search(''); }}>✕</button> : null}
+            {typed.trim() !== q ? <Suggest slug={slug} typed={typed} onPick={() => { setSeeking(false); }} /> : null}
           </form>
         )}
 

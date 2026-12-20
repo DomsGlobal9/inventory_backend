@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getProduct, getProducts, money, askOnWhatsApp, shareThis , offerWords, markSeen } from '../api';
 import LengthPicker from '../components/LengthPicker';
-import { isMetre, cutOf, toCut, perMetre, lengthText } from '../units';
+import { isMetre, cutOf, toCut, perMetre, lengthText, bySize } from '../units';
 import DeliveryCheck from '../components/DeliveryCheck';
 import TellTheShop from '../components/TellTheShop';
 import { addToBag, useBag } from '../bag';
@@ -522,7 +522,7 @@ export default function ProductPage({ slug, shop }) {
   useEffect(() => { if (p?.productCode) markSeen(slug, p.productCode); }, [slug, p?.productCode]);
 
   /**
-   * The colours and sizes this piece comes in, in the order the shop entered them.
+   * The colours this piece comes in, in the order the shop entered them; its sizes in size order.
    *
    * A colour carries the shop's own shade, taken from the first variant of that colour that has
    * one -- a shop usually records it once and leaves the other sizes blank.
@@ -539,6 +539,7 @@ export default function ProductPage({ slug, shop }) {
       }
       if (v.size && !sizes.includes(v.size)) sizes.push(v.size);
     }
+    sizes.sort(bySize);   // size order, not the order they were saved (units.js)
     return { variants, colours, sizes };
   }, [p]);
 

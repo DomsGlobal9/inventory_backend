@@ -187,6 +187,9 @@ export class PurchaseOrderService {
                 // Needed so a reopened Draft PO can still show the margin warning --
                 // previously omitted, which silently disabled it for anything but a
                 // brand-new PO (see PurchaseOrderDetails.jsx's getMarginWarning).
+                // Colour and size, said on each line (20 Dec 2026).
+                colorName: true,
+                size: true,
                 sellingPrice: true,
                 averageCost: true
               }

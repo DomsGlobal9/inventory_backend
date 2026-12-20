@@ -77,6 +77,8 @@ export async function saveRules(actor: Actor, input: { returnWindowDays?: unknow
     const v = input.counterReturnMax;
     if (v === null || v === '') data.counterReturnMax = null;
     else if (typeof v === 'number' && v >= 0 && v <= 10_000_000 && Math.round(v * 100) === v * 100) data.counterReturnMax = new Prisma.Decimal(v);
+    // Too large is said as too large (20 Dec 2026): ₹1,00,05,000 IS an amount in rupees, and the old words claimed it was not.
+    else if (typeof v === 'number' && v > 10_000_000) throw badRequest('The most a salesperson may pay back can be up to ₹1,00,00,000. Type a smaller amount, or leave it empty for no limit.');
     else throw badRequest('The most a salesperson may pay back must be an amount in rupees, or empty for no limit.');
   }
   await prisma.clientSettings.upsert({ where: { clientId: actor.clientId }, create: { clientId: actor.clientId, ...data }, update: data });

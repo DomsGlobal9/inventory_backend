@@ -81,8 +81,13 @@ export async function sendParcelNotice(clientId: string, dispatchId: string, ste
     if (!whatsappConfigured()) return 'not-set-up';
 
     const link = d.trackLink ?? await stampTrackLink(clientId, d.id, d.salesOrderId);
-    const settings = await getShopSettings(clientId).catch(() => null);
-    const shop = settings?.businessName?.trim() || 'the shop';
+    // The name the customer knows the shop by (20 Dec 2026): the online shop's own name first, as the order message
+    // ("Local Test Shop has your order") uses -- the business name alone made one order read like two shops.
+    const [settings, online] = await Promise.all([
+      getShopSettings(clientId).catch(() => null),
+      prisma.onlineShop.findUnique({ where: { clientId }, select: { displayName: true } }).catch(() => null)
+    ]);
+    const shop = online?.displayName?.trim() || settings?.businessName?.trim() || 'the shop';
     const first = (o.customerName || o.customer?.name || '').trim().split(/\s+/)[0] || '';
     const own = /^own delivery$/i.test(d.courierName);
     const number = own ? null : d.trackingNumber;

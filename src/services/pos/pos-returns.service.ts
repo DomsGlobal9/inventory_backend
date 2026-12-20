@@ -35,6 +35,20 @@ const METHODS: RefundMethod[] = ['CASH', 'UPI', 'CARD', 'CREDIT', 'VOUCHER'];
  */
 const keyFor = (clientId: string, creditNoteNo: string) => `POS:${clientId}:${creditNoteNo}`;
 
+const REASON_CODES = ['DAMAGED_IN_TRANSIT', 'DEFECTIVE', 'WRONG_ITEM', 'SIZE_ISSUE', 'CUSTOMER_REJECTED', 'OTHER'] as const;
+/** The till's reason in Inventory's words: a code as is, the cashier's words by what they say; OTHER when silent. */
+export function reasonFromTill(said: unknown): typeof REASON_CODES[number] {
+  const t = String(said ?? '').trim();
+  if (!t) return 'OTHER';
+  const code = t.toUpperCase().replace(/[\s-]+/g, '_');
+  if ((REASON_CODES as readonly string[]).includes(code)) return code as typeof REASON_CODES[number];
+  if (/size|fit|tight|loose|small|big|length/i.test(t)) return 'SIZE_ISSUE';
+  if (/mind|don'?t want|not want|did not like|didn'?t like|colou?r not/i.test(t)) return 'CUSTOMER_REJECTED';
+  if (/damag|faulty|defect|torn|tear|hole|stain|fade|loose thread|broken/i.test(t)) return 'DEFECTIVE';
+  if (/wrong/i.test(t)) return 'WRONG_ITEM';
+  return 'OTHER';
+}
+
 export type PosReturnEvent = {
   creditNoteNo?: string;
   againstInvoiceNo?: string;
@@ -46,6 +60,11 @@ export type PosReturnEvent = {
   /** The till's round-off on this credit note, as on sale.completed. */
   totals?: { roundOffPaise?: number } | null;
   note?: string;
+  /**
+   * Why it came back, as the cashier picked it (20 Dec 2026: "Wrong size", "Changed mind" showed as "Something else"
+   * in Inventory). Words or one of Inventory's codes; see reasonFromTill.
+   */
+  reason?: string;
   /** When the till took it back: dates the return and its refund (dateFromTill). */
   occurredAt?: string;
 };
@@ -201,8 +220,8 @@ export async function writeReturnInTransaction(tx: any, p: {
 
   const created = await returnService.createReturnIn(
     tx, clientId, order.id, taking,
-    event.note ? String(event.note).slice(0, 500) : `POS credit note ${creditNoteNo}`,
-    'OTHER'
+    event.note ? String(event.note).slice(0, 500) : `POS credit note ${creditNoteNo}${event.reason ? ` · ${String(event.reason).slice(0, 80)}` : ''}`,
+    reasonFromTill(event.reason)
   );
 
   /*
