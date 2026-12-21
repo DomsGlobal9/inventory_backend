@@ -73,8 +73,10 @@ export async function picks(clientId: string, q: Record<string, unknown>) {
 export async function duesPage(clientId: string, q: Record<string, unknown>) {
   const limit = q.limit === undefined || q.limit === '' ? 500 : Number(q.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw badRequest('limit is a whole number from 1 to 500.');
-  const after = typeof q.after === 'string' && q.after.trim() ? q.after.trim().toLowerCase() : null;
-  if (after && !UUID.test(after)) throw badRequest('after is the `next` of the page before.');
+  // Our own `next` handed back, so any id we could have given is taken, not only a UUID (21 Dec 2026).
+  const typed = typeof q.after === 'string' && q.after.trim() ? q.after.trim() : null;
+  const after = typed && UUID.test(typed.toLowerCase()) ? typed.toLowerCase() : typed;
+  if (after && !/^[\w-]{1,64}$/.test(after)) throw badRequest('after is the `next` of the page before.');
   // Customers who have at least one bill that could still be owed on, in id order after the cursor.
   const rows = await prisma.$queryRaw<{ customer_id: string }[]>`
     SELECT DISTINCT o.customer_id FROM sales_orders o
@@ -83,7 +85,7 @@ export async function duesPage(clientId: string, q: Record<string, unknown>) {
       ${after ? Prisma.sql`AND o.customer_id > ${after}` : Prisma.empty}
     ORDER BY o.customer_id LIMIT ${limit}`;
   const ids = rows.map(r => r.customer_id);
-  const customers = ids.length ? await dues(clientId, ids.join(','), 500) : [];
+  const customers = ids.length ? await duesOf(clientId, ids) : [];
   return { customers, next: ids.length === limit ? ids[ids.length - 1] : null };
 }
 
@@ -92,6 +94,12 @@ export async function dues(clientId: string, rawIds: unknown, max = 200) {
   if (!ids.length) throw badRequest('Say which customers: ids=<id>,<id> (up to 200).');
   if (ids.length > max) throw badRequest(`Ask for at most ${max} customers at a time.`);
   if (ids.some(id => !UUID.test(id))) throw badRequest('Every id must be a customer id from Inventory.');
+  return duesOf(clientId, ids);
+}
+
+/** What these customers owe. The ids are already checked, or are the shop's own read from its bills: one customer
+ *  with an old-style id refused the whole shop's page when they went through the check for typed ids (21 Dec 2026). */
+async function duesOf(clientId: string, ids: string[]) {
   const orders = await prisma.salesOrder.findMany({
     // Not Shopify's (Shopify collects its own money). `not` alone would also drop bills with no source -- the app's
     // own older orders -- so they are asked for by name (found 20 Nov: 20 such bills were invisible here).
