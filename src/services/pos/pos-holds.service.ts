@@ -39,7 +39,7 @@ const refusal = (statusCode: number, answer: string, message: string) => ({ stat
  * any customer who first bought online, and hid their points and credit from the till.
  */
 export async function customerForTill(db: Tx | typeof prisma, clientId: string, ref: string) {
-  const select = { id: true, name: true, loyaltyPoints: true, storeCreditPaise: true, tags: true } as const;
+  const select = { id: true, name: true, loyaltyPoints: true, storeCreditPaise: true, tags: true, birthday: true, anniversary: true } as const;
   const n = normalisePhone(ref);
   if (n.ok) {
     const holder = await db.customer.findFirst({ where: { clientId, phone: n.value, deletedAt: null }, select, orderBy: { createdAt: 'asc' } });
@@ -52,6 +52,26 @@ async function tillCustomer(db: Tx | typeof prisma, clientId: string, customerRe
   const ref = typeof customerRef === 'string' ? customerRef.trim() : '';
   if (!ref) throw badRequest('Say whose points: send customerRef.');
   return customerForTill(db, clientId, ref);
+}
+
+/**
+ * The customer's day, for the till's wish (20 Dec 2026, POS #55: the till had no birthday). Inventory keeps birthday
+ * and anniversary as "MM-DD"; the till is told only the day and whether it is today or within the week (India time),
+ * never a year.
+ */
+export function occasionsOf(c: { birthday?: string | null; anniversary?: string | null }, now = new Date()) {
+  const ist = new Date(now.getTime() + 330 * 60_000);
+  const year = ist.getUTCFullYear();
+  const today = Date.UTC(year, ist.getUTCMonth(), ist.getUTCDate());
+  const one = (kind: 'BIRTHDAY' | 'ANNIVERSARY', v?: string | null) => {
+    const m = /^(\d{2})-(\d{2})$/.exec(String(v ?? ''));
+    if (!m) return null;
+    let at = Date.UTC(year, Number(m[1]) - 1, Number(m[2]));
+    if (at < today) at = Date.UTC(year + 1, Number(m[1]) - 1, Number(m[2]));
+    const inDays = Math.round((at - today) / 86400000);
+    return { kind, day: `${m[1]}-${m[2]}`, today: inDays === 0, inDays };
+  };
+  return [one('BIRTHDAY', c.birthday), one('ANNIVERSARY', c.anniversary)].filter(Boolean) as { kind: string; day: string; today: boolean; inDays: number }[];
 }
 
 /** "+91 98765 •••10": enough to recognise, not enough to copy. */
@@ -78,7 +98,7 @@ export async function wallet(clientId: string, query: { customerRef?: unknown; b
   if (!Number.isInteger(billPaise) || billPaise < 0) throw badRequest('Say the bill in whole paise, in billPaise.');
   const c = await tillCustomer(prisma, clientId, query.customerRef);
   const ref = String(query.customerRef).trim();
-  if (!c) return { customerRef: masked(ref), customerName: null, groups: [], points: null, credit: null, reason: 'No customer with that number here yet.' };
+  if (!c) return { customerRef: masked(ref), customerName: null, groups: [], occasions: [], points: null, credit: null, reason: 'No customer with that number here yet.' };
   // For the till's badge only (VIP, Wholesale): names, never the groups' message rules.
   const groups = await groupNamesOf(clientId, c.tags);
 
@@ -101,6 +121,7 @@ export async function wallet(clientId: string, query: { customerRef?: unknown; b
   const creditAvailable = Math.max(0, c.storeCreditPaise - await liveHeld(prisma, clientId, c.id, 'CREDIT'));
   return {
     customerRef: masked(ref), customerName: c.name, groups, points,
+    occasions: occasionsOf(c),
     credit: { balancePaise: creditAvailable, usablePaise: Math.min(creditAvailable, billPaise) }, reason
   };
 }

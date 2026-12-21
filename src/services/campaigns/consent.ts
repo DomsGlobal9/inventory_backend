@@ -37,6 +37,24 @@ export async function recordOffersConsent(tx: Tx, clientId: string, customerId: 
   });
 }
 
+/** A yes that came from ScaleEzy CRM. */
+export const CRM_CONSENT = 'crm';
+
+/**
+ * CRM's yes, when Inventory takes or updates its copy of a CRM customer (21 Dec 2026: a yes ticked at the till while
+ * she was only in CRM never reached Inventory). Dated yeses only. A STOP always wins, and so does anything recorded
+ * here at the same time or later, so an older yes never undoes a newer no.
+ */
+export async function recordCrmConsent(tx: Tx, clientId: string, customerId: string, offers: { agreed?: unknown; at?: unknown; by?: unknown } | null | undefined, now = new Date()) {
+  if (offers?.agreed !== true || typeof offers.at !== 'string') return { count: 0 };
+  const at = new Date(offers.at);
+  if (Number.isNaN(at.getTime()) || at.getTime() > now.getTime() + 5 * 60_000) return { count: 0 };
+  return tx.customer.updateMany({
+    where: { id: customerId, clientId, whatsappOffers: false, whatsappStoppedAt: null, phone: { not: null }, OR: [{ whatsappOffersAt: null }, { whatsappOffersAt: { lt: at } }] },
+    data: { whatsappOffers: true, whatsappOffersAt: at, whatsappOffersBy: offers.by === POS_TILL_CONSENT ? POS_TILL_CONSENT : CRM_CONSENT }
+  });
+}
+
 /** Yes or no from the customer's page. */
 export async function setOffersConsent(actor: Actor, customerId: string, agreed: unknown) {
   if (!may(actor, 'customer:update')) throw forbidden('Changing a customer is not part of your role.');
@@ -83,13 +101,13 @@ export async function offersState(clientId: string, customerId: string) {
     select: { whatsappOffers: true, whatsappOffersAt: true, whatsappOffersBy: true, whatsappStoppedAt: true, birthday: true, anniversary: true }
   });
   if (!c) throw notFound('Customer not found');
-  const by = c.whatsappOffersBy && c.whatsappOffersBy !== POS_TILL_CONSENT
+  const by = c.whatsappOffersBy && ![POS_TILL_CONSENT, CRM_CONSENT].includes(c.whatsappOffersBy)
     ? await prisma.user.findFirst({ where: { id: c.whatsappOffersBy }, select: { name: true } }).catch(() => null)
     : null;
   return {
     agreed: c.whatsappOffers && !c.whatsappStoppedAt,
     changedAt: c.whatsappOffersAt,
-    changedBy: c.whatsappOffersBy === POS_TILL_CONSENT ? 'POS till' : by?.name ?? null,
+    changedBy: c.whatsappOffersBy === POS_TILL_CONSENT ? 'POS till' : c.whatsappOffersBy === CRM_CONSENT ? 'ScaleEzy CRM' : by?.name ?? null,
     stoppedAt: c.whatsappStoppedAt,
     birthday: c.birthday,
     anniversary: c.anniversary

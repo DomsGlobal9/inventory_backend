@@ -9,6 +9,8 @@ import { AUDIENCE, callerConfig, ISSUER } from './config';
 export type CrmCustomer = {
   id: string; name: string | null; phone: string | null; email: string | null;
   birthday: string | null; anniversary: string | null; walkIn?: boolean;
+  /** The WhatsApp-offers yes CRM holds (21 Dec 2026): `by` 'pos:till' for one ticked at the till. Optional; only a yes is taken. */
+  offers?: { agreed: boolean; at?: string | null; by?: string | null } | null;
   mergedInto: string | null; removed: boolean; ids: { module: string; id: string }[];
 };
 

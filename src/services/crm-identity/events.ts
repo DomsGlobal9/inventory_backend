@@ -7,6 +7,7 @@ import { removeForCrm } from '../customer-delete';
 import { inboundSecret } from './config';
 import type { CrmCustomer } from './client';
 import { applyMerged, applyUnmerged } from './merges';
+import { recordCrmConsent } from '../campaigns/consent';
 
 /**
  * ScaleEzy CRM telling Inventory what changed about a customer it owns (POST /api/v1/webhooks/crm/events).
@@ -156,6 +157,7 @@ export async function applyChanged(clientId: string, c: CrmCustomer | undefined)
         else data.phone = goodPhone;
       }
       if (Object.keys(data).length) await tx.customer.update({ where: { id: copy.id }, data });
+      await recordCrmConsent(tx, clientId, copy.id, c.offers);
       await link(tx, clientId, copy.id, c.id);
     }
     return notes.length
