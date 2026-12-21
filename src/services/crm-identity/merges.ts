@@ -32,7 +32,11 @@ const MOVES: { table: string; column: string }[] = [
   { table: 'counter_lookups', column: 'customer_id' },
   { table: 'gift_vouchers', column: 'buyer_customer_id' },
   // CRM picks links made for the joined copy follow to the kept customer (20 Nov 2026), so a later order's credit stays right.
-  { table: 'reel_links', column: 'customer_id' }
+  { table: 'reel_links', column: 'customer_id' },
+  // Their saved bag, the pieces they are waiting for, and what they bought from goods on supplier credit (21 Dec 2026).
+  { table: 'shop_bags', column: 'customer_id' },
+  { table: 'piece_backs', column: 'customer_id' },
+  { table: 'consignment_events', column: 'customer_id' }
 ];
 /** Columns that point at a customer and are deliberately NOT moved (with why). The merge suite checks that the
  * database has no customer column outside MOVES and this list, so a new feature cannot be forgotten here. */
