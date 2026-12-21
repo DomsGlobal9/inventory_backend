@@ -67,6 +67,12 @@ export async function deleteCustomer(clientId: string, id: string, confirmRaw: u
   return { mode, name: c.name };
 }
 
+/** What a deleted customer's row keeps of the person: nothing. */
+const FORGOTTEN = {
+  name: 'Removed customer', companyName: null, phone: null, email: null, gstNumber: null,
+  billingAddress: null, shippingAddress: null, notes: null, tags: [], birthday: null, anniversary: null
+};
+
 /**
  * The delete itself, after the checks. Also used when ScaleEzy CRM removes a customer it owns
  * (services/crm-identity): the same erase, the bills kept, the till told.
@@ -105,13 +111,21 @@ export async function removeOrErase(clientId: string, id: string, phone: string 
       await tx.customer.update({
         where: { id },
         data: {
-          name: 'Removed customer', companyName: null, phone: null, email: null, gstNumber: null,
-          billingAddress: null, shippingAddress: null, notes: null, tags: [], birthday: null, anniversary: null,
+          ...FORGOTTEN,
           whatsappOffers: false, whatsappOffersAt: null, whatsappOffersBy: null,
           // Points are left as the ledger says (the balance must match its history); a deleted customer
           // cannot spend them, so they go with the customer.
           externalCustomerId: null, deletedAt: new Date()
         }
+      });
+    }
+    // Copies CRM joined into this customer are the same person, kept off the lists with their old name and number
+    // (crm-identity/merges): a real delete forgets those too (21 Dec 2026). Already-deleted rows only.
+    const joined = await tx.crmCustomerMerge.findMany({ where: { clientId, keptId: id, undoneAt: null }, select: { droppedId: true } });
+    if (joined.length) {
+      await tx.customer.updateMany({
+        where: { clientId, id: { in: joined.map(j => j.droppedId) }, deletedAt: { not: null } },
+        data: { ...FORGOTTEN, whatsappOffers: false, whatsappOffersAt: null, whatsappOffersBy: null, externalCustomerId: null }
       });
     }
   });

@@ -5,6 +5,7 @@
  */
 import { prisma } from '../lib/prisma';
 import { applyMerged, applyUnmerged } from '../services/crm-identity/merges';
+import { removeOrErase } from '../services/customer-delete';
 import { post as postCredit } from '../services/store-credit/store-credit.service';
 
 const S = Date.now(), C = `join-feed-${S}`;
@@ -34,6 +35,17 @@ async function main() {
   await applyUnmerged(C, `un-${S}`, `crm-dropped-${S}`, `crm-kept-${S}`);
   const back = await prisma.customer.findUniqueOrThrow({ where: { id: dropped.id } });
   ok('an undo brings the copy and its credit back, and CRM hears it', !back.deletedAt && back.storeCreditPaise === 229900 && (await events(dropped.id)).some(e => e.status === 'PENDING' && !(e.payload as any).deleted_at), { back });
+
+  // A real delete of a joined customer forgets the joined copy too; somebody else's row is not touched.
+  const two = await mk('J-4', `+9170001${String(S).slice(-5)}`), other = await mk('J-5', `+9170002${String(S).slice(-5)}`), otherKept = await mk('J-6', null);
+  await prisma.customer.update({ where: { id: two.id }, data: { deletedAt: new Date() } });
+  await prisma.customer.update({ where: { id: other.id }, data: { deletedAt: new Date() } });
+  const m = (keptId: string, droppedId: string, undoneAt: Date | null = null) => prisma.crmCustomerMerge.create({ data: { clientId: C, keptId, droppedId, crmKeptId: 'x', crmDroppedId: 'y', crmEventId: `m-${droppedId}`, moved: {}, undoneAt } });
+  await m(kept.id, two.id); await m(otherKept.id, other.id); await m(kept.id, back.id, new Date());
+  await removeOrErase(C, kept.id, kept.phone, 'ERASE');
+  const [t2, o2, b2] = await Promise.all([two, other, back].map(c => prisma.customer.findUniqueOrThrow({ where: { id: c.id } })));
+  ok('erasing the kept customer forgets the joined copy (name, number)', t2.name === 'Removed customer' && t2.phone === null, t2);
+  ok('another customer\'s joined copy, and one whose join was undone, are left alone', o2.name === 'Join Check' && !!o2.phone && b2.name === 'Join Check' && !b2.deletedAt, { o2: o2.name, b2: b2.name });
 }
 main().catch(e => { bad++; console.log('ERR', e?.message); }).finally(async () => {
   for (const f of [() => prisma.crmCustomerMerge.deleteMany({ where: { clientId: C } }), () => prisma.storeCreditEntry.deleteMany({ where: { clientId: C } }), () => prisma.crmCustomerLink.deleteMany({ where: { clientId: C } }), () => prisma.moduleSubscription.deleteMany({ where: { clientId: C } }), () => prisma.customer.deleteMany({ where: { clientId: C } }), () => prisma.moduleEvent.deleteMany({ where: { clientId: C } })]) await f().catch(e => console.log('left', e?.message));
