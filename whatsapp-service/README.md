@@ -1,6 +1,19 @@
 # ScaleEzy WhatsApp Service
 
-> Lives in the **inventory_backend** repo as `whatsapp-service/`, and is **deployed separately** on Render (Blueprint path `whatsapp-service/render.yaml`). It shares no code, settings or database with the Inventory backend.
+> Lives in the **inventory_backend** repo as `whatsapp-service/`, and is **deployed separately** (see *Where it runs*). It shares no code, settings or database with the Inventory backend.
+
+## Where it runs (since 21 Dec 2026)
+
+Production runs on the **Dell server in Docker, no longer on Render**: `https://whatsapp.domsglobal.co`
+(Cloudflare tunnel -> `edge` nginx -> whatsapp-service -> whatsapp-engine, which has no public address).
+
+- **Pushing does not deploy it.** Copy the changed files to `~/deployments/whatsapp` on the server, then `./up.sh up -d --build`.
+  The server's own files: `~/deployments/whatsapp`, `~/deployments/edge`, `~/databases/postgres-prod` (backed up nightly, 02:30 IST).
+- **Never resume the two suspended Render services.** Two engines on the same numbers get those numbers logged out.
+- **Keep the engine's `DATABASE_CONNECTION_CLIENT_NAME` at `scaleezy_render`.** It is stored with each linked number; with any other
+  value the engine loads none of them and the service marks them LOGGED_OUT. Keep `ENCRYPTION_KEY` unchanged too.
+- The database is `postgres-prod` on the server. The old copy in Supabase is stale.
+- `render.yaml` and the Render steps below are kept for reference only.
 
 One service owns every WhatsApp number ScaleEzy uses and sends through the WhatsApp engine
 (Evolution API). Modules (Inventory now; CRM and Marketing later) never talk to the engine; they
