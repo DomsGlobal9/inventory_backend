@@ -78,6 +78,11 @@ async function joinOne(tx: Tx, clientId: string, kept: Copy, dropped: Copy, crm:
     data: { whatsappStoppedAt: stoppedAt, whatsappOffers: stoppedAt ? false : (kept.whatsappOffers || dropped.whatsappOffers) }
   });
   await tx.customer.update({ where: { id: dropped.id }, data: { deletedAt: new Date() } });
+  // The joined copy leaving the lists is NOT a deleted person, and CRM asked for this join, so it is not told of it.
+  // The change feed (a database trigger) had just written the row with deleted_at set; CRM read that as "the owner
+  // erased them", followed the join and wiped the customer who was KEPT (live, sphl, 21 Dec 2026). Same transaction,
+  // so the notice is never seen. A real delete still goes out (customer-delete).
+  await tx.moduleEvent.deleteMany({ where: { clientId, module: 'crm', sourceTable: 'customers', rowId: dropped.id, status: { in: ['PENDING', 'RETRYING'] } } });
   await tx.crmCustomerMerge.create({
     data: { clientId, keptId: kept.id, droppedId: dropped.id, crmKeptId: crm.keptId, crmDroppedId: crm.droppedId, crmEventId: crm.eventId, moved, points: dropped.loyaltyPoints, creditPaise: Math.max(0, dropped.storeCreditPaise) }
   });
