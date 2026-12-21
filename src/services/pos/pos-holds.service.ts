@@ -39,7 +39,7 @@ const refusal = (statusCode: number, answer: string, message: string) => ({ stat
  * any customer who first bought online, and hid their points and credit from the till.
  */
 export async function customerForTill(db: Tx | typeof prisma, clientId: string, ref: string) {
-  const select = { id: true, name: true, loyaltyPoints: true, storeCreditPaise: true, tags: true, birthday: true, anniversary: true } as const;
+  const select = { id: true, name: true, loyaltyPoints: true, storeCreditPaise: true, tags: true, birthday: true, anniversary: true, whatsappOffers: true, whatsappStoppedAt: true } as const;
   const n = normalisePhone(ref);
   if (n.ok) {
     const holder = await db.customer.findFirst({ where: { clientId, phone: n.value, deletedAt: null }, select, orderBy: { createdAt: 'asc' } });
@@ -98,7 +98,7 @@ export async function wallet(clientId: string, query: { customerRef?: unknown; b
   if (!Number.isInteger(billPaise) || billPaise < 0) throw badRequest('Say the bill in whole paise, in billPaise.');
   const c = await tillCustomer(prisma, clientId, query.customerRef);
   const ref = String(query.customerRef).trim();
-  if (!c) return { customerRef: masked(ref), customerName: null, groups: [], occasions: [], points: null, credit: null, reason: 'No customer with that number here yet.' };
+  if (!c) return { customerRef: masked(ref), customerName: null, groups: [], occasions: [], offers: null, points: null, credit: null, reason: 'No customer with that number here yet.' };
   // For the till's badge only (VIP, Wholesale): names, never the groups' message rules.
   const groups = await groupNamesOf(clientId, c.tags);
 
@@ -122,6 +122,8 @@ export async function wallet(clientId: string, query: { customerRef?: unknown; b
   return {
     customerRef: masked(ref), customerName: c.name, groups, points,
     occasions: occasionsOf(c),
+    // Has she agreed to offers on WhatsApp (21 Dec 2026, gap #3: the till showed her unticked)? A STOP is never agreed.
+    offers: { agreed: c.whatsappOffers && !c.whatsappStoppedAt, stopped: !!c.whatsappStoppedAt },
     credit: { balancePaise: creditAvailable, usablePaise: Math.min(creditAvailable, billPaise) }, reason
   };
 }
