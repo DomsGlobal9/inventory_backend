@@ -25,7 +25,7 @@ import { respondWithError } from '../utils/respondWithError';
 import { badRequest } from '../utils/httpError';
 import { crmShopOfTenant } from '../services/client-modules';
 import { forCrm as bagForCrm } from '../services/online-shop/saved-bag';
-import { customerSchema } from '../validations/customer.schema';
+import { customerSchema, customerUpdateSchema } from '../validations/customer.schema';
 
 /**
  * What ScaleEzy CRM asks Inventory for one shop, mounted at /api/v1/internal/modules/crm (behind
@@ -269,6 +269,24 @@ router.put('/shops/:clientId/customers/:customerId/dates', shop, person(['custom
   if (!Object.keys(change).length) throw badRequest('Send a birthday or an anniversary to change: month and day, like 08-14, or empty to clear it.');
   const c = await customerService.updateCustomer(cid(req), customerIdOf(req), change);
   return { birthday: c.birthday, anniversary: c.anniversary };
+}, req => ['UPDATED', customerIdOf(req)], 'CUSTOMER'));
+// The rest of a customer's details, edited on CRM's customer page (21 Dec 2026, owner: everything about a customer is
+// changed in CRM): { companyName?, gstNumber?, billingAddress?, shippingAddress? }, null or "" to clear. Only what is sent
+// changes; the same checks and words as Inventory's own form. Name, number, email and dates are CRM's own and come by its feed.
+const crmDetails = customerUpdateSchema.pick({ companyName: true, gstNumber: true, billingAddress: true, shippingAddress: true });
+router.put('/shops/:clientId/customers/:customerId/details', shop, person(['customer:update', 'crm:customer:update']), act(async req => {
+  const parsed = crmDetails.safeParse((req.body && typeof req.body === 'object') ? req.body : {});
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? 'Check the details and try again.');
+  const tidy = (v: string | null | undefined) => (v === undefined ? undefined : (v ?? '').trim() || null);
+  const change = {
+    companyName: tidy(parsed.data.companyName), gstNumber: parsed.data.gstNumber,
+    billingAddress: tidy(parsed.data.billingAddress), shippingAddress: tidy(parsed.data.shippingAddress)
+  };
+  if (Object.values(change).every(v => v === undefined)) throw badRequest('Send a company name, a GSTIN or an address to change.');
+  if ([change.billingAddress, change.shippingAddress].some(a => a && a.length > 500)) throw badRequest('Keep an address under 500 characters.');
+  if (change.companyName && change.companyName.length > 120) throw badRequest('Keep the company name under 120 characters.');
+  const c = await customerService.updateCustomer(cid(req), customerIdOf(req), change);
+  return { companyName: c.companyName, gstNumber: c.gstNumber, billingAddress: c.billingAddress, shippingAddress: c.shippingAddress };
 }, req => ['UPDATED', customerIdOf(req)], 'CUSTOMER'));
 // The owner only, as in the app; confirm = the last 4 digits of their number, or their name without one.
 router.get('/shops/:clientId/customers/:customerId/delete-preview', shop, person(null),

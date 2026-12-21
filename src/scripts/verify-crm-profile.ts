@@ -99,6 +99,24 @@ async function main() {
   check('nothing to change: refused', r.status === 400 && r.data?.message === 'Send a birthday or an anniversary to change: month and day, like 08-14, or empty to clear it.', brief(r));
   r = await call('PUT', crm(`/customers/${meena.id}/dates`), as(sales), { birthday: null });
   check('birthday cleared with null', r.status === 200 && r.data?.data?.birthday === null && r.data?.data?.anniversary === '02-29', brief(r));
+  // The rest of their details, from CRM's customer page (21 Dec 2026).
+  const D = (who: { id: string }, body: unknown, id = meena.id) => call('PUT', crm(`/customers/${id}/details`), as(who), body);
+  r = await D(sales, { gstNumber: ' 36abcde1234f1z5 ', billingAddress: ' 14 Gandhi Road, Guntur 522002 ', companyName: 'Iyer Silks' });
+  check('details: GSTIN tidied, address and company saved', r.status === 200 && r.data.data?.gstNumber === '36ABCDE1234F1Z5' && r.data.data?.billingAddress === '14 Gandhi Road, Guntur 522002' && r.data.data?.companyName === 'Iyer Silks', brief(r));
+  r = await D(sales, { gstNumber: '12345' });
+  check('details: a wrong GSTIN is refused in words', r.status === 400 && /GSTIN doesn't look right/.test(r.data?.message), brief(r));
+  r = await D(sales, { companyName: '' });
+  const m2 = await prisma.customer.findUniqueOrThrow({ where: { id: meena.id } });
+  check('details: empty clears only that one', r.status === 200 && m2.companyName === null && m2.gstNumber === '36ABCDE1234F1Z5', brief(r));
+  r = await D(sales, { name: 'Somebody Else', phone: '+919848099999' });
+  const m3 = await prisma.customer.findUniqueOrThrow({ where: { id: meena.id } });
+  check('details: a name or number is not taken here', r.status === 400 && m3.name === m2.name && m3.phone === m2.phone, brief(r));
+  r = await D(sales, { billingAddress: 'x'.repeat(501) });
+  check('details: a too long address is refused in words', r.status === 400 && /under 500/.test(r.data?.message), brief(r));
+  r = await D(store, { companyName: 'No' });
+  check('details: someone who may not edit customers is refused', r.status === 403, brief(r));
+  r = await D(sales, { companyName: 'No' }, theirs.id);
+  check("details: another shop's customer is not found", r.status === 404, brief(r));
   r = await call('PUT', crm(`/customers/${theirs.id}/dates`), as(sales), { birthday: '01-01' });
   const theirsAfter = await prisma.customer.findUniqueOrThrow({ where: { id: theirs.id } });
   check('another shop\'s customer: 404, untouched', r.status === 404 && theirsAfter.birthday === null, brief(r));
