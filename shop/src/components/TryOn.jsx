@@ -205,7 +205,8 @@ export default function TryOn({ slug, product, chosen, asksForNumber = false, on
   };
 
   /* Pressed, not toggled: a compare you have to hold is a compare nobody has to undo. */
-  const hold = { onPointerDown: () => setComparing(true), onPointerUp: () => setComparing(false),
+  // The press is held by the button itself: its words get shorter while held, so a press near the edge used to fall outside.
+  const hold = { onPointerDown: (e) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the plain press still works */ } setComparing(true); }, onPointerUp: () => setComparing(false),
     onPointerLeave: () => setComparing(false), onPointerCancel: () => setComparing(false) };
 
   return (
