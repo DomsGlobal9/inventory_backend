@@ -5,7 +5,7 @@ import {
   shown, toBaseQty, toPaise, unitWord
 } from './rules';
 import { lockDelivery as lockItemsThenDelivery, moneyOf, refreshStatus, releaseHolds } from './status';
-import { checkNewItem, makeNewItem, NewItemIn } from './new-items';
+import { checkNewItem, makeNewItem, NewItemIn } from '../new-item';
 
 /**
  * Receiving, adding to, extending, cancelling, losses, payments and settling a credit delivery. Every function takes
@@ -40,7 +40,7 @@ async function checkLines(tx: Db, a: Actor, raw: unknown, newProductIds: string[
   // New items (22 Dec 2026) are all checked before the first is made, so a wrong line names itself and makes nothing.
   const fresh = new Map<number, ReturnType<typeof checkNewItem>>();
   let k = 0;
-  (raw as LineIn[]).forEach((l, i) => { if (l?.newItem && !l?.variantId) fresh.set(i, checkNewItem(l.newItem, a, ++k)); });
+  (raw as LineIn[]).forEach((l, i) => { if (l?.newItem && !l?.variantId) fresh.set(i, checkNewItem(l.newItem, a.mayAddProducts, ++k)); });
   const seen = new Set<string>();
   const out: { variantId: string; base: number; pricePaise: number; v: Awaited<ReturnType<typeof itemOf>> }[] = [];
   for (const [i, l] of (raw as LineIn[]).entries()) {
@@ -52,7 +52,7 @@ async function checkLines(tx: Db, a: Actor, raw: unknown, newProductIds: string[
       if (base == null || base <= 0) throw problem(`How many pieces of ${make.title} came? Enter a whole number more than 0.`);
       const p = toPaise(l?.agreedPrice);
       if (p == null || p <= 0) throw problem(`Enter the agreed price for ${make.title}: what the shop pays the supplier for each one it sells (more than ₹0).`);
-      const made = await makeNewItem(tx, a, make);
+      const made = await makeNewItem(tx, a.clientId, make);
       newProductIds.push(made.productId);
       variantId = made.variantId;
     }

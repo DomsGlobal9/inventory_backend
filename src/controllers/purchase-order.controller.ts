@@ -1,6 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import { purchaseOrderService } from '../services/purchase-order.service';
+import { grants, holdsEverything } from '../config/permissions';
 import { purchaseOrderCreateSchema, purchaseOrderDeliverToSchema, purchaseOrderReceiveSchema } from '../validations/purchase-order.schema';
+
+/** May this person make new products from a purchase order (product:create, as on Add product)? 22 Dec 2026. */
+const mayAddProducts = (req: Request) => {
+  const u = (req as any).user ?? {};
+  return holdsEverything(u.permissions, u.roles) || grants(u.permissions || [], 'product:create');
+};
 
 /** Read the verified tenant ID set by tenantMiddleware — never trust the request body. */
 function getClientId(req: Request, res: Response): string | null {
@@ -46,7 +53,7 @@ export const createPO = async (req: Request, res: Response, next: NextFunction) 
       return res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'Validation error', errors: parsed.error.issues });
     }
 
-    const data = await purchaseOrderService.createPO(clientId, parsed.data as any, (req as any).locationId);
+    const data = await purchaseOrderService.createPO(clientId, parsed.data as any, (req as any).locationId, { mayAddProducts: mayAddProducts(req) });
     res.status(201).json({ success: true, data });
   } catch (error) {
     next(error);
@@ -58,8 +65,11 @@ export const setDraftLines = async (req: Request, res: Response, next: NextFunct
   try {
     const clientId = getClientId(req, res);
     if (!clientId) return;
-    const items = Array.isArray(req.body?.items) ? req.body.items.map((i: any) => ({ variantId: String(i?.variantId ?? ''), orderedQty: Number(i?.orderedQty), unitPrice: Number(i?.unitPrice) })) : [];
-    const po = await purchaseOrderService.setDraftLines(clientId, req.params.id as string, items);
+    const items = Array.isArray(req.body?.items) ? req.body.items.map((i: any) => ({
+      ...(i?.newItem && !i?.variantId ? { newItem: i.newItem } : { variantId: String(i?.variantId ?? '') }),
+      orderedQty: Number(i?.orderedQty), unitPrice: Number(i?.unitPrice)
+    })) : [];
+    const po = await purchaseOrderService.setDraftLines(clientId, req.params.id as string, items, { mayAddProducts: mayAddProducts(req) });
     res.json({ success: true, data: po });
   } catch (error) {
     next(error);

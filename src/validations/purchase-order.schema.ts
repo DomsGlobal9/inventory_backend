@@ -9,7 +9,13 @@ export const purchaseOrderCreateSchema = z.object({
   expectedDeliveryDate: z.string().datetime().optional().nullable().or(z.date().optional()),
   notes: z.string().optional().nullable(),
   items: z.array(z.object({
-    variantId: z.string().min(1, "Variant ID is required"),
+    // An item already in the shop (variantId), or a new one made with the order (newItem, 22 Dec 2026; checked in words
+    // by services/new-item.ts).
+    variantId: z.string().min(1, "Variant ID is required").optional(),
+    newItem: z.object({
+      title: z.unknown().optional(), color: z.unknown().optional(), size: z.unknown().optional(), sellingPrice: z.unknown().optional(),
+      category: z.unknown().optional(), dressType: z.unknown().optional()
+    }).optional(),
     // Capped, because a number past what the column holds failed deep inside the database as a
     // server error -- and still burned a purchase order number on the way.
     orderedQty: z.number().int('Order whole pieces.').positive("Quantity must be positive")
@@ -21,8 +27,9 @@ export const purchaseOrderCreateSchema = z.object({
     productTitle: z.string().optional().nullable(),
     color: z.string().optional().nullable(),
     size: z.string().optional().nullable()
-  })).min(1, "At least one item is required")
-    .refine(items => new Set(items.map(i => i.variantId)).size === items.length, {
+  }).refine(i => !!i.variantId || !!i.newItem, { message: 'Choose an item for each line, or add it as a new item.' }))
+    .min(1, "At least one item is required")
+    .refine(items => { const ids = items.filter(i => i.variantId).map(i => i.variantId); return new Set(ids).size === ids.length; }, {
       message: 'The same item is on the order twice. Change its quantity instead.'
     })
 });
