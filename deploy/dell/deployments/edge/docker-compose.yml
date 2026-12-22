@@ -1,0 +1,36 @@
+# "edge": ScaleEzy's own front door. One nginx container that receives everything the Cloudflare Tunnel
+# sends for *.domsglobal.co and hands it to the right app by host name (whatsapp., crm-api., ...).
+# It is separate from the server's own nginx, which belongs to the other dev's CRM-B setup.
+#
+#   Cloudflare Tunnel  ->  127.0.0.1:8010  ->  edge  ->  app containers on the private network prod-db
+#
+# Apps do NOT publish ports of their own: edge reaches them by container name.
+# To add an app: add sites/<app>.conf, then ./reload.sh.
+name: edge
+
+services:
+  edge:
+    image: nginx:1.28-alpine
+    container_name: edge
+    restart: unless-stopped
+    # Only this server itself can reach it (the tunnel runs here). Nothing else on the network can.
+    ports:
+      - "127.0.0.1:8010:80"
+    volumes:
+      - ./sites:/etc/nginx/conf.d:ro
+    networks: [edge-net, prod-db]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  # The front-door network: ANY app that edge should serve joins this one (and only this one if it
+  # does not need our database). It has no database on it.
+  edge-net:
+    name: edge-net
+  # Private network of ScaleEzy production (postgres-prod lives here). Only our own apps join it.
+  prod-db:
+    external: true   # created by ~/databases/postgres-prod/start.sh
+    name: prod-db

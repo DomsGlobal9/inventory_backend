@@ -1,0 +1,23 @@
+# SECRETS AND GENERATED FILES: never commit these.
+# The real values live on the server (private .env files) and in the password manager.
+.env
+.env.*
+!.env.example
+*.derived
+*.pem
+*.key
+
+# Backups and database dumps contain customer data.
+*.sql
+*.sql.gz
+*.dump
+
+# The application code already lives in whatsapp-service/ of this repository.
+# ./sync-code.sh copies it into these folders ON THE SERVER; the copies must not be committed again.
+deployments/whatsapp/engine/
+deployments/whatsapp/service/
+
+# Editor and system noise
+.DS_Store
+Thumbs.db
+*.swp

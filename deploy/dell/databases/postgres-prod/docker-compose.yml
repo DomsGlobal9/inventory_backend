@@ -1,0 +1,34 @@
+# Production PostgreSQL for the DOMS server. Separate from the devs' `postgres` container:
+# own password, own data folder, own private network (`prod-db`) that dev containers are not on.
+# No port is published: only containers on the prod-db network can reach it.
+# Start it with ./start.sh (creates the password the first time).
+name: postgres-prod
+
+services:
+  postgres-prod:
+    image: postgres:18
+    container_name: postgres-prod
+    restart: unless-stopped
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: prodadmin
+      POSTGRES_PASSWORD: ${POSTGRES_PROD_PASSWORD:?missing in .env, run ./start.sh}
+      POSTGRES_DB: postgres
+    volumes:
+      # PostgreSQL 18 images keep their data under /var/lib/postgresql (same as the devs' container).
+      - /srv/databases/postgres-prod:/var/lib/postgresql
+    networks: [prod-db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prodadmin -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  prod-db:
+    name: prod-db

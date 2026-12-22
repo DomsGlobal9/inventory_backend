@@ -1,0 +1,17 @@
+# TEMPLATE (this file is ignored: only files ending in .conf are loaded).
+# Copy it:   cp sites/_template.conf.example sites/myapp.conf    then edit the 3 marked lines.
+server {
+    listen 80;
+    server_name myapp.domsglobal.co;                 # 1) your address (must be unique)
+    client_max_body_size 20m;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    location / {
+        set $upstream http://myapp-container:3000;   # 2) your container name : the port INSIDE the container
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $http_cf_connecting_ip;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}

@@ -1,0 +1,105 @@
+# ScaleEzy WhatsApp stack on the DOMS server: engine (private) + service (public through the tunnel).
+# Mirrors whatsapp-service/render.yaml. Its database is the production container `postgres-prod`
+# (see ~/databases/postgres-prod), reached over the private network `prod-db`.
+# Start with ./up.sh (it adds a derived webhook URL), not plain `docker compose`. Container names match Render's host names (whatsapp-engine, whatsapp-service) so any
+# webhook URL stored in the engine's database keeps working.
+name: whatsapp
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  whatsapp-engine:
+    build:
+      context: ./engine
+    image: scaleezy/whatsapp-engine:local
+    container_name: whatsapp-engine
+    restart: unless-stopped
+    mem_limit: 1g
+    logging: *logging
+    networks: [prod-db]
+    # No ports: only the service can reach the engine, over the private network.
+    environment:
+      AUTHENTICATION_API_KEY: ${AUTHENTICATION_API_KEY:?missing in .env}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "false"
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      SERVER_URL: http://whatsapp-engine:8080
+      CORS_ORIGIN: "*"
+      DEL_INSTANCE: "false"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://whatsapp_svc:${WHATSAPP_DB_PASSWORD:?missing in .env}@postgres-prod:5432/whatsapp?schema=evolution_api&connection_limit=3
+      DATABASE_CONNECTION_CLIENT_NAME: scaleezy_render   # must equal the value stored with the copied accounts (it was scaleezy_render on Render); the engine only loads accounts with its own client name
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      CONFIG_SESSION_PHONE_CLIENT: ScaleEzy
+      CONFIG_SESSION_PHONE_NAME: Chrome
+      QRCODE_LIMIT: "30"
+      LOG_LEVEL: ERROR,WARN,INFO
+      LOG_BAILEYS: error
+      LANGUAGE: en
+      WEBHOOK_GLOBAL_ENABLED: "true"
+      WEBHOOK_GLOBAL_URL: ${WEBHOOK_GLOBAL_URL:?start with ./up.sh}
+      WEBHOOK_GLOBAL_WEBHOOK_BY_EVENTS: "false"
+      WEBHOOK_EVENTS_CONNECTION_UPDATE: "true"
+      WEBHOOK_EVENTS_QRCODE_UPDATED: "true"
+      WEBHOOK_EVENTS_MESSAGES_UPDATE: "true"
+      WEBHOOK_EVENTS_SEND_MESSAGE: "true"
+      WEBHOOK_EVENTS_MESSAGES_UPSERT: "true"
+      WEBHOOK_RETRY_MAX_ATTEMPTS: "3"
+      WEBHOOK_RETRY_INITIAL_DELAY_SECONDS: "2"
+      WEBHOOK_REQUEST_TIMEOUT_MS: "10000"
+
+  whatsapp-service:
+    build:
+      context: ./service
+    image: scaleezy/whatsapp-service:local
+    container_name: whatsapp-service
+    restart: unless-stopped
+    mem_limit: 512m
+    stop_grace_period: 60s
+    logging: *logging
+    networks: [prod-db, edge-net]
+    depends_on: [whatsapp-engine]
+    # No published port: the `edge` nginx (~/deployments/edge) reaches this container by name over
+    # the private network and serves it as whatsapp.domsglobal.co.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:10000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    environment:
+      NODE_ENV: production
+      PORT: "10000"
+      LOG_LEVEL: info
+      DATABASE_URL: postgresql://whatsapp_svc:${WHATSAPP_DB_PASSWORD}@postgres-prod:5432/whatsapp?schema=whatsapp&connection_limit=5
+      ENGINE_URL: http://whatsapp-engine:8080
+      ENGINE_API_KEY: ${AUTHENTICATION_API_KEY}
+      ENGINE_WEBHOOK_SECRET: ${ENGINE_WEBHOOK_SECRET:?missing in .env}
+      ADMIN_KEY: ${ADMIN_KEY:?missing in .env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?missing in .env}
+      SCALEEZY_INSTANCE: scaleezy
+      SCALEEZY_DAILY_CAP: "150"
+      MESSAGE_RETENTION_DAYS: "30"
+      CANARY_ENABLED: "true"
+      CANARY_HOUR_IST: "9"
+      MEDIA_URL_PREFIXES: ${MEDIA_URL_PREFIXES:-}
+
+networks:
+  edge-net:
+    external: true   # created by ~/deployments/edge/start.sh (start edge first)
+    name: edge-net
+  prod-db:
+    external: true   # created by ~/databases/postgres-prod/start.sh
+    name: prod-db
