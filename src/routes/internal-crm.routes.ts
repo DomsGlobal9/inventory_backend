@@ -16,6 +16,8 @@ import { createPicks } from '../services/reel-links';
 import { crmGroups } from '../services/crm-groups';
 import * as crmReads from '../services/crm-reads';
 import { pricesToday } from '../services/crm-reads/prices-today';
+import * as crmRows from '../services/crm-reads/rows';
+import * as crmFloor from '../services/crm-reads/floor';
 import { customerService } from '../services/customer.service';
 import * as customerDelete from '../services/customer-delete';
 import { pastPurchases } from '../services/past-purchases';
@@ -335,6 +337,16 @@ router.get('/shops/:clientId/customers/dues', shop, readable, act(req => req.que
 router.post('/shops/:clientId/customers/:customerId/points', shop, act(req => crmPoints(cid(req), customerIdOf(req), req.body), req => ['POINTS', customerIdOf(req)], 'CUSTOMER'));
 // The shop, its online shop and its new pieces, so CRM's messages never read Inventory's tables.
 router.get('/shops/:clientId/profile', shop, readable, act(req => crmReads.profile(cid(req))));
+
+// ---- CRM reads Inventory only through APIs (22 Dec 2026, D:\villy\crm\PLAN-api-only.md) ---------------------------
+// A: rows by ids ({rows, gone}) or paged after a cursor ({rows, next}). B: the team. C: the Shop floor's pieces and hearts.
+router.get('/shops/:clientId/rows/:table', shop, readable, act(req => req.query.ids !== undefined
+  ? crmRows.byIds(cid(req), String(req.params.table), req.query.ids)
+  : crmRows.page(cid(req), String(req.params.table), req.query as any)));
+router.get('/shops/:clientId/team', shop, readable, act(req => crmFloor.team(cid(req))));
+router.get('/shops/:clientId/stores/:locationId/pieces', shop, readable, act(req => crmFloor.storePieces(cid(req), String(req.params.locationId), req.query as any)));
+router.get('/shops/:clientId/pieces', shop, readable, act(req => crmFloor.piecesById(cid(req), req.query as any)));
+router.get('/shops/:clientId/customers/hearts', shop, readable, act(req => crmFloor.hearts(cid(req), req.query as any)));
 router.get('/shops/:clientId/shop-link', shop, readable, act(req => crmReads.shopLink(cid(req))));
 router.get('/shops/:clientId/shop-link/products', shop, readable,
   act(req => (req.query.variantIds !== undefined || req.query.productIds !== undefined) ? crmReads.linksForIds(cid(req), req.query) : crmReads.linksFor(cid(req), req.query.codes)));
