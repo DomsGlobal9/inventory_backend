@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
-import { inventoryOn } from './index';
+import { inventoryOn, dataInInventory } from './index';
 
 /**
  * A client without the Inventory module (26 Nov 2026, one-switch onboarding): Inventory's own screens and the
@@ -32,7 +32,8 @@ export async function moduleInventoryGate(req: Request, res: Response, next: Nex
     if (!m) return next();
     const [, , clientId, rest] = m;
     const needs = (rest && rest !== '/') || req.method === 'PUT';
-    if (!needs || (await inventoryOn(decodeURIComponent(clientId)))) return next();
+    // The data is here while Inventory OR Boutique is on (22 Dec 2026): a boutique with Inventory off still answers.
+    if (!needs || (await dataInInventory(decodeURIComponent(clientId)))) return next();
     res.status(409).json(NO_INVENTORY);
   } catch (e) { next(e); }
 }

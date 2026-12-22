@@ -59,6 +59,16 @@ export async function inventoryOn(clientId: string) {
   inventoryCache.set(clientId, { on, at: Date.now() });
   return on;
 }
+/**
+ * Is this client's data kept in Inventory? Yes while Inventory OR Boutique is on (22 Dec 2026): the Boutique app's back end
+ * IS Inventory (internal-boutique), so a boutique with Inventory switched off still keeps its customers, bills and items
+ * here, and CRM and the other modules must go on reading and hearing about them. The staff screens follow inventoryOn
+ * alone. Agreed with CRM (owner, jyoti-atelier: "nothing should stop for that boutique").
+ */
+export async function dataInInventory(clientId: string) {
+  return (await inventoryOn(clientId)) || (await isOn(clientId, 'boutique'));
+}
+
 /** Is this module on for the client? (Not recorded: false, except Inventory, see inventoryOn.) */
 export async function isOn(clientId: string, module: Module) {
   if (module === 'inventory') return inventoryOn(clientId);
@@ -91,9 +101,10 @@ export async function setModules(clientId: string, change: Change) {
   const before = await state(clientId);
   const recorded = new Set((await prisma.clientModule.findMany({ where: { clientId }, select: { module: true } })).map(r => r.module));
   const after = { ...before.on, ...asked } as Record<Module, boolean>;
-  // Logistics ships Inventory's orders: it goes with Inventory.
-  if (after.logistics && !after.inventory) {
-    if (asked.logistics === true) throw new ModulesError(409, 'Logistics ships orders made in Inventory. Switch Inventory on too.');
+  // Logistics ships orders kept in Inventory: it goes with Inventory, or with Boutique (22 Dec 2026: the Boutique app's
+  // orders are kept here too, so a boutique with Inventory off can still ship).
+  if (after.logistics && !after.inventory && !after.boutique) {
+    if (asked.logistics === true) throw new ModulesError(409, 'Logistics ships orders kept in ScaleEzy. Switch Inventory or Boutique on too.');
     after.logistics = false;
   }
   const changed = MODULES.filter(m => after[m] !== before.on[m]);
@@ -168,8 +179,9 @@ export async function setModules(clientId: string, change: Change) {
     if (after.logistics) void import('../logistics/stores').then(s => s.sendStores(clientId)).catch(e => console.error(`[modules] ${clientId}: stores for Logistics: ${e?.message ?? e}`));
   }
 
-  // 3. Inventory's feed to CRM: only while CRM and Inventory are both on. CRM's hand-over (moved) is kept across off/on.
-  await syncCrmFeed(clientId, after.crm && after.inventory, change.by);
+  // 3. Inventory's feed to CRM: while CRM is on and the client's data is here (Inventory or Boutique on, 22 Dec 2026: the
+  // Boutique app keeps its data in Inventory). CRM's hand-over (moved) is kept across off/on.
+  await syncCrmFeed(clientId, after.crm && (after.inventory || after.boutique), change.by);
 
   // 4. Tell the modules with a door: every one ON gets the picture; one switched OFF is told it is off.
   const told = await queueDoors(clientId, version, m => after[m] ? 'connect' : turnedOff.includes(m) ? 'disconnect' : null);
@@ -218,6 +230,10 @@ export async function boutiqueLinkChanged(clientId: string, by: By) {
       where: { clientId }, create: { clientId, name: before.name.slice(0, 200), version: 1, createdBy: by?.userId ?? null }, update: { version: { increment: 1 } }
     })).version;
   });
+  inventoryCache.delete(clientId);
+  // The CRM feed follows where the data is (22 Dec 2026): Boutique linked keeps it for a shop with Inventory off;
+  // unlinked with Inventory off ends it.
+  await syncCrmFeed(clientId, before.on.crm && (before.on.inventory || on), by);
   const told = await queueDoors(clientId, version, m => before.on[m] ? 'connect' : null);
   const { kick } = await import('./connect');
   kick(clientId, { by, source: 'console', changed: { on: on ? ['boutique'] : [], off: on ? [] : ['boutique'] } });
@@ -269,6 +285,24 @@ export async function crmShopOfTenant(tenantIn: string) {
   return crm ? { clientId: l.clientId, tenant, active: true as const } : null;
 }
 
+/**
+ * Put back any CRM feed a module change dropped that should be on (22 Dec 2026): CRM on, data here (Inventory or Boutique
+ * on), and no feed. Before the Boutique rule, switching Inventory off for a boutique dropped its feed (jyoti-atelier,
+ * 12:39); this mends such shops when the server starts. It only adds what is missing; nothing on is switched off.
+ */
+export async function reconcileCrmFeeds() {
+  const crmOn = await prisma.clientModule.findMany({ where: { module: 'crm', on: true }, select: { clientId: true } });
+  const mended: string[] = [];
+  for (const { clientId } of crmOn) {
+    if (!(await dataInInventory(clientId))) continue;
+    if (await prisma.moduleSubscription.findUnique({ where: { clientId_module: { clientId, module: 'crm' } }, select: { clientId: true } })) continue;
+    await syncCrmFeed(clientId, true, null);
+    mended.push(clientId);
+  }
+  if (mended.length) console.log(`[modules] CRM feed put back for ${mended.join(', ')} (CRM on, data kept here)`);
+  return mended;
+}
+
 async function syncCrmFeed(clientId: string, want: boolean, by: By) {
   const sub = await prisma.moduleSubscription.findUnique({ where: { clientId_module: { clientId, module: 'crm' } } });
   if (want && !sub) {
@@ -288,7 +322,7 @@ export async function pictureOf(clientId: string, extra: { by?: By; source?: Sou
     prisma.clientSettings.findUnique({ where: { clientId }, select: { businessName: true } }),
     prisma.user.findFirst({ where: { clientId, roles: { some: { role: { name: 'SUPER_ADMIN' } } } }, orderBy: { createdAt: 'asc' }, select: { name: true, email: true, phone: true } }),
     prisma.platformClient.findUnique({ where: { clientId }, select: { owner: true } }),
-    s.on.inventory ? prisma.stockLocation.findMany({ where: { clientId, active: true }, select: { id: true, code: true, name: true }, orderBy: { createdAt: 'asc' } }) : Promise.resolve([]),
+    s.on.inventory || s.on.boutique ? prisma.stockLocation.findMany({ where: { clientId, active: true }, select: { id: true, code: true, name: true }, orderBy: { createdAt: 'asc' } }) : Promise.resolve([]),
     boutiqueTenantOf(clientId)
   ]);
   return {

@@ -64,7 +64,7 @@ async function answered(clientId: string, modules: string[], ms = 60_000) {
   return Object.fromEntries(rows.map(r => [r.module, { status: r.status, action: r.action, version: r.version, error: r.lastError }]));
 }
 const newClient = async (tag: string, modules: string[]) => {
-  const r = await con('POST', '/clients', { companyName: `OS ${tag} ${S}`, adminName: `Owner ${tag}`, adminEmail: `os-${tag.toLowerCase()}-${S}@example.invalid`, ownerPhone: '9848012345', modules });
+  const r = await con('POST', '/clients', { companyName: `OS ${tag} ${S}`, adminName: `Owner ${tag}`, adminEmail: `os-${tag.toLowerCase()}-${S}@example.invalid`, ownerPhone: '9848012345', sells: 'BOTH', modules });
   if (r.data?.clientId) made.push(r.data.clientId);
   return r;
 };
