@@ -20,7 +20,8 @@ import { factorOf, toBase, unitOf } from '../../lib/units';
 
 export type Db = Prisma.TransactionClient;
 /** Who is doing it: the shop, and the person (a user id from Inventory, a name from the boutique app). */
-export type Actor = { clientId: string; userId?: string | null; name?: string | null };
+/** mayAddProducts: may make new products from "Receive on credit" (product:create). Unset = may not. */
+export type Actor = { clientId: string; userId?: string | null; name?: string | null; mayAddProducts?: boolean };
 
 export const problem = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 

@@ -5,6 +5,7 @@ import {
   shown, toBaseQty, toPaise, unitWord
 } from './rules';
 import { lockDelivery as lockItemsThenDelivery, moneyOf, refreshStatus, releaseHolds } from './status';
+import { checkNewItem, makeNewItem, NewItemIn } from './new-items';
 
 /**
  * Receiving, adding to, extending, cancelling, losses, payments and settling a credit delivery. Every function takes
@@ -12,7 +13,7 @@ import { lockDelivery as lockItemsThenDelivery, moneyOf, refreshStatus, releaseH
  * open one. A delivery row is locked (FOR UPDATE) before it is changed, so two people settling at once settle once.
  */
 
-type LineIn = { variantId: string; quantity: unknown; agreedPrice: unknown };
+type LineIn = { variantId?: string; newItem?: NewItemIn; quantity: unknown; agreedPrice: unknown };
 
 async function lockDelivery(tx: Db, clientId: string, id: string) {
   await lockItemsThenDelivery(tx, clientId, id);
@@ -32,13 +33,30 @@ async function itemOf(tx: Db, clientId: string, variantId: string) {
 const nameOf = (v: { sku: string; product: { title: string } }) => `${v.product.title} (${v.sku})`;
 
 /** Lines as given -> checked, in base units and paise. Refused in words: none, too many, twice, 0 or less, a price of 0. */
-async function checkLines(tx: Db, clientId: string, raw: unknown) {
+async function checkLines(tx: Db, a: Actor, raw: unknown, newProductIds: string[] = []) {
+  const clientId = a.clientId;
   if (!Array.isArray(raw) || !raw.length) throw problem('Add at least one item: what came, how many, and the agreed price each.');
   if (raw.length > 200) throw problem('At most 200 items in one delivery.');
+  // New items (22 Dec 2026) are all checked before the first is made, so a wrong line names itself and makes nothing.
+  const fresh = new Map<number, ReturnType<typeof checkNewItem>>();
+  let k = 0;
+  (raw as LineIn[]).forEach((l, i) => { if (l?.newItem && !l?.variantId) fresh.set(i, checkNewItem(l.newItem, a, ++k)); });
   const seen = new Set<string>();
   const out: { variantId: string; base: number; pricePaise: number; v: Awaited<ReturnType<typeof itemOf>> }[] = [];
-  for (const l of raw as LineIn[]) {
-    const v = await itemOf(tx, clientId, String(l?.variantId ?? ''));
+  for (const [i, l] of (raw as LineIn[]).entries()) {
+    let variantId = String(l?.variantId ?? '');
+    const make = fresh.get(i);
+    if (make) {
+      // Quantity and price checked first, so a delivery refused for a typo makes no product.
+      const base = toBaseQty(l?.quantity, 'PIECE');
+      if (base == null || base <= 0) throw problem(`How many pieces of ${make.title} came? Enter a whole number more than 0.`);
+      const p = toPaise(l?.agreedPrice);
+      if (p == null || p <= 0) throw problem(`Enter the agreed price for ${make.title}: what the shop pays the supplier for each one it sells (more than ₹0).`);
+      const made = await makeNewItem(tx, a, make);
+      newProductIds.push(made.productId);
+      variantId = made.variantId;
+    }
+    const v = await itemOf(tx, clientId, variantId);
     if (seen.has(v.id)) throw problem(`${nameOf(v)} is listed twice. Put its pieces on one line.`);
     seen.add(v.id);
     if (v.product.isService) throw problem(`${nameOf(v)} is a service (no stock), so it cannot come on credit.`);
@@ -67,7 +85,7 @@ async function checkSeparate(tx: Db, clientId: string, supplierId: string, v: Aw
   const stock = await tx.inventoryStock.aggregate({ where: { variantId: v.id }, _sum: { quantity: true } });
   const own = (stock._sum.quantity ?? 0) - lines.reduce((n, l) => n + Math.max(0, leftOf(l)), 0);
   if (own > 0) {
-    throw problem(`${nameOf(v)} already has ${shown(own, v.product.soldBy)} of your own ${unitWord(v.product.soldBy, own)}. Put ${supplierName}'s pieces under a separate item (a new product or colour), so it is always clear whose piece was sold.`, 409);
+    throw problem(`${nameOf(v)} already has ${shown(own, v.product.soldBy)} of your own ${unitWord(v.product.soldBy, own)}. Put ${supplierName}'s pieces under a separate item (press New item in Receive on credit), so it is always clear whose piece was sold.`, 409);
   }
 }
 
@@ -124,7 +142,8 @@ export async function receive(tx: Db, a: Actor, input: ReceiveInput, now = new D
   if (!store) throw problem(input.storeId ? 'That store is not in this shop, or it has been removed.' : 'Add a store first.', 404);
   const dueAt = dueFrom(input, supplier.creditDays, now);
   if (dueAt <= now) throw problem('The due date has passed. Choose a date from today on.');
-  const lines = await checkLines(tx, a.clientId, input.lines);
+  const newProductIds: string[] = [];
+  const lines = await checkLines(tx, a, input.lines, newProductIds);
   for (const l of lines) await checkSeparate(tx, a.clientId, supplier.id, l.v, supplier.name);
 
   const number = await generateSequentialCode(a.clientId, 'CR', 'CONSIGNMENT', tx as any);
@@ -142,7 +161,7 @@ export async function receive(tx: Db, a: Actor, input: ReceiveInput, now = new D
     await move(tx, a, c, l.variantId, store.id, l.base, 'SUPPLIER_DELIVERY', l.pricePaise / 100 / factor(l.v.product.soldBy), `On credit from ${supplier.name} (${number})`);
     await tx.consignmentEvent.create({ data: { clientId: a.clientId, consignmentId: c.id, lineId: line.id, variantId: l.variantId, kind: 'RECEIVED', quantity: l.base, locationId: store.id, createdBy: a.userId ?? null, actorName: a.name ?? null } });
   }
-  return { id: c.id, repeat: false, warnings: warningsFor(now, dueAt) };
+  return { id: c.id, repeat: false, warnings: warningsFor(now, dueAt), newProductIds };
 }
 
 export function warningsFor(receivedAt: Date, dueAt: Date) {
@@ -158,7 +177,8 @@ export async function addLines(tx: Db, a: Actor, id: string, raw: unknown) {
   if (c.status === 'DUE') throw problem(`${c.number} is past its due date. Extend it first, or receive the new pieces as a new delivery.`, 409);
   if (c.status !== 'OPEN') throw problem(`${c.number} is closed. Receive the new pieces as a new delivery.`, 409);
   const supplier = (await tx.supplier.findFirst({ where: { id: c.supplierId } }))!;
-  const lines = await checkLines(tx, a.clientId, raw);
+  const newProductIds: string[] = [];
+  const lines = await checkLines(tx, a, raw, newProductIds);
   for (const l of lines) {
     const had = c.lines.find(x => x.variantId === l.variantId);
     if (had && had.agreedPricePaise !== l.pricePaise) {
@@ -175,7 +195,7 @@ export async function addLines(tx: Db, a: Actor, id: string, raw: unknown) {
     await tx.consignmentEvent.create({ data: { clientId: a.clientId, consignmentId: c.id, lineId: line.id, variantId: l.variantId, kind: 'RECEIVED', quantity: l.base, locationId: c.locationId, createdBy: a.userId ?? null, actorName: a.name ?? null } });
   }
   await refreshStatus(tx, c.id);
-  return { id: c.id };
+  return { id: c.id, newProductIds };
 }
 const factor = (soldBy: unknown) => 1 / shown(1, soldBy);
 

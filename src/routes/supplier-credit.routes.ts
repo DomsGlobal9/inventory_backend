@@ -4,6 +4,8 @@ import { requirePermission } from '../middleware/permission.middleware';
 import { prisma } from '../lib/prisma';
 import * as credit from '../services/supplier-credit';
 import { respondWithError } from '../utils/respondWithError';
+import { grants, holdsEverything } from '../config/permissions';
+import { shareNewWithBoutique } from '../services/boutique';
 
 /**
  * Suppliers on credit -- sale or return (PLAN-supplier-credit.md, 30 Nov 2026), for Inventory's own screens:
@@ -15,7 +17,9 @@ router.use(tenantMiddleware);
 
 const actor = (req: Request): credit.Actor => {
   const u = (req as any).user ?? {};
-  return { clientId: (req as any).clientId as string, userId: u.id ?? u.userId ?? null, name: u.name ?? null };
+  // New products from "Receive on credit" (22 Dec 2026) need product:create, as on Add product.
+  const mayAddProducts = holdsEverything(u.permissions, u.roles) || grants(u.permissions || [], 'product:create');
+  return { clientId: (req as any).clientId as string, userId: u.id ?? u.userId ?? null, name: u.name ?? null, mayAddProducts };
 };
 const read = (fn: (req: Request) => Promise<unknown>) => async (req: Request, res: Response) => {
   try { res.json({ success: true, data: await fn(req) }); } catch (e: any) { return respondWithError(res, e, { status: 400 }); }
@@ -26,6 +30,9 @@ const write = (fn: (tx: any, a: credit.Actor, req: Request) => Promise<{ id: str
     try {
       const a = actor(req);
       const r = await prisma.$transaction(tx => fn(tx, a, req), { timeout: 120_000, maxWait: 20_000 });
+      // New products made with the delivery reach the boutique app, as "Add many" does (after the commit: it reads them).
+      const made = Array.isArray(r.newProductIds) ? r.newProductIds as string[] : [];
+      for (const pid of made) await shareNewWithBoutique(a.clientId, pid);
       const delivery = await credit.getDelivery(a, r.id);
       res.status(r.repeat ? 200 : status).json({ success: true, data: { ...delivery, warnings: r.warnings ?? [], ...(r.repeat ? { repeat: true } : {}) } });
     } catch (e: any) { return respondWithError(res, e, { status: 400 }); }
