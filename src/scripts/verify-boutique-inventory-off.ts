@@ -80,7 +80,12 @@ async function main() {
     check('the feed comes back', await feed(C));
     await prisma.moduleSubscription.deleteMany({ where: { clientId: C, module: 'crm' } });
     const mended = await modules.reconcileCrmFeeds();
-    check('reconcileCrmFeeds puts a dropped feed back', mended.includes(C) && await feed(C), mended);
+    const vBefore = (await prisma.platformClient.findUnique({ where: { clientId: C }, select: { version: true } }))?.version ?? 0;
+    await prisma.moduleSubscription.deleteMany({ where: { clientId: C, module: 'crm' } });
+    const mended2 = await modules.reconcileCrmFeeds();
+    const told = await prisma.moduleConnect.findUnique({ where: { clientId_module: { clientId: C, module: 'crm' } } });
+    check('reconcileCrmFeeds puts a dropped feed back', mended.includes(C) && mended2.includes(C) && await feed(C), { mended, mended2 });
+    check('...and CRM is told again with a newer version (so it catches up)', told?.action === 'connect' && (told?.version ?? 0) > vBefore, { told, vBefore });
     const again = await modules.reconcileCrmFeeds();
     check('run again: nothing more to mend for this shop', !again.includes(C), again);
 

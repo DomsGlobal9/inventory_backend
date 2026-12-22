@@ -297,6 +297,14 @@ export async function reconcileCrmFeeds() {
     if (!(await dataInInventory(clientId))) continue;
     if (await prisma.moduleSubscription.findUnique({ where: { clientId_module: { clientId, module: 'crm' } }, select: { clientId: true } })) continue;
     await syncCrmFeed(clientId, true, null);
+    // CRM is told the picture again with a newer version (22 Dec 2026, agreed with CRM): it answers "the feed came back"
+    // with a catch-up copy from where it last read, so changes made while the feed was gone are not lost. Nothing manual.
+    const version = (await prisma.platformClient.update({ where: { clientId }, data: { version: { increment: 1 } }, select: { version: true } }).catch(() => null))?.version;
+    if (version) {
+      await queueDoors(clientId, version, m => (m === 'crm' ? 'connect' : null));
+      const { kick } = await import('./connect');
+      kick(clientId, { by: null, source: 'backfill', changed: { on: [], off: [] } });
+    }
     mended.push(clientId);
   }
   if (mended.length) console.log(`[modules] CRM feed put back for ${mended.join(', ')} (CRM on, data kept here)`);
