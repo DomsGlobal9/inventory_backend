@@ -15,6 +15,21 @@ Production runs on the **Dell server in Docker, no longer on Render**: `https://
 - The database is `postgres-prod` on the server. The old copy in Supabase is stale.
 - `render.yaml` and the Render steps below are kept for reference only.
 
+## Engine versions (22 Dec 2026)
+
+- **`engine/Dockerfile` (production): Evolution 2.3.8** with our three patches. 2.3.8 stops numbers silently not
+  receiving messages (or getting them hours late) and dropping every ~50 minutes. Still Baileys 7.0.0-rc.9.
+- **`engine/Dockerfile.safe-baileys` (TEST ONLY): Evolution 2.3.8 with Baileys 7.0.2.** rc.9 has published security
+  problems (one critical: message and history spoofing; also remote crashes, re-sent messages, an unchecked server
+  certificate, link-preview and media requests to hosts a sender picks), all fixed in 7.0.2. Our QR and Unlink fixes
+  are rewritten for it in `engine/baileys-7.0.2/`; libsignal 6 no longer logs keys (checked at build).
+  Built and started on an empty database on 22 Dec: it reaches WhatsApp and shows a QR. **Not yet linked:** before it
+  replaces production, link a SPARE number and test send, ticks, STOP, a door QR, Unlink. Never the ScaleEzy or a
+  shop number while production runs (two engines on one number log it out).
+- Not 7.1.1 to 7.2.1 (critical GHSA-gr39-hf76-ppfv). Evolution 2.4.0 (Baileys 7.2) is still a release candidate and
+  needs licence activation.
+
+
 One service owns every WhatsApp number ScaleEzy uses and sends through the WhatsApp engine
 (Evolution API). Modules (Inventory now; CRM and Marketing later) never talk to the engine; they
 call this service with their own key.

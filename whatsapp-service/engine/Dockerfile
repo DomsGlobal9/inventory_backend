@@ -1,7 +1,9 @@
-# The WhatsApp engine ScaleEzy runs: Evolution API 2.3.7 with the QR-linking fix applied.
+# The WhatsApp engine ScaleEzy runs: Evolution API 2.3.8 with the QR-linking fix applied.
+# 2.3.8 (23 Nov 2026) acknowledges WhatsApp's <status> stanzas: numbers no longer stop receiving or get
+# messages hours late, and no longer drop every ~50 minutes. It is still Baileys 7.0.0-rc.9: see Dockerfile.safe-baileys.
 # Remove the patch once an Evolution release ships a Baileys that handles companion_reg_refresh.
 # Pinned by digest: the tag alone could be re-pushed, and the patch must see exactly this code.
-FROM evoapicloud/evolution-api:v2.3.7@sha256:1bd8afc4a6cf48822e6cf02469aeae7bd35a12a6b616eacd1291926307f4d339
+FROM evoapicloud/evolution-api:v2.3.8@sha256:b2712c06caf333c7a7ade3bbbdd25f70c32abb74537ec75f786c24c99675deb3
 
 COPY patch-pairing.cjs /tmp/patch-pairing.cjs
 RUN node /tmp/patch-pairing.cjs && rm /tmp/patch-pairing.cjs

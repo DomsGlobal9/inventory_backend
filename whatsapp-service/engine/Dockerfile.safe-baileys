@@ -1,0 +1,22 @@
+# TEST ONLY until linked and tried on a spare number: Evolution API 2.3.8 with Baileys 7.0.2.
+#
+# Evolution 2.3.8 ships Baileys 7.0.0-rc.9, which has published security problems: a critical message and
+# history spoofing (GHSA-qvv5-jq5g-4cgg), remote crashes, re-sent messages, an unchecked server certificate
+# and link-preview/media requests to hosts a sender picks (all fixed in 7.0.2). 7.0.2 is the nearest safe
+# version to rc.9: every Baileys name Evolution uses is still there, and the incoming <status> stanza is
+# handled by Baileys itself (2.3.8 had to patch that into rc.9). Not 7.1.1 to 7.2.1 (GHSA-gr39-hf76-ppfv),
+# and not 7.2.x yet: Evolution reworked its pairing and reconnecting for 7.2 only in 2.4.0.
+FROM evoapicloud/evolution-api:v2.3.8@sha256:b2712c06caf333c7a7ade3bbbdd25f70c32abb74537ec75f786c24c99675deb3
+
+# --ignore-scripts: 2.3.8's own postinstall would try to apply its rc.9 patch to 7.0.2.
+RUN cd /evolution && npm install baileys@7.0.2 --no-save --ignore-scripts --no-audit --no-fund \
+ && node -e "const v=require('/evolution/node_modules/baileys/package.json').version; if (v!=='7.0.2') { console.error('baileys is '+v); process.exit(1) }"
+
+COPY baileys-7.0.2/patch-pairing.cjs /tmp/patch-pairing.cjs
+RUN node /tmp/patch-pairing.cjs && rm /tmp/patch-pairing.cjs
+
+COPY baileys-7.0.2/patch-logout.cjs /tmp/patch-logout.cjs
+RUN node /tmp/patch-logout.cjs && rm /tmp/patch-logout.cjs
+
+COPY baileys-7.0.2/check-quiet-keys.cjs /tmp/check-quiet-keys.cjs
+RUN node /tmp/check-quiet-keys.cjs && rm /tmp/check-quiet-keys.cjs
