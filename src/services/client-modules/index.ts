@@ -303,6 +303,33 @@ export async function reconcileCrmFeeds() {
   return mended;
 }
 
+/**
+ * Re-link the till of a boutique whose Inventory was switched off before the Boutique rule (22 Dec 2026, jyoti-atelier:
+ * POS was told [pos, crm, boutique] at 12:39 and Inventory retired its till keys). Only POS on + Inventory OFF + Boutique ON
+ * with no working till key: POS is told the picture again with a newer version, so the POS switch makes a fresh key and
+ * hands it over (pos-switch connect). A shop with Inventory on is the key doctor's, and never touched here.
+ */
+export async function reconcileBoutiquePosLinks() {
+  const posOn = await prisma.clientModule.findMany({ where: { module: 'pos', on: true }, select: { clientId: true } });
+  const relinked: string[] = [];
+  for (const { clientId } of posOn) {
+    const rows = await prisma.clientModule.findMany({ where: { clientId, module: { in: ['inventory', 'boutique'] } }, select: { module: true, on: true } });
+    const inventoryOff = rows.some(r => r.module === 'inventory' && !r.on);
+    const boutiqueOn = rows.some(r => r.module === 'boutique' && r.on);
+    if (!inventoryOff || !boutiqueOn) continue;
+    const { POS_ONLY } = await import('../../utils/posConnection');
+    const working = await prisma.storefrontConnection.count({ where: { clientId, ...POS_ONLY, name: 'POS', status: { in: ['ACTIVE', 'PENDING_SYNC'] } } as any });
+    if (working) continue;
+    const version = (await prisma.platformClient.update({ where: { clientId }, data: { version: { increment: 1 } }, select: { version: true } })).version;
+    await queueDoors(clientId, version, m => (m === 'pos' ? 'connect' : null));
+    const { kick } = await import('./connect');
+    kick(clientId, { by: null, source: 'backfill', changed: { on: [], off: [] } });
+    relinked.push(clientId);
+  }
+  if (relinked.length) console.log(`[modules] till link re-sent to POS for ${relinked.join(', ')} (Boutique on, Inventory off, no till key)`);
+  return relinked;
+}
+
 async function syncCrmFeed(clientId: string, want: boolean, by: By) {
   const sub = await prisma.moduleSubscription.findUnique({ where: { clientId_module: { clientId, module: 'crm' } } });
   if (want && !sub) {

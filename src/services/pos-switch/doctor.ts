@@ -80,8 +80,11 @@ export async function checkShop(clientId: string, opts: { oldKeyUsed?: boolean; 
   const now = opts.now ?? Date.now();
   if (!posSwitchConfigured()) return { clientId, action: 'skipped', why: 'POS is not set up on this server' };
   // One-switch onboarding (26 Nov 2026): a client whose record says POS or Inventory is off has no till key to mend.
-  const recorded = await prisma.clientModule.findMany({ where: { clientId, module: { in: ['pos', 'inventory'] } }, select: { module: true, on: true } });
-  if (recorded.some(r => !r.on)) return { clientId, action: 'skipped', why: 'POS or Inventory is switched off for this client' };
+  // Inventory off with Boutique on still has a till key (its data is here, 22 Dec 2026): only "no data here" skips.
+  const recorded = await prisma.clientModule.findMany({ where: { clientId, module: { in: ['pos', 'inventory', 'boutique'] } }, select: { module: true, on: true } });
+  const off = (m: string) => recorded.some(r => r.module === m && !r.on);
+  const boutiqueOn = recorded.some(r => r.module === 'boutique' && r.on);
+  if (off('pos') || (off('inventory') && !boutiqueOn)) return { clientId, action: 'skipped', why: 'POS is switched off, or this client keeps no data in Inventory' };
   const finding = await diagnose(clientId, now, opts.oldKeyUsed);
   if (!finding) return { clientId, action: 'healthy' };
 

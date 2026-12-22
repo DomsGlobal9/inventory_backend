@@ -143,7 +143,9 @@ export async function switchOn(clientId: string, by: By, givenOwner?: Partial<Ow
  */
 export async function connect(clientId: string, body: Record<string, any>, by: By | null) {
   if (!posSwitchConfigured()) fail(503, 'POS is not set up here yet (POS_API_URL and Inventory\'s service key).');
-  const withInventory = Array.isArray(body.modules) && body.modules.includes('inventory');
+  // The till reads items, stock and bills from Inventory while Inventory OR Boutique is on (22 Dec 2026: the Boutique
+  // app keeps its data here, so a boutique with Inventory switched off keeps its till key and link; agreed with POS).
+  const withInventory = Array.isArray(body.modules) && (body.modules.includes('inventory') || body.modules.includes('boutique'));
   const working = await prisma.storefrontConnection.findMany({ where: { clientId, ...POS_ONLY, name: SWITCH_TILL_NAME, status: { in: ['ACTIVE', 'PENDING_SYNC'] } } as any, select: { id: true } });
   let fresh: { id: string; key: string; keyPrefix: string } | null = null;
   if (withInventory && !working.length) {

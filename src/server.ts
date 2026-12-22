@@ -318,7 +318,7 @@ app.listen(PORT, () => {
     startModuleConnects();
     // A boutique whose Inventory was switched off keeps its CRM feed (its data is here); one dropped before that rule is
     // put back (services/client-modules reconcileCrmFeeds, 22 Dec 2026).
-    void import('./services/client-modules').then(m => m.reconcileCrmFeeds()).catch(e => console.error('[modules] CRM feed check failed', e?.message ?? e));
+    void import('./services/client-modules').then(async m => { await m.reconcileCrmFeeds(); await m.reconcileBoutiquePosLinks(); }).catch(e => console.error('[modules] CRM feed / till link check failed', e?.message ?? e));
     // Every customer of a shop with CRM on gets CRM's id (waits quietly until both sides are set up).
     CrmLinkWorker.start();
     HousekeepingScheduler.start();
