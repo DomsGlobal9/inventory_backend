@@ -102,7 +102,15 @@ export async function byIds(clientId: string, table: string, rawIds: unknown) {
   let rows: any[] = await delegate(spec).findMany({ where: { clientId, id: { in: ids }, ...(spec.notDeleted ? { deletedAt: null } : {}) }, ...spec.args });
   if (spec.after) rows = await spec.after(clientId, rows);
   const have = new Set(rows.map(r => r.id));
-  return { rows, gone: ids.filter(id => !have.has(id)) };
+  const gone = ids.filter(id => !have.has(id));
+  // Customers: when each one gone by deletedAt (erased, or joined away) was deleted -- CRM keys its "removed" event on
+  // it, so joined away, brought back by Undo and deleted again is a new event. This shop's only; hard-deleted ones and
+  // another shop's ids are just gone (23 Dec 2026, CRM's ask).
+  if (table === 'customers' && gone.length) {
+    const soft = await prisma.customer.findMany({ where: { clientId, id: { in: gone }, deletedAt: { not: null } }, select: { id: true, deletedAt: true } });
+    return { rows, gone, deleted: Object.fromEntries(soft.map(c => [c.id, c.deletedAt!.toISOString()])) };
+  }
+  return { rows, gone };
 }
 
 /** The rows after a cursor ("<ISO time>|<id>"), in (by, id) order; `next` is the cursor for the next page, or null. */

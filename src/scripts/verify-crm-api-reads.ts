@@ -74,6 +74,15 @@ async function main() {
   check('gone: the made-up id', gone.has('not-a-real-id'));
   check(deletedBill ? 'gone: a deleted bill' : '(no deleted bill here to test)', !deletedBill || gone.has(deletedBill.id));
   check(foreign ? 'gone: another shop\'s bill (never shown)' : '(no other shop to test)', !foreign || (gone.has(foreign.id) && !r1.data.data.rows.some((r: any) => r.id === foreign.id)));
+  const delCust = await prisma.customer.findFirst({ where: { clientId: SHOP, deletedAt: { not: null } }, select: { id: true, deletedAt: true } });
+  const liveCust = await prisma.customer.findFirst({ where: { clientId: SHOP, deletedAt: null }, select: { id: true } });
+  const foreignCust = await prisma.customer.findFirst({ where: { clientId: { not: SHOP }, deletedAt: { not: null } }, select: { id: true } });
+  if (delCust && liveCust) {
+    const rc = await call(at(`/rows/customers?ids=${[liveCust.id, delCust.id, ...(foreignCust ? [foreignCust.id] : []), 'not-a-real-id'].join(',')}`));
+    const d = rc.data?.data?.deleted ?? {};
+    check('customers by ids: a deleted one is gone, with when it was deleted', rc.status === 200 && rc.data.data.gone.includes(delCust.id) && d[delCust.id] === delCust.deletedAt!.toISOString(), brief(rc));
+    check('deleted names only this shop\'s soft-deleted ids (not made-up, not another shop\'s, not live ones)', Object.keys(d).length === 1 && !(liveCust.id in d), d);
+  } else check('(no deleted customer here to test)', true);
   const pts = await prisma.loyaltyEntry.findMany({ where: { clientId: SHOP, salesOrderId: { not: null } }, take: 2, select: { id: true, salesOrderId: true } });
   if (pts.length) {
     const r2 = await call(at(`/rows/loyalty_entries?ids=${pts.map(p => p.id).join(',')}`));
