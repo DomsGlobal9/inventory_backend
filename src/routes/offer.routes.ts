@@ -151,6 +151,27 @@ router.post('/:id/codes', requirePermission('offer:update'), async (req: Request
  * One route rather than three, because they are one decision with three answers and the guards
  * are identical. Archiving needs its own permission: it is the only one that cannot be undone.
  */
+// Delete retired offers that were never used (22 Dec 2026). Same right as retiring one (offer:archive).
+router.post('/retired/delete-unused', requirePermission('offer:archive'), async (req: Request, res: Response) => {
+  try {
+    const r = await offerService.deleteUnusedRetired(clientOf(req));
+    res.locals.auditAction = 'DELETED_UNUSED_RETIRED';
+    res.json({ success: true, data: r });
+  } catch (error) {
+    return respondWithError(res, error, { status: 400, message: 'Could not delete those offers.' });
+  }
+});
+
+router.delete('/:id', requirePermission('offer:archive'), async (req: Request, res: Response) => {
+  try {
+    const r = await offerService.deleteRetired(clientOf(req), String(req.params.id));
+    res.locals.auditAction = 'DELETED';
+    res.json({ success: true, data: r });
+  } catch (error) {
+    return respondWithError(res, error, { status: 400, message: 'Could not delete that offer.' });
+  }
+});
+
 router.post('/:id/status', requirePermission('offer:update'), async (req: Request, res: Response) => {
   try {
     const next = String(req.body?.status ?? '').toUpperCase();

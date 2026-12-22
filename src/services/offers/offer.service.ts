@@ -375,6 +375,47 @@ export class OfferService {
    * time did, and `effectiveStatus` derives it, so a merchant cannot "un-expire" something by
    * pressing a button instead of changing its dates.
    */
+  /**
+   * Delete a retired offer for good (22 Dec 2026, owner: "no option to delete retired offers"). Only one that was never
+   * used: a bill that took its discount keeps pointing at it (redemptions, the order's discount line), and those bills
+   * must go on showing what they took off. Refused too while its Shopify copy is still being taken off Shopify --
+   * deleting it then would leave the discount live there with nothing to remove it. Returns why not, in words.
+   */
+  async whyNotDelete(clientId: string, offer: { id: string; status: string; usageCount: number }) {
+    if (offer.status !== 'ARCHIVED') return 'Only a retired offer can be deleted. Retire it first.';
+    const used = offer.usageCount > 0
+      || (await prisma.offerRedemption.count({ where: { clientId, offerId: offer.id } })) > 0
+      || (await prisma.salesOrderDiscount.count({ where: { offerId: offer.id } })) > 0;
+    if (used) return 'This offer was used on bills, so it is kept: those bills still show the discount it gave. It stays under Retired.';
+    if ((await prisma.offerExternalMirror.count({ where: { clientId, offerId: offer.id } })) > 0) {
+      return 'Its Shopify copy is still being taken off Shopify. Try again in a few minutes.';
+    }
+    return null;
+  }
+
+  async deleteRetired(clientId: string, id: string) {
+    const offer = await prisma.offer.findFirst({ where: { id, clientId }, select: { id: true, name: true, status: true, usageCount: true } });
+    if (!offer) throw notFound('That offer no longer exists.');
+    const why = await this.whyNotDelete(clientId, offer);
+    if (why) throw conflict(why);
+    // Its targets, exclusions, codes and versions go with it (onDelete: Cascade).
+    const gone = await prisma.offer.deleteMany({ where: { id, clientId, status: 'ARCHIVED', usageCount: 0 } });
+    if (!gone.count) throw conflict('Somebody changed this offer at the same moment. Refresh to see where it got to.');
+    return { id, name: offer.name };
+  }
+
+  /** Every retired offer never used, deleted at once; the ones that must stay are counted, not failed. */
+  async deleteUnusedRetired(clientId: string) {
+    const retired = await prisma.offer.findMany({ where: { clientId, status: 'ARCHIVED' }, select: { id: true, name: true, status: true, usageCount: true } });
+    let deleted = 0, kept = 0;
+    for (const o of retired) {
+      if (await this.whyNotDelete(clientId, o)) { kept++; continue; }
+      const gone = await prisma.offer.deleteMany({ where: { id: o.id, clientId, status: 'ARCHIVED', usageCount: 0 } });
+      gone.count ? deleted++ : kept++;
+    }
+    return { deleted, kept };
+  }
+
   async setStatus(clientId: string, id: string, next: 'ACTIVE' | 'PAUSED' | 'ARCHIVED', userId?: string) {
     const offer = await prisma.offer.findFirst({ where: { id, clientId }, include: { targets: true, exclusions: true } });
     if (!offer) throw notFound('That offer no longer exists.');
