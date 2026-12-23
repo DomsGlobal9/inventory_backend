@@ -9,10 +9,10 @@ import { badRequest } from '../../utils/httpError';
  *   hearts()   how many pieces a phone liked lately, and which
  * The same rules CRM's own SQL used, so CRM's answers do not change: price is the variant's selling price, else the
  * product's base price, per metre (x100) or per kilogram (x1000) for measured goods; "new in" is on a purchase receipt
- * in the last 14 days; "liked" is liked_at set, within the days asked; a phone is matched on its digits.
+ * in the last 21 days (CRM's own rule since 11 Nov 2026); "liked" is liked_at set, within the days asked; a phone is matched on its digits.
  */
 
-const NEW_IN_DAYS = 14;
+const NEW_IN_DAYS = 21;
 const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '');
 /** The phone key CRM keeps: the last 10 digits. */
 const phoneKey = (v: unknown) => { const d = digits(v); return d.length >= 10 ? d.slice(-10) : ''; };
