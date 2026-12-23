@@ -9,7 +9,7 @@
  *   npx ts-node src/scripts/verify-auth-signup-leads.ts
  */
 const BASE = process.env.TEST_API_URL || 'http://localhost:4006/api/v1';
-const PLATFORM_EMAIL = 'platform-admin@scaleezy.com';
+const PLATFORM_EMAIL = process.env.TEST_PLATFORM_EMAIL || 'platform-admin@scaleezy.com';
 const PLATFORM_PASSWORD = process.env.TEST_PLATFORM_PASSWORD || 'PlatformAdmin123!';
 
 const stamp = Date.now();
@@ -221,7 +221,8 @@ async function main() {
 
   // ─── LEADS: conversion ──────────────────────────────────────────────────────
   console.log('\nLEADS -- conversion');
-  const convert = await call('POST', `/admin/leads/${leadId}/convert`, {}, admin);
+  // The form was sent without choosing apps, so ScaleEzy chooses them here (23 Dec 2026).
+  const convert = await call('POST', `/admin/leads/${leadId}/convert`, { modules: ['inventory'], sells: 'BOTH' }, admin);
   check('convert creates a workspace', convert.status === 201, `got ${convert.status}`);
 
   const creds = convert.json?.data;

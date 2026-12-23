@@ -1,7 +1,11 @@
 import { LeadStatus, Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { platformAdminService } from './platform-admin.service';
+import { normalisePhone } from '../lib/phone';
+import { makeClient, readOnboardingForm } from './onboarding';
 import { signupVerify, SignupVerifyError } from './signup-verify';
+
+/** Leads whose shop is being made this moment. */
+const converting = new Set<string>();
 
 /**
  * Signup enquiries from the public marketing form.
@@ -18,6 +22,8 @@ export class LeadService {
     email: string;
     phone: string;
     message?: string;
+    modules?: string[];
+    sells?: string | null;
     sourceIp?: string;
     userAgent?: string;
   }) {
@@ -58,6 +64,8 @@ export class LeadService {
         phone: data.phone.trim(),
         phoneVerified: proved,
         message: data.message?.trim() || null,
+        modules: data.modules ?? [],
+        sells: data.sells ?? null,
         sourceIp: data.sourceIp || null,
         userAgent: data.userAgent?.slice(0, 500) || null
       }
@@ -136,7 +144,14 @@ export class LeadService {
    * the Onboarding screen produces. Guarded against double-conversion, which would otherwise
    * create a second workspace and orphan the first.
    */
-  async convert(id: string, overrides?: { companyName?: string; adminName?: string; adminEmail?: string; phone?: string }) {
+  async convert(id: string, overrides: { companyName?: string; adminName?: string; adminEmail?: string; phone?: string; modules?: string[]; sells?: string | null } = {}, admin?: { id?: string; name?: string }) {
+    // Two presses at once (two tabs, two people) would each pass the check below and make two shops.
+    if (converting.has(id)) throw Object.assign(new Error('This shop is being made right now. Refresh in a moment to see it.'), { statusCode: 409 });
+    converting.add(id);
+    try { return await this.makeShop(id, overrides, admin); } finally { converting.delete(id); }
+  }
+
+  private async makeShop(id: string, overrides: Parameters<LeadService['convert']>[1] = {}, admin?: { id?: string; name?: string }) {
     const lead = await prisma.signupLead.findUnique({ where: { id } });
     if (!lead) throw Object.assign(new Error('Lead not found'), { statusCode: 404 });
     if (lead.status === LeadStatus.CONVERTED) {
@@ -146,14 +161,20 @@ export class LeadService {
       );
     }
 
-    const result = await platformAdminService.onboardClient(
-      overrides?.companyName?.trim() || lead.companyName,
-      overrides?.adminName?.trim() || lead.contactName,
-      overrides?.adminEmail?.trim() || lead.email,
-      // The number they gave -- and, since the form started asking for a code, proved. Overridable
-      // like the other three, because whoever converts the lead may be correcting a typo.
-      overrides?.phone?.trim() || lead.phone
-    );
+    // The number they gave -- and, since the form started asking for a code, proved. Overridable like the rest, because
+    // whoever converts the lead may be correcting a typo. A landline is the shop's phone but not the owner's mobile.
+    const phone = overrides.phone?.trim() || lead.phone;
+    const mobile = normalisePhone(phone);
+    const modules = overrides.modules ?? (lead.modules.length ? lead.modules : undefined);
+    const form = readOnboardingForm({
+      companyName: overrides.companyName?.trim() || lead.companyName,
+      adminName: overrides.adminName?.trim() || lead.contactName,
+      adminEmail: overrides.adminEmail?.trim() || lead.email,
+      ownerPhone: mobile.ok ? mobile.value : undefined, modules,
+      sells: overrides.sells ?? lead.sells
+    }, { mobileOptional: true });
+    if ('problem' in form) throw Object.assign(new Error(form.problem), { statusCode: 400 });
+    const result = await makeClient(form, admin, phone);
 
     // Recorded after onboarding succeeds: marking it converted first would strand the lead
     // in a state claiming a workspace that was never created.

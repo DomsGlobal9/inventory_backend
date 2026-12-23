@@ -59,7 +59,7 @@ async function main() {
   console.log('\nP. THE NUMBER REACHES THE NEW WORKSPACE');
 
   const id = await leadFor('plain', '+91 98480 22338');
-  const born: any = await leadService.convert(id);
+  const born: any = await leadService.convert(id, { modules: ['inventory'], sells: 'BOTH' });
   made.push(born.clientId);
 
   const settings = await prisma.clientSettings.findUnique({
@@ -79,7 +79,7 @@ async function main() {
 
   console.log('\nO. WHOEVER CONVERTS IT MAY CORRECT IT');
   const id2 = await leadFor('typo', '99999');
-  const fixed: any = await leadService.convert(id2, { phone: '+919000011122' });
+  const fixed: any = await leadService.convert(id2, { phone: '+919000011122', modules: ['inventory'], sells: 'BOTH' });
   made.push(fixed.clientId);
   const fixedSettings = await prisma.clientSettings.findUnique({
     where: { clientId: fixed.clientId }, select: { businessPhone: true }

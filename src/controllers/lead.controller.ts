@@ -75,7 +75,9 @@ export const updateLead = async (req: Request, res: Response, next: NextFunction
 export const convertLead = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const overrides = convertLeadSchema.parse(req.body || {});
-    const result = await leadService.convert(String(req.params.id), overrides);
+    const result = await leadService.convert(String(req.params.id), overrides, (req as any).platformAdmin);
+    // The new shop's name in the activity log, as Add a client writes it.
+    res.locals.auditTargetId = result.clientId;
     res.status(201).json({ success: true, data: result });
   } catch (error) {
     next(error);

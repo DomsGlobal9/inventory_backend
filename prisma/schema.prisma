@@ -2511,6 +2511,11 @@ model SignupLead {
   phone       String
   message     String? @db.Text
 
+  /// The apps the shop asked for (inventory, pos, crm, logistics) and what it sells, as chosen on the form
+  /// (23 Dec 2026). A wish, not a decision: ScaleEzy confirms both when the shop is made. Empty = not sure yet.
+  modules     String[] @default([])
+  sells       String?
+
   /// Whether the phone above was proved by a code sent to it on WhatsApp.
   ///
   /// False is not the same as "fake": a lead taken while ScaleEzy's own WhatsApp was down is

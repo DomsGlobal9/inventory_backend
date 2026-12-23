@@ -84,7 +84,7 @@ async function main() {
     companyName: `E2E lead ${STAMP}`, contactName: 'Anita', email: `e2e-lead-${STAMP}@example.com`, phone: '+919000012345'
   });
   delete process.env.SIGNUP_PHONE_PROOF;
-  const fromLead: any = await leadService.convert(leadId.id);
+  const fromLead: any = await leadService.convert(leadId.id, { modules: ['inventory'], sells: 'BOTH' });
   made.push(fromLead.clientId);
   check('converting a lead carries its number onto the new shop',
     (await shopNumber.current(fromLead.clientId)).phone === '+919000012345');
