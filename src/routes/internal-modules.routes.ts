@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { MODULES, ModuleName, moduleSubscriptions, eventsAfter } from '../services/module-outbox';
-import { sessionForToken } from '../controllers/auth.controller';
+import { sessionForToken, ticketFor, openWithTicket, endSessionOf } from '../controllers/auth.controller';
 import { cleanMoved } from '../services/crm-handover';
 import internalCrm from './internal-crm.routes';
 import internalLogistics from './internal-logistics.routes';
@@ -66,6 +66,25 @@ router.post('/session', needs('session:read'), async (req, res) => {
   const session = await sessionForToken(token);
   if (!session) return res.status(401).json({ success: false, authenticated: false });
   res.json(session);
+});
+
+/**
+ * One sign-in for Inventory and CRM (PLAN-one-login.md). CRM's server asks for a ticket that opens Inventory for its
+ * person, turns a ticket into CRM's sign-in, and ends a sign-in on that device. Only CRM: a ticket is made for one app.
+ */
+router.post('/session/ticket', needs('session:read'), needs('modules:crm'), async (req, res) => {
+  const out = await ticketFor(typeof req.body?.token === 'string' ? req.body.token : '', req.body?.app, req.body?.challenge);
+  return 'status' in out ? res.status(out.status).json(out.body) : res.json({ success: true, ticket: out.ticket });
+});
+router.post('/session/open', needs('session:read'), needs('modules:crm'), async (req, res) => {
+  const out = await openWithTicket('crm', req.body?.ticket, req.body?.verifier);
+  return 'status' in out ? res.status(out.status).json(out.body) : res.json({ success: true, token: out.token, session: out.session });
+});
+router.post('/session/end', needs('session:read'), needs('modules:crm'), async (req, res) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token : '';
+  if (!token) return res.status(400).json({ success: false, message: 'Send the user\'s token as "token".' });
+  await endSessionOf(token);
+  res.json({ success: true });
 });
 
 // A client without Inventory (26 Nov 2026): a module's calls about that shop answer 409 no_inventory (client-modules/gate).

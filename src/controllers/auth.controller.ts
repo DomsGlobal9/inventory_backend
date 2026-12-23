@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Request, Response } from 'express';
 import { crmHandover } from '../services/crm-handover';
 import { lockedFor, recordFailure, clearFailures, loginKey, tooManyMessage } from '../lib/loginThrottle';
@@ -9,6 +10,7 @@ import { WILDCARD_PERMISSION, expandPermissions, holdsEverything } from '../conf
 import { respondWithError } from '../utils/respondWithError';
 import { forgetIdentity } from '../lib/identityCache';
 import { recordAccountEvent } from '../services/security-log';
+import { appsOf, endSignIn, isChallenge, isTicketApp, makeTicket, SAY as APP_SAY, takeTicket, TicketApp } from '../services/app-switch';
 
 /** What a refused sign-in says (one sentence for every reason: it must not tell a stranger which part was wrong). */
 const SIGN_IN_REFUSED = 'The email or password is not right, or this login is switched off. Check both, or ask your shop owner.';
@@ -161,7 +163,11 @@ export const login = async (req: Request, res: Response) => {
       sessionVersion: user.sessionVersion
     });
 
-    await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastActiveAt: new Date() } });
+    const [, { modules, known }, shop] = await Promise.all([
+      prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastActiveAt: new Date() } }),
+      modulesOf(user.clientId),
+      workspacesWithNames([user.clientId])
+    ]);
 
     res.cookie('token', token, authCookieOptions);
 
@@ -178,7 +184,11 @@ export const login = async (req: Request, res: Response) => {
           name: user.name,
           email: user.email,
           roles,
-          permissions
+          permissions,
+          modules,
+          // The apps this person may open: one opens at once, two or more show "Choose your app".
+          apps: known ? appsOf({ permissions, roles }, modules) : undefined,
+          shopName: shop[0]?.businessName ?? null
         }
       }
     });
@@ -188,6 +198,9 @@ export const login = async (req: Request, res: Response) => {
 };
 
 export const logout = async (req: Request, res: Response) => {
+  // This device's sign-in ends in every ScaleEzy app it opened (services/app-switch). Never a reason to fail a sign-out.
+  const token = req.cookies?.token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '');
+  if (token) await endSessionOf(token).catch(err => console.error('auth: could not end the sign-in everywhere', err?.message));
   // Must match the attributes the cookie was set with, or the browser keeps it.
   //
   // Signing out does not end the account's other sign-ins: a shop that shares one login across tills
@@ -271,24 +284,30 @@ export const session = async (req: Request, res: Response) => {
  * The answer to "who is this?", built once: the app's /auth/session and the service route other
  * modules ask (CRM, /api/v1/internal/session) give exactly the same shape from the same checks.
  */
-async function modulesOf(clientId: string): Promise<string[]> {
+async function modulesOf(clientId: string): Promise<{ modules: string[]; known: boolean }> {
   // The one record of the client's modules (client_modules, 26 Nov 2026); a client with none recorded is Inventory plus
   // its feed subscriptions, as before. Inventory is listed only when on: a CRM-only client signs in here too.
   const [rows, subs] = await Promise.all([
-    prisma.clientModule.findMany({ where: { clientId }, select: { module: true, on: true } }).catch(() => []),
-    prisma.moduleSubscription.findMany({ where: { clientId }, select: { module: true }, orderBy: { module: 'asc' } }).catch(() => [])
+    prisma.clientModule.findMany({ where: { clientId }, select: { module: true, on: true } }).catch(() => null),
+    prisma.moduleSubscription.findMany({ where: { clientId }, select: { module: true }, orderBy: { module: 'asc' } }).catch(() => null)
   ]);
-  if (!rows.length) return ['inventory', ...subs.map(s => s.module).filter(m => m !== 'inventory')];
+  // Could not be read just now: the person still gets in, and nobody is told an app is off (`apps` is left out).
+  const known = !!rows && !!subs;
+  const feeds = (subs ?? []).map(s => s.module);
+  if (!rows?.length) return { known, modules: ['inventory', ...feeds.filter(m => m !== 'inventory')] };
   const on = new Set(rows.filter(r => r.on).map(r => r.module));
   if (!rows.some(r => r.module === 'inventory')) on.add('inventory');
-  for (const s of subs) on.add(s.module);
-  return ['inventory', 'pos', 'crm', 'boutique', 'logistics'].filter(m => on.has(m)).concat([...on].filter(m => !['inventory', 'pos', 'crm', 'boutique', 'logistics'].includes(m)));
+  // The Console's switch decides: a feed left behind does not turn a module back on.
+  const off = new Set(rows.filter(r => !r.on).map(r => r.module));
+  for (const m of feeds) if (!off.has(m)) on.add(m);
+  return { known, modules: ['inventory', 'pos', 'crm', 'boutique', 'logistics'].filter(m => on.has(m)).concat([...on].filter(m => !['inventory', 'pos', 'crm', 'boutique', 'logistics'].includes(m))) };
 }
 
 async function sessionBody(user: UserWithRoles) {
     const own = await prisma.user
       .findUnique({ where: { id: user.id }, select: { tourSeenAt: true, locationIds: true } })
       .catch(() => ({ tourSeenAt: new Date(0), locationIds: [] as string[] }));
+    const [{ modules, known }, shop] = await Promise.all([modulesOf(user.clientId), workspacesWithNames([user.clientId])]);
 
     return {
       success: true,
@@ -312,11 +331,16 @@ async function sessionBody(user: UserWithRoles) {
         )) // Inventory RBAC, not module entitlements
       },
       client: {
-        id: user.clientId
+        id: user.clientId,
+        name: shop[0]?.businessName ?? null
       },
       // Inventory always; 'crm' when the shop has switched ScaleEzy CRM on (module_subscriptions), so
       // the app shows "Open in CRM" where a feature has moved. Later modules join the same way.
-      modules: await modulesOf(user.clientId),
+      modules,
+      // The ScaleEzy apps THIS PERSON may open (services/app-switch): "Switch app" shows when there are two or more. Support
+      // looking at the shop from the Console stays in Inventory.
+      // Left out, never empty, when the shop's apps could not be read: CRM refuses on this list.
+      apps: !known ? undefined : user.signIn?.viaConsole ? appsOf(user, modules).filter(a => a === 'inventory') : appsOf(user, modules),
       // What CRM now does instead of Inventory for this shop (services/crm-handover), null without CRM:
       // e.g. profile -> the customer page shows offers, dates and delete read only, with a link to CRM.
       crmMoved: await crmHandover.get(user.clientId).catch(() => null)
@@ -328,6 +352,66 @@ export async function sessionForToken(token: string) {
   const found = await identityFromToken(token);
   return found.ok ? sessionBody(found.user) : null;
 }
+
+/** End the sign-in a token belongs to, in every app on that device. A token already refused has nothing to end. */
+export async function endSessionOf(token: string): Promise<void> {
+  const found = await identityFromToken(token);
+  if (found.ok && found.user.signIn) await endSignIn(found.user.signIn);
+}
+
+type Refused = { status: number; body: { success: false; reason?: string; authenticated?: false; message: string } };
+const refused = (status: number, message: string, reason?: string): Refused => ({ status, body: { success: false, ...(reason ? { reason } : {}), message } });
+
+/** A ticket that opens `app` for the person this token belongs to (PLAN-one-login.md). */
+export async function ticketFor(token: string, app: unknown, challenge: unknown): Promise<{ ticket: string } | Refused> {
+  if (!isTicketApp(app) || !isChallenge(challenge)) return refused(400, APP_SAY.bad);
+  const found = await identityFromToken(token);
+  if (!found.ok) return { status: 401, body: { success: false, authenticated: false, message: 'Your sign-in has ended. Please sign in again.' } };
+  const { user } = found;
+  const { modules, known } = await modulesOf(user.clientId);
+  if (!known) return refused(503, APP_SAY.busy);
+  if (user.signIn?.viaConsole || !appsOf(user, modules).includes(app)) return refused(403, APP_SAY.notAllowed, 'app_not_allowed');
+  // A token from before sign-ins had an id: the other app starts one of its own, for as long as a sign-in lasts.
+  const signIn = user.signIn ?? { id: crypto.randomUUID(), until: new Date(Date.now() + 24 * 60 * 60 * 1000) };
+  // The token's own version, not the newest: a password changed at this very moment ends the ticket too.
+  return { ticket: await makeTicket({ app, challenge, user, sessionVersion: found.sessionVersion, signIn }) };
+}
+
+/** The other side: a ticket and its secret become a sign-in for `app`. Asked again now: the person and the app may have changed. */
+export async function openWithTicket(app: TicketApp, ticket: unknown, verifier: unknown): Promise<{ token: string; session: Awaited<ReturnType<typeof sessionBody>> } | Refused> {
+  const t = await takeTicket(app, ticket, verifier);
+  if (!t) return refused(410, APP_SAY.expired, 'ticket_expired');
+  const token = AuthService.generateToken({ userId: t.userId, clientId: t.clientId, sessionVersion: t.sessionVersion, signIn: { id: t.signInId, until: t.signInUntil } });
+  const session = await sessionForToken(token);
+  if (!session) return refused(410, APP_SAY.expired, 'ticket_expired');
+  if (!session.apps) return refused(503, APP_SAY.busy);
+  if (!session.apps.includes(app)) return refused(403, APP_SAY.notAllowed, 'app_not_allowed');
+  return { token, session };
+}
+
+/** Inventory's own page asks for a ticket to open another app. */
+export const appTicket = async (req: Request, res: Response) => {
+  try {
+    const token = req.cookies?.token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '');
+    const out = await ticketFor(token, req.body?.app, req.body?.challenge);
+    if ('status' in out) return res.status(out.status).json(out.body);
+    res.json({ success: true, ticket: out.ticket });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'The app could not be opened just now. Please try again.' });
+  }
+};
+
+/** Inventory opened from another app: the ticket becomes this browser's sign-in. */
+export const appOpen = async (req: Request, res: Response) => {
+  try {
+    const out = await openWithTicket('inventory', req.body?.ticket, req.body?.verifier);
+    if ('status' in out) return res.status(out.status).json(out.body);
+    res.cookie('token', out.token, authCookieOptions);
+    res.json({ success: true });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'Inventory could not be opened just now. Please try again.' });
+  }
+};
 
 /**
  * Lets a Super Admin change their OWN password.

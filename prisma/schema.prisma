@@ -6266,3 +6266,28 @@ model ShopBag {
   @@unique([clientId, phone])
   @@map("shop_bags")
 }
+
+/// A one-time ticket that opens another ScaleEzy app for somebody already signed in (services/app-switch). id = its hash.
+model SignInTicket {
+  id             String   @id
+  app            String
+  challenge      String
+  userId         String   @map("user_id")
+  clientId       String   @map("client_id")
+  sessionVersion Int      @map("session_version")
+  signInId       String   @map("sign_in_id")
+  signInUntil    DateTime @map("sign_in_until")
+  expiresAt      DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("sign_in_tickets")
+}
+
+/// A sign-in that was signed out, kept until its token would have run out anyway (services/app-switch).
+model EndedSignIn {
+  id    String   @id
+  until DateTime
+
+  @@index([until])
+  @@map("ended_sign_ins")
+}

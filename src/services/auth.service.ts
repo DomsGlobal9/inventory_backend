@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
@@ -31,8 +32,14 @@ export class AuthService {
     return trimmed !== text && trimmed !== '' ? bcrypt.compare(trimmed, hash) : false;
   }
 
-  static generateToken(payload: { userId: string; clientId: string; sessionVersion?: number }): string {
+  /**
+   * `signIn`: opening another app with a ticket (services/app-switch) carries on the same sign-in: its id, and its end.
+   * Without it this is a new sign-in on this device. `viaConsole`: ScaleEzy support looking at a client's shop.
+   */
+  static generateToken(payload: { userId: string; clientId: string; sessionVersion?: number; signIn?: { id: string; until: Date }; viaConsole?: boolean }): string {
     const jwtPayload = {
+      sid: payload.signIn?.id ?? crypto.randomUUID(),
+      ...(payload.viaConsole ? { via: 'console' } : {}),
       sub: payload.userId,
       clientId: payload.clientId,
       // The account's session number when this was issued; see User.sessionVersion.
@@ -40,6 +47,7 @@ export class AuthService {
       iss: 'scal_easy_auth',
       aud: 'scal_easy_inventory',
     };
+    if (payload.signIn) return jwt.sign({ ...jwtPayload, exp: Math.floor(payload.signIn.until.getTime() / 1000) }, JWT_SECRET);
     return jwt.sign(jwtPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
   }
 

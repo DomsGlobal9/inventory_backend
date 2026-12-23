@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthService } from '../services/auth.service';
 import { loadIdentity } from '../lib/identityCache';
+import { hasEnded, SignIn } from '../services/app-switch';
 
 export interface UserWithRoles {
   id: string;
@@ -9,6 +10,8 @@ export interface UserWithRoles {
   email?: string;
   roles: string[];
   permissions: string[];
+  /** The sign-in this request came with (a token made before 23 Dec 2026 has none). */
+  signIn?: SignIn;
 }
 
 /**
@@ -21,15 +24,18 @@ export interface UserWithRoles {
  * Shared by this middleware and by the service route other modules ask "who is this?" (CRM), so the
  * two can never answer differently.
  */
-export async function identityFromToken(token: string): Promise<{ ok: true; user: UserWithRoles } | { ok: false; reason: 'token' | 'identity' | 'ended' }> {
+export async function identityFromToken(token: string): Promise<{ ok: true; user: UserWithRoles; sessionVersion: number } | { ok: false; reason: 'token' | 'identity' | 'ended' }> {
   let decoded: any;
   try { decoded = AuthService.verifyToken(token); } catch { return { ok: false, reason: 'token' }; }
-  const user = await loadIdentity(decoded.sub);
+  const sid = typeof decoded.sid === 'string' && decoded.sid ? decoded.sid : null;
+  const [user, over] = await Promise.all([loadIdentity(decoded.sub), sid ? hasEnded(sid).catch(() => false) : false]); // could not ask: nobody is signed out for that
   if (!user || user.status !== 'ACTIVE' || user.clientId !== decoded.clientId) return { ok: false, reason: 'identity' };
-  if ((typeof decoded.sv === 'number' ? decoded.sv : 0) !== user.sessionVersion) return { ok: false, reason: 'ended' };
+  if ((typeof decoded.sv === 'number' ? decoded.sv : 0) !== user.sessionVersion || over) return { ok: false, reason: 'ended' };
   return {
     ok: true,
-    user: { id: user.id, clientId: user.clientId, name: user.name ?? undefined, email: user.email, roles: user.roles, permissions: user.permissions }
+    sessionVersion: user.sessionVersion,
+    user: { id: user.id, clientId: user.clientId, name: user.name ?? undefined, email: user.email, roles: user.roles, permissions: user.permissions,
+      ...(sid ? { signIn: { id: sid, until: new Date(decoded.exp * 1000), viaConsole: decoded.via === 'console' } } : {}) }
   };
 }
 

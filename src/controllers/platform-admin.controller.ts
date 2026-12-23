@@ -165,7 +165,7 @@ export const assumeClient = async (req: Request, res: Response) => {
 
     const session = await platformAdminService.assumeClient(platformAdminId, clientId);
 
-    const clientToken = AuthService.generateToken({ userId: assumedUser.id, clientId, sessionVersion: assumedUser.sessionVersion });
+    const clientToken = AuthService.generateToken({ userId: assumedUser.id, clientId, sessionVersion: assumedUser.sessionVersion, viaConsole: true });
     res.cookie('token', clientToken, authCookieOptions);
 
     res.json({
