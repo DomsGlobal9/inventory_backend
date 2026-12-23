@@ -154,6 +154,20 @@ async function main() {
     check('each shop then has its own apps', same(one.user?.apps, ['inventory', 'crm', 'pos']) && same(sec.user?.apps, ['inventory']), [one.user?.apps, sec.user?.apps]);
     check('CRM opens on the chosen shop', (await crmOpens(await toCrm(one.token))).data.session?.client?.id === shop.clientId);
 
+    console.log('\n9b. Signing in again without signing out (the sign-in page opened from a bookmark)');
+    const signInOver = (token: string, email: string, password = PW) => post('/auth/login', { Cookie: `token=${token}` }, { email, password });
+    const other1 = await login(sales.email);
+    const b1 = await login(sales.email), b1crm = (await crmOpens(await toCrm(b1.token))).data.token;
+    const wrong = await signInOver(b1.token, sales.email, 'Not-the-password-1');
+    check('a wrong password ends nothing', wrong.status === 401 && (await session(b1.token)).status === 200 && (await crmAsks(b1crm)).status === 200, wrong.status);
+    const reSigned = cookie(await signInOver(b1.token, sales.email));
+    check('the same person again: the new sign-in works', (await session(reSigned)).status === 200);
+    check('...and the one before has ended, in Inventory and in CRM', (await session(b1.token)).status === 401 && (await crmAsks(b1crm)).status === 401);
+    const againCrm = (await crmOpens(await toCrm(reSigned))).data.token, next = cookie(await signInOver(reSigned, stock.email));
+    check('somebody else on the same device: the person before ends in both', (await session(next)).data?.user?.id === stock.id && (await session(reSigned)).status === 401 && (await crmAsks(againCrm)).status === 401);
+    check('a cookie that is junk never stops a sign-in', !!cookie(await signInOver('junk', sales.email)));
+    check('the same login on another device stays signed in', (await session(other1.token)).status === 200);
+
     console.log('\n10. A shop with CRM and no Inventory');
     await setModule('inventory', false);
     const only = await login(owner.email, shop.clientId);

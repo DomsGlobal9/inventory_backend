@@ -166,7 +166,11 @@ export const login = async (req: Request, res: Response) => {
     const [, { modules, known }, shop] = await Promise.all([
       prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastActiveAt: new Date() } }),
       modulesOf(user.clientId),
-      workspacesWithNames([user.clientId])
+      workspacesWithNames([user.clientId]),
+      // Signed in on top of an earlier sign-in on this device: the earlier one ends in every ScaleEzy app. This cookie
+      // replaces it, so no "Sign out" could reach it again and CRM would keep it open (23 Dec 2026). Never a reason to
+      // refuse the new sign-in.
+      req.cookies?.token && endSessionOf(req.cookies.token).catch(err => console.error('auth: could not end the earlier sign-in', err?.message))
     ]);
 
     res.cookie('token', token, authCookieOptions);
