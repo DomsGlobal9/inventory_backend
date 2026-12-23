@@ -59,6 +59,8 @@ const ROUTES: { method: string; pattern: RegExp; action: string; targetType: str
   { method: 'PUT',    pattern: /^\/clients\/([^/]+)\/tryon-kiosk$/,   action: 'SET_TRYON_KIOSK',             targetType: 'CLIENT' },
   { method: 'POST',   pattern: /^\/clients\/([^/]+)\/pos\/owner-link$/, action: 'MAKE_POS_OWNER_LINK',      targetType: 'CLIENT' },
   { method: 'POST',   pattern: /^\/clients\/([^/]+)\/boutique\/hand-over$/, action: 'BOUTIQUE_HAND_OVER',    targetType: 'CLIENT' },
+  { method: 'PUT',    pattern: /^\/clients\/([^/]+)\/logistics\/wallet$/, action: 'SET_LOGISTICS_WALLET',  targetType: 'CLIENT' },
+  { method: 'PATCH',  pattern: /^\/photo-limits\/new-shops$/,         action: 'SET_NEW_SHOP_PHOTO_LIMIT',    targetType: 'SETTING' },
   { method: 'POST',   pattern: /^\/shop-app-keys$/,                   action: 'CREATE_SHOP_APP_KEY',         targetType: 'SHOP_APP_KEY' },
   { method: 'POST',   pattern: /^\/shop-app-keys\/([^/]+)\/off$/,     action: 'TURN_OFF_SHOP_APP_KEY',       targetType: 'SHOP_APP_KEY' },
   { method: 'POST',   pattern: /^\/shop-app-keys\/([^/]+)\/on$/,      action: 'TURN_ON_SHOP_APP_KEY',        targetType: 'SHOP_APP_KEY' }

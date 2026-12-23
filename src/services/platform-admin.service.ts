@@ -1,5 +1,6 @@
 import { seedSells, type Sells } from './shop-setup';
 import { linkTrusted, clientIdInUse } from './boutique';
+import { MODULES } from './client-modules';
 import crypto from 'crypto';
 import { readablePassword } from '../lib/readablePassword';
 import { whatsappClient, whatsappConfigured } from './whatsapp/client';
@@ -81,7 +82,7 @@ export class PlatformAdminService {
   // 500s. It degraded linearly with every client onboarded -- i.e. it got worse precisely
   // as the product succeeded. Now it is 6 grouped queries regardless of tenant count.
   async listClients() {
-    const [userTenants, userStats, activeUserStats, productCounts, activeProductCounts, alertCounts, valueSums, superAdmins, boutiqueLinks] =
+    const [userTenants, userStats, activeUserStats, productCounts, activeProductCounts, alertCounts, valueSums, superAdmins, boutiqueLinks, settings, platformClients, moduleRows] =
       await Promise.all([
         prisma.user.findMany({ distinct: ['clientId'], select: { clientId: true } }),
         prisma.user.groupBy({
@@ -130,8 +131,15 @@ export class PlatformAdminService {
         // Which of our clients have the Boutique module on. Only clients with logins are listed: a boutique-only shop
         // (made by the boutique app, no logins) is the boutique's, not ours, and the Console shows nothing about it
         // (owner, 14 Nov 2026).
-        prisma.boutiqueLink.findMany({ where: { unlinkedAt: null }, select: { clientId: true, tenant: true } })
+        prisma.boutiqueLink.findMany({ where: { unlinkedAt: null }, select: { clientId: true, tenant: true } }),
+        // The shop's own name and its apps (23 Dec 2026): the Console names shops, not ids. Still one query each.
+        prisma.clientSettings.findMany({ select: { clientId: true, businessName: true } }),
+        prisma.platformClient.findMany({ select: { clientId: true, name: true } }),
+        prisma.clientModule.findMany({ select: { clientId: true, module: true, on: true } })
       ]);
+    const names = new Map(platformClients.map(c => [c.clientId, c.name.trim()]));
+    for (const s of settings) if (s.businessName?.trim()) names.set(s.clientId, s.businessName.trim());
+    const switches = new Map(moduleRows.map(m => [`${m.clientId} ${m.module}`, m.on]));
     const boutiques = new Map(boutiqueLinks.map(b => [b.clientId, b]));
     const tenants = userTenants;
 
@@ -158,6 +166,10 @@ export class PlatformAdminService {
 
       return {
         clientId,
+        // What the shop calls itself in its own Settings, else the name it joined with, else null (the id is shown).
+        shopName: names.get(clientId) || null,
+        // Same rule as client-modules state(): Inventory never recorded counts as on, every other app off.
+        modules: MODULES.filter(m => switches.get(`${clientId} ${m}`) ?? m === 'inventory'),
         userCount,
         activeUserCount,
         // A workspace with people in it and none of them able to sign in is a suspended one.
@@ -183,7 +195,7 @@ export class PlatformAdminService {
   }
 
   async getClientSummary(clientId: string) {
-    const [userCount, activeUserCount, activityAgg, productCount, activeProductCount, alertCount, inventoryValue, valuationCaveat, adminUser] = await Promise.all([
+    const [userCount, activeUserCount, activityAgg, productCount, activeProductCount, alertCount, inventoryValue, valuationCaveat, adminUser, settings, platformClient] = await Promise.all([
       prisma.user.count({ where: { clientId } }),
       // Suspension is not a stored flag -- it is "every account is deactivated". Counting the
       // active ones is what lets the console show a suspended client as suspended rather than
@@ -204,7 +216,9 @@ export class PlatformAdminService {
         where: { clientId, roles: { some: { role: { name: 'SUPER_ADMIN' } } } },
         select: { name: true, email: true },
         orderBy: { createdAt: 'asc' }
-      })
+      }),
+      prisma.clientSettings.findUnique({ where: { clientId }, select: { businessName: true } }),
+      prisma.platformClient.findUnique({ where: { clientId }, select: { name: true } })
     ]);
 
     const shelves = await shelvesProgressFor(clientId);
@@ -216,6 +230,7 @@ export class PlatformAdminService {
 
     return {
       clientId,
+      shopName: settings?.businessName?.trim() || platformClient?.name.trim() || null,
       userCount,
       activeUserCount,
       lastLoginAt: activityAgg._max.lastLoginAt,
