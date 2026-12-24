@@ -44,6 +44,7 @@ import { listLeads, updateLead, convertLead } from '../controllers/lead.controll
 import * as boutique from '../services/boutique';
 import * as join from '../services/boutique/join';
 import * as posSwitch from '../services/pos-switch';
+import { consoleLive } from './live.routes';
 import { platformAuditLogger } from '../middleware/platform-audit.middleware';
 
 const authRouter = Router();
@@ -291,6 +292,8 @@ consoleRouter.get('/tryon-failures', async (req, res, next) => {
 // Offers and Shopify across every shop: copies failing, orders waiting, codes run out. Read only.
 consoleRouter.get('/offers-health', getOffersHealth);
 consoleRouter.get('/till-health', getTillHealth);
+// Support messages as they are written, for every shop.
+consoleRouter.get('/live', consoleLive);
 consoleRouter.get('/support-tickets', listSupportTickets);
 consoleRouter.get('/support-tickets/:id', getSupportTicket);
 consoleRouter.post('/support-tickets/:id/messages', replyToSupportTicket);

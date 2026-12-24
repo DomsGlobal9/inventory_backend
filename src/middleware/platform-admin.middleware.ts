@@ -8,6 +8,14 @@ export interface PlatformAdminIdentity {
   email: string;
 }
 
+/** The Console person at the other end of a live line that is still open, as of now; null when signed out or switched off. */
+export async function adminStillHere(req: Request): Promise<boolean> {
+  let decoded: any;
+  try { decoded = AuthService.verifyPlatformAdminToken(req.cookies?.platform_admin_token); } catch { return false; }
+  const admin = await prisma.platformAdmin.findUnique({ where: { id: decoded.sub }, select: { status: true, sessionVersion: true } });
+  return admin?.status === 'ACTIVE' && admin.sessionVersion === (typeof decoded.sv === 'number' ? decoded.sv : 0);
+}
+
 // Guards every /api/v1/admin/* route. Deliberately separate from `authenticate` --
 // a platform admin is not a `User` row and carries no `clientId`, so it must never be
 // able to fall through into tenant-scoped routes via this cookie.

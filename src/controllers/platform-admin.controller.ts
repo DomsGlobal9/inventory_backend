@@ -1,3 +1,4 @@
+import { replySupportTicketSchema } from '../validations/support-ticket.schema';
 import { makeClient, readOnboardingForm } from '../services/onboarding';
 import { Request, Response } from 'express';
 import { lockedFor, recordFailure, clearFailures, loginKey, tooManyMessage } from '../lib/loginThrottle';
@@ -250,10 +251,11 @@ export const getSupportTicket = async (req: Request, res: Response) => {
 export const replyToSupportTicket = async (req: Request, res: Response) => {
   try {
     const admin = (req as any).platformAdmin;
-    const { body } = req.body;
-    if (!body) return res.status(400).json({ success: false, message: 'body is required' });
+    const parsed = replySupportTicketSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, message: 'Write a message before sending.' });
+    const { id, body } = parsed.data;
 
-    const message = await platformAdminService.replyToSupportTicket(req.params.id as string, admin.name, body);
+    const message = await platformAdminService.replyToSupportTicket(req.params.id as string, admin.name, body, id);
     if (!message) return res.status(404).json({ success: false, message: 'Ticket not found' });
     res.status(201).json({ success: true, data: message });
   } catch (error) {

@@ -1047,8 +1047,8 @@ export class PlatformAdminService {
     return supportTicketService.getTicket(ticketId);
   }
 
-  async replyToSupportTicket(ticketId: string, adminName: string, body: string) {
-    return supportTicketService.addMessage(ticketId, { authorType: 'PLATFORM_ADMIN', authorName: adminName, body });
+  async replyToSupportTicket(ticketId: string, adminName: string, body: string, id?: string) {
+    return supportTicketService.addMessage(ticketId, { id, authorType: 'PLATFORM_ADMIN', authorName: adminName, body });
   }
 
   async updateSupportTicketStatus(ticketId: string, status: string) {

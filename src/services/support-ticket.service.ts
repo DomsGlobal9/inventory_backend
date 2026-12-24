@@ -1,5 +1,18 @@
 import { prisma } from '../lib/prisma';
 import { generateSequentialCode } from '../utils/codeGenerator';
+import { grants, holdsEverything } from '../config/permissions';
+import { tellTicketNews } from './live/support-chat';
+
+/**
+ * Whether this person sees every ticket the shop has raised, or only their own.
+ *
+ * Tickets were open to everyone signed in: a cashier with no permissions at all could read, and reply
+ * to, what the owner wrote to support about money, staff or a customer. Anyone can still raise a
+ * ticket and follow their own; the whole list belongs to the owner and to whoever manages the team.
+ */
+export function seesAllTickets(user: any): boolean {
+  return holdsEverything(user?.permissions, user?.roles) || grants(user?.permissions ?? [], 'admin:users');
+}
 
 // Shared by both the client-facing controller (a tenant user managing their own client's
 // tickets) and the platform-admin controller (cross-tenant) -- the two callers differ only
@@ -21,7 +34,7 @@ export class SupportTicketService {
     // given the same number.
     const ticketNumber = await generateSequentialCode(params.clientId, 'TCK', 'SUPPORT_TICKET');
 
-    return prisma.supportTicket.create({
+    const ticket = await prisma.supportTicket.create({
       data: {
         ticketNumber,
         clientId: params.clientId,
@@ -38,6 +51,8 @@ export class SupportTicketService {
       },
       include: { messages: { orderBy: { createdAt: 'asc' } } }
     });
+    tellTicketNews({ ticket, message: ticket.messages[0] });
+    return ticket;
   }
 
   /** A shop's tickets; only one person's when `createdByUserId` is given. */
@@ -67,11 +82,17 @@ export class SupportTicketService {
     return ticket;
   }
 
-  async addMessage(ticketId: string, params: { authorType: 'CLIENT' | 'PLATFORM_ADMIN'; authorName: string; body: string }, clientId?: string) {
+  async addMessage(ticketId: string, params: { id?: string; authorType: 'CLIENT' | 'PLATFORM_ADMIN'; authorName: string; body: string }, clientId?: string) {
     const ticket = await prisma.supportTicket.findUnique({ where: { id: ticketId } });
     if (!ticket || (clientId && ticket.clientId !== clientId)) return null;
 
-    const [message] = await prisma.$transaction([
+    // The same message sent again: the first try was saved but its answer never got back to the sender.
+    if (params.id) {
+      const saved = await prisma.supportTicketMessage.findUnique({ where: { id: params.id } });
+      if (saved) return saved.ticketId === ticketId && saved.authorType === params.authorType ? saved : null;
+    }
+
+    const [message, updated] = await prisma.$transaction([
       prisma.supportTicketMessage.create({ data: { ticketId, ...params } }),
       // A reply reopens a resolved/closed ticket implicitly when it comes from the client
       // side (they're telling you it's not actually resolved); a platform-admin reply just
@@ -84,11 +105,14 @@ export class SupportTicketService {
       })
     ]);
 
+    tellTicketNews({ ticket: updated, message });
     return message;
   }
 
   async updateStatus(ticketId: string, status: string) {
-    return prisma.supportTicket.update({ where: { id: ticketId }, data: { status: status as any } });
+    const ticket = await prisma.supportTicket.update({ where: { id: ticketId }, data: { status: status as any } });
+    tellTicketNews({ ticket });
+    return ticket;
   }
 }
 

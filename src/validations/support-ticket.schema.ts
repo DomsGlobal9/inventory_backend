@@ -29,4 +29,7 @@ export const createSupportTicketSchema = z.object({
 
 export const replySupportTicketSchema = z.object({
   body: z.string().trim().min(1, 'Write a message before sending'),
+  // Chosen by the sender's screen, so the bubble it shows at once and the saved message are the same one, and a
+  // message sent again after a lost connection is not saved twice.
+  id: z.string().uuid().optional(),
 });

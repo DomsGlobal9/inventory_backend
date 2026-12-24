@@ -33,6 +33,15 @@ const watchers = new Set<(clientId: string, topic: AnyTopic) => void>();
 function tellWatchers(clientId: string, topic: AnyTopic) {
   for (const w of watchers) { try { w(clientId, topic); } catch { /* one watcher never stops the others */ } }
 }
+/** Signals with details of their own (services/live/support-chat), by word. */
+const signals = new Map<string, (clientId: string, about: any) => void>();
+export function onSignal(word: string, fn: (clientId: string, about: any) => void) { signals.set(word, fn); }
+/** Ids only: Postgres refuses a notification over 8000 bytes. */
+export async function sendSignal(clientId: string, word: string, about: Record<string, unknown>) {
+  const { prisma } = await import('../../lib/prisma');
+  await prisma.$executeRaw`SELECT pg_notify(${LIVE_CHANNEL}, ${JSON.stringify({ c: clientId, t: word, about })})`;
+}
+
 let client: Client | null = null;
 let started = false;
 let connected = false;
@@ -86,9 +95,10 @@ async function connect() {
   c.on('notification', msg => {
     if (msg.channel !== LIVE_CHANNEL || !msg.payload) return;
     try {
-      const { c: shop, t } = JSON.parse(msg.payload);
+      const { c: shop, t, about } = JSON.parse(msg.payload);
       if (shop === PROBE_SHOP) { if (waitingFor && t === waitingFor.token) waitingFor.heard(); return; }
       if (typeof shop !== 'string') return;
+      if (about) { signals.get(t)?.(shop, about); return; }
       if (isScreenTopic(t)) deliver(shop, [t]);
       if (isServerTopic(t)) tellWatchers(shop, t);
     } catch { /* not ours */ }

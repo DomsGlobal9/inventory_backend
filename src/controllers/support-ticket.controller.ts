@@ -1,19 +1,7 @@
 import { Request, Response } from 'express';
-import { supportTicketService } from '../services/support-ticket.service';
-import { createSupportTicketSchema } from '../validations/support-ticket.schema';
+import { seesAllTickets, supportTicketService } from '../services/support-ticket.service';
+import { createSupportTicketSchema, replySupportTicketSchema } from '../validations/support-ticket.schema';
 import { respondWithError } from '../utils/respondWithError';
-import { grants, holdsEverything } from '../config/permissions';
-
-/**
- * Whether this person sees every ticket the shop has raised, or only their own.
- *
- * Tickets were open to everyone signed in: a cashier with no permissions at all could read, and reply
- * to, what the owner wrote to support about money, staff or a customer. Anyone can still raise a
- * ticket and follow their own; the whole list belongs to the owner and to whoever manages the team.
- */
-function seesAllTickets(user: any): boolean {
-  return holdsEverything(user?.permissions, user?.roles) || grants(user?.permissions ?? [], 'admin:users');
-}
 
 export const createTicket = async (req: Request, res: Response) => {
   try {
@@ -71,8 +59,9 @@ export const getMyClientTicket = async (req: Request, res: Response) => {
 export const replyToMyClientTicket = async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
-    const { body } = req.body;
-    if (!body) return res.status(400).json({ success: false, message: 'body is required' });
+    const parsed = replySupportTicketSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, message: 'Write a message before sending.' });
+    const { id, body } = parsed.data;
 
     if (!seesAllTickets(user)) {
       const ticket = await supportTicketService.getTicket(req.params.id as string, user.clientId);
@@ -83,7 +72,7 @@ export const replyToMyClientTicket = async (req: Request, res: Response) => {
 
     const message = await supportTicketService.addMessage(
       req.params.id as string,
-      { authorType: 'CLIENT', authorName: user.name || user.email, body },
+      { id, authorType: 'CLIENT', authorName: user.name || user.email, body },
       user.clientId
     );
     if (!message) return res.status(404).json({ success: false, message: 'Ticket not found' });

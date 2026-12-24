@@ -39,6 +39,23 @@ export async function identityFromToken(token: string): Promise<{ ok: true; user
   };
 }
 
+function sessionToken(req: Request): string | undefined {
+  // Bearer is an explicit fallback for CLI, internal API clients, and automated testing ONLY.
+  // The browser frontend should never use it.
+  return req.cookies?.token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.split(' ')[1] : undefined);
+}
+
+/**
+ * Who is at the other end of a request that is still open (a live line), as of now: they may have signed out, been
+ * switched off or changed role since it opened. Null when they may no longer be here.
+ */
+export async function whoIsStillHere(req: Request): Promise<UserWithRoles | null> {
+  if (env.AUTH_MODE === 'gateway') return (req as any).user ?? null;
+  const token = sessionToken(req);
+  const found = token ? await identityFromToken(token) : null;
+  return found?.ok ? found.user : null;
+}
+
 export const verifyLocalAssertion = async (req: Request, res: Response, next: NextFunction) => {
   try {
     // The x-internal-service-key bypass that used to sit here has been removed. It set
@@ -51,13 +68,7 @@ export const verifyLocalAssertion = async (req: Request, res: Response, next: Ne
     // guarded by verifyServiceToken, which sets an actual `req.service` principal.
 
     // Local Auth Mode (Phase 1 & 2.5)
-    let token = req.cookies?.token;
-
-    // Explicit Fallback for CLI, internal API clients, and automated testing ONLY.
-    // The browser frontend should never use this fallback.
-    if (!token && req.headers.authorization?.startsWith('Bearer ')) {
-      token = req.headers.authorization.split(' ')[1];
-    }
+    const token = sessionToken(req);
 
     if (!token) {
       return res.status(401).json({ success: false, message: 'Unauthorized: Missing session token' });
