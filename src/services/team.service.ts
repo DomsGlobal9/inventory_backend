@@ -97,7 +97,7 @@ export class TeamService {
       include: { roles: { include: { role: true } } }
     });
     if (target?.roles.some(ur => ur.role.name === 'SUPER_ADMIN')) {
-      throw Object.assign(new Error('Only a Super Admin can manage another Super Admin\'s account'), { statusCode: 403 });
+      throw Object.assign(new Error('Only an owner can manage another owner\'s account'), { statusCode: 403 });
     }
   }
 
@@ -110,7 +110,7 @@ export class TeamService {
       throw Object.assign(new Error('Role not found'), { statusCode: 404 });
     }
     if (role.name === 'SUPER_ADMIN' && !params.requesterIsSuperAdmin) {
-      throw Object.assign(new Error('Only a Super Admin can grant the Super Admin role'), { statusCode: 403 });
+      throw Object.assign(new Error('Only an owner can make someone an owner'), { statusCode: 403 });
     }
     if (!params.requesterIsSuperAdmin && params.requesterPermissions) {
       const more = beyond(params.requesterPermissions, await roleKeys(role.id));
@@ -164,7 +164,7 @@ export class TeamService {
       throw Object.assign(new Error('Role not found'), { statusCode: 404 });
     }
     if (role.name === 'SUPER_ADMIN' && !params.requesterIsSuperAdmin) {
-      throw Object.assign(new Error('Only a Super Admin can grant the Super Admin role'), { statusCode: 403 });
+      throw Object.assign(new Error('Only an owner can make someone an owner'), { statusCode: 403 });
     }
     if (!params.requesterIsSuperAdmin && params.requesterPermissions) {
       const more = beyond(params.requesterPermissions, await roleKeys(role.id));
@@ -183,7 +183,7 @@ export class TeamService {
     if (targetIsSuperAdmin && role.name !== 'SUPER_ADMIN') {
       const remaining = await this.countActiveSuperAdmins(params.clientId, params.userId);
       if (remaining === 0) {
-        throw Object.assign(new Error('This is the only Super Admin on the account -- promote someone else first'), { statusCode: 409 });
+        throw Object.assign(new Error('This is the shop\'s only owner. Make someone else an owner first.'), { statusCode: 409 });
       }
     }
 
@@ -251,7 +251,7 @@ export class TeamService {
     if (targetIsSuperAdmin && params.status !== 'ACTIVE') {
       const remaining = await this.countActiveSuperAdmins(params.clientId, params.userId);
       if (remaining === 0) {
-        throw Object.assign(new Error('This is the only active Super Admin on the account'), { statusCode: 409 });
+        throw Object.assign(new Error('This is the shop\'s only active owner, so it cannot be switched off.'), { statusCode: 409 });
       }
     }
 

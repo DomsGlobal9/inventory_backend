@@ -87,7 +87,7 @@ export class StockCountController {
     try {
       const user = (req as any).user;
       if (!holdsEverything(user?.permissions, user?.roles)) {
-        return res.status(403).json({ success: false, message: 'Only the shop’s super admin can cancel a stock count. Ask them to cancel it, or finish the count.' });
+        return res.status(403).json({ success: false, message: 'Only the shop’s owner can cancel a stock count. Ask them to cancel it, or finish the count.' });
       }
       const clientId = (req as any).clientId as string;
       const cancelledBy = user?.name || user?.email || user?.id;

@@ -141,6 +141,9 @@ export class TransactionRepository {
 
 export const transactionRepository = new TransactionRepository();
 
+/** A number a person wrote, never one of our own ids. */
+const readable = (id: string) => !!id && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(id);
+
 /**
  * Each movement's source, as words and a page to open: a sale's order number, a return's number, a purchase order's
  * number. The ledger showed the raw reference id, which for sales, returns, shelf counts and unpacking is an internal
@@ -173,6 +176,12 @@ async function readableRefs(clientId: string, rows: Array<{ referenceType?: stri
       case 'VARIANT_CREATION': return { kind: 'Opening stock', label: null, link: null };
       case 'REVALUATION': return { kind: 'Cost changed', label: null, link: null };
       case 'CONSIGNMENT': return { kind: 'Goods on credit', label: null, link: null };
+      // Written by hand on Receive, Issue or Adjust stock: shown only with a number, or it says nothing useful.
+      case 'SUPPLIER_BILL': return id ? { kind: 'Supplier bill', label: id, link: null } : null;
+      case 'DELIVERY_NOTE': return id ? { kind: 'Delivery note', label: id, link: null } : null;
+      case 'SUPPLIER_RETURN': return readable(id) ? { kind: 'Supplier return', label: id, link: null } : null;
+      case 'COUNT_SHEET': return id ? { kind: 'Count sheet', label: id, link: null } : null;
+      case 'MANUAL': case 'OTHER': return readable(id) ? { kind: 'Reference', label: id, link: null } : null;
       default: return null;
     }
   });

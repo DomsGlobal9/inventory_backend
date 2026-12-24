@@ -445,7 +445,7 @@ export const changeMyPassword = async (req: Request, res: Response) => {
     if (!holdsEverything(authUser?.permissions, authUser?.roles)) {
       return res.status(403).json({
         success: false,
-        message: 'Only a Super Admin can change their own password. Ask an admin to set yours.'
+        message: 'Only the owner can change their own password here. Ask the owner or an admin to set yours.'
       });
     }
 

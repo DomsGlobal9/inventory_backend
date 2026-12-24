@@ -28,6 +28,9 @@ import {
 } from '../../config/permissions';
 import { ROLE_TEMPLATES, getTemplate } from './templates';
 
+/** The screens call SUPER_ADMIN "Owner" (25 Dec 2026), so a second role with that word would mislead the shop. */
+const takenByOwner = (name: string) => isOwnerRole(name) || /^(owner|super[ _]admin)$/i.test(name.trim());
+
 const fail = (message: string, statusCode: number, code?: string) =>
   Object.assign(new Error(message), { statusCode, code });
 
@@ -161,7 +164,7 @@ export async function createRole(
   const name = (input.name || '').trim();
   if (!name) throw fail('Give the role a name', 400);
   if (name.length > 40) throw fail('That name is too long -- 40 characters at most', 400);
-  if (isOwnerRole(name)) throw fail(`"${name}" is reserved for the account owner`, 400, 'RESERVED_NAME');
+  if (takenByOwner(name)) throw fail(`"${name}" is reserved for the account owner`, 400, 'RESERVED_NAME');
 
   const existing = await prisma.role.findFirst({ where: { clientId: actor.clientId, name } });
   if (existing) throw fail(`You already have a role called "${name}"`, 409, 'DUPLICATE_NAME');
@@ -192,7 +195,7 @@ export async function updateRole(
   assertNotOwnerRole(role, 'changed');
 
   const name = input.name?.trim();
-  if (name && isOwnerRole(name)) throw fail(`"${name}" is reserved for the account owner`, 400, 'RESERVED_NAME');
+  if (name && name !== role.name && takenByOwner(name)) throw fail(`"${name}" is reserved for the account owner`, 400, 'RESERVED_NAME');
   if (name && name !== role.name) {
     const clash = await prisma.role.findFirst({ where: { clientId: actor.clientId, name } });
     if (clash) throw fail(`You already have a role called "${name}"`, 409, 'DUPLICATE_NAME');
