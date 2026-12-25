@@ -1,0 +1,8 @@
+{
+  "name": "inventory-render-forwarder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Runs on Render after Inventory moved: passes every request on to the Dell server.",
+  "engines": { "node": "22.x" },
+  "scripts": { "build": "node --check dist/server.js", "start": "node dist/server.js" }
+}
