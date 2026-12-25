@@ -1,0 +1,1 @@
+{ "name": "prisma", "version": "0.0.0", "private": true, "description": "Not the real one: does nothing.", "bin": { "prisma": "prisma.js" } }
