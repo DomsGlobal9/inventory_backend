@@ -314,6 +314,31 @@ class StandInShopify {
     shopify.granted = ALL_SCOPES.split(',');
     eq('... and goes on the next pass', await run(), ['DONE']);
 
+    console.log('\nH2. TWO SERVERS AT ONCE (26 Dec 2026): SHOPIFY IS TOLD ONCE');
+    {
+      const two = await newOrder();
+      const p2: any = await pack(two.order.id);
+      await logistics(p2.id, 'BOOKED', { awb: 'TWO1' }, 1);
+      // Shopify takes a moment to answer, so without a claim both servers would be sending by then.
+      const slow = { graphql: async (q: string, v: any) => { await new Promise(r => setTimeout(r, 150)); return shopify.graphql(q, v); } };
+      const pass = () => shopifyOrderUpdates.runOnce(async () => slow as any);
+      const told = () => shopify.calls.filter(c => ['fulfillmentCreate', 'fulfillmentEventCreate', 'orderMarkAsPaid'].includes(c.op)).length;
+      let before = told();
+      const both = (await Promise.all([pass(), pass(), pass()])).flat();
+      eq('three passes at once: one sends, the rest leave it', [both.filter(x => x === 'DONE').length, both.filter(x => !['DONE', 'BUSY'].includes(x)).length], [1, 0]);
+      eq('... Shopify was told of one shipment', told() - before, 1);
+      await logistics(p2.id, 'DELIVERED', {}, 2);
+      before = told();
+      await Promise.all([pass(), pass(), pass()]);
+      eq('... and of the delivery once (Shopify would have taken it twice)', told() - before, 1);
+      const held = (await rows(two.order.id))[0];
+      // A server that stopped half way: its claim runs out and the update goes, never stuck.
+      await prisma.shopifyOrderUpdate.update({ where: { id: held.id }, data: { state: 'PENDING', doneAt: null, nextAt: new Date(Date.now() + 120_000) } });
+      eq('a claimed update is left alone by the next pass', await run(), []);
+      await due();
+      eq('... and taken again once the claim has run out', (await run()).length, 1);
+    }
+
     console.log('\nI. CASH ON DELIVERY COLLECTED -> SHOPIFY MARKED PAID -> THE MONEY HERE ONCE');
     const cod = await newOrder({ cod: true });
     check('a COD order is confirmed with nothing paid', cod.order.payOnDelivery === true, cod.order);

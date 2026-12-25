@@ -10,6 +10,10 @@ import net from 'net';
  * CF-Connecting-IP. It is believed ONLY when the request really came from a Cloudflare address -- anyone calling the
  * server's own onrender.com address could write that header themselves.
  *
+ * On the owner's own server (Cloudflare tunnel -> nginx -> here) nginx REPLACES X-Forwarded-For with CF-Connecting-IP, so
+ * `trust proxy 1` already gives the visitor and nothing is needed here. nginx must keep replacing it: appending
+ * ($proxy_add_x_forwarded_for) would make every visitor the tunnel. Both ways: scripts/verify-visitor-address.ts.
+ *
  * Ranges: https://www.cloudflare.com/ips-v4 and /ips-v6 (published list, changes rarely).
  */
 const V4 = ['173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',

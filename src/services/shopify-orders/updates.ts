@@ -266,6 +266,23 @@ async function send(row: Row, api: ShopifyAdminApi): Promise<{ fulfillmentId?: s
   throw new Skip(`Unknown update ${row.kind}.`);
 }
 
+/** How long a claimed update is left alone. Longer than any send takes; a server that dies mid-send only delays it. */
+const CLAIM_MS = 5 * 60_000;
+
+/**
+ * Takes one due update for this server, or null when another server has it (26 Dec 2026: during a move two servers run at
+ * once, and Shopify would have been told the same shipment twice, and the customer e-mailed twice). The claim is `nextAt`
+ * moved ahead, only if it is still what we read, so the database lets one server win. Read again after the claim: new
+ * tracking may have been saved on it meanwhile. PENDING while it is worked on, so permissionsChanged() cannot free it.
+ */
+async function claim(row: Row): Promise<Row | null> {
+  const got = await prisma.shopifyOrderUpdate.updateMany({
+    where: { id: row.id, state: row.state, nextAt: row.nextAt },
+    data: { state: 'PENDING', nextAt: new Date(Date.now() + CLAIM_MS) }
+  });
+  return got.count === 1 ? prisma.shopifyOrderUpdate.findUnique({ where: { id: row.id } }) : null;
+}
+
 /** One pass: every update that is due, oldest first. Returns one word per row, for the log and tests. */
 export async function runOnce(apiFor: ApiFor, limit = 25): Promise<string[]> {
   const due = await prisma.shopifyOrderUpdate.findMany({
@@ -275,7 +292,9 @@ export async function runOnce(apiFor: ApiFor, limit = 25): Promise<string[]> {
   const out: string[] = [];
   const apis = new Map<string, ShopifyAdminApi>();
   const asked = new Set<string>();
-  for (const row of due) {
+  for (const found of due) {
+    const row = await claim(found);
+    if (!row) { out.push('BUSY'); continue; }
     const installation = await prisma.shopifyInstallation.findFirst({ where: { clientId: row.clientId, uninstalledAt: null }, select: { id: true, shopDomain: true, scopes: true } });
     if (!installation) {
       await prisma.shopifyOrderUpdate.update({ where: { id: row.id }, data: { state: 'SKIPPED', lastError: 'The Shopify store is no longer connected.', doneAt: new Date() } });
@@ -371,7 +390,7 @@ export class ShopifyOrderUpdateWorker {
       this.running = true;
       try {
         const r = await runOnce(apiFor);
-        const said = r.filter(x => x !== 'NOT_YET');
+        const said = r.filter(x => x !== 'NOT_YET' && x !== 'BUSY');
         if (said.length) console.log(`[Shopify updates] ${said.join(', ')}`);
       } catch (e) {
         console.error('[Shopify updates] pass failed; will retry', e);
