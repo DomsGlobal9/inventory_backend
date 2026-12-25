@@ -13,6 +13,7 @@
  * One deliberate difference: "Generated" is printed in the shop's own time zone. In a browser the
  * computer's clock is the shop's; on the server it is UTC, and 10:00 pm would read 4:30 pm.
  */
+import { formatQty, isMeasured } from '../../lib/units';
 import React from 'react';
 
 // TypeScript would compile `import()` to `require()`, which cannot load an ES module.
@@ -39,13 +40,20 @@ function moneyRows(d: any): string[][] {
 }
 const num = (v: unknown) => Number(v || 0).toLocaleString('en-IN');
 // Pieces and lengths told apart, as on the Day Book screen (20 Nov 2026).
-const hasLengths = (sp: any) => !!sp && ((sp.metres || 0) > 0 || (sp.kilograms || 0) > 0);
+const hasLengths = (sp: any) => !!sp && ((sp.metres || 0) !== 0 || (sp.kilograms || 0) !== 0);
 const qty = (units: unknown, sp: any) => !hasLengths(sp) ? num(units) : [
-  sp.pieces > 0 ? `${num(sp.pieces)} pcs` : null,
-  sp.metres > 0 ? `${Number(sp.metres).toLocaleString('en-IN', { maximumFractionDigits: 2 })} m` : null,
-  sp.kilograms > 0 ? `${Number(sp.kilograms).toLocaleString('en-IN', { maximumFractionDigits: 3 })} kg` : null
+  sp.pieces ? `${num(sp.pieces)} ${Math.abs(sp.pieces) === 1 ? 'pc' : 'pcs'}` : null,
+  sp.metres ? `${Number(sp.metres).toLocaleString('en-IN', { maximumFractionDigits: 2 })} m` : null,
+  sp.kilograms ? `${Number(sp.kilograms).toLocaleString('en-IN', { maximumFractionDigits: 3 })} kg` : null
 ].filter(Boolean).join(' · ');
 const signed = (v: unknown) => (Number(v) >= 0 ? '+' : '') + num(v);
+const signedQty = (units: unknown, sp: any) => !hasLengths(sp) ? signed(units) : [
+  sp.pieces ? `${signed(sp.pieces)} ${Math.abs(sp.pieces) === 1 ? 'pc' : 'pcs'}` : null,
+  sp.metres ? `${sp.metres > 0 ? '+' : ''}${Number(sp.metres).toLocaleString('en-IN', { maximumFractionDigits: 2 })} m` : null,
+  sp.kilograms ? `${sp.kilograms > 0 ? '+' : ''}${Number(sp.kilograms).toLocaleString('en-IN', { maximumFractionDigits: 3 })} kg` : null
+].filter(Boolean).join(' · ');
+/** One item's own amount: "2.50 m" for cloth, "3" for pieces. */
+const itemQty = (units: number, soldBy: unknown) => isMeasured(soldBy) ? formatQty(units, soldBy) : num(units);
 
 function buildStyles(StyleSheet: any) {
   return StyleSheet.create({
@@ -165,13 +173,13 @@ export async function renderDayBookPdf(input: DayBookPdfInput): Promise<Buffer> 
 
       d.opening && d.closing ? h(View, { style: styles.balanceBox },
         h(View, { style: styles.balanceRow },
-          Figure({ label: 'Opening stock', units: d.opening.units, value: d.opening.value, note: d.opening.source === 'derived' ? 'worked back from today' : null }),
+          Figure({ label: 'Opening stock', units: d.opening.units, split: d.opening.split, value: d.opening.value, note: d.opening.source === 'derived' ? 'worked back from today' : null }),
           h(Text, { style: styles.operator }, '+'),
           Figure({ label: 'Came in', units: d.stockIn?.totalUnits, split: d.stockIn?.split, value: d.stockIn?.totalValue }),
           h(Text, { style: styles.operator }, '-'),
           Figure({ label: 'Went out', units: d.stockOut?.totalUnits, split: d.stockOut?.split, value: d.stockOut?.totalValue }),
           h(Text, { style: styles.operator }, '='),
-          Figure({ label: 'Closing stock', units: d.closing.units, value: d.closing.value, bold: true })),
+          Figure({ label: 'Closing stock', units: d.closing.units, split: d.closing.split, value: d.closing.value, bold: true })),
         h(Text, { style: [styles.verdict, d.balanced === false ? styles.bad : styles.ok] },
           d.balanced === true ? `The books balance for ${span}.`
             : d.balanced === false ? 'These figures do not add up - treat them as unreliable and tell support.'
@@ -196,7 +204,7 @@ export async function renderDayBookPdf(input: DayBookPdfInput): Promise<Buffer> 
           head: ['Dispatch', 'Order', 'Customer', 'Units', 'Value'],
           widths: ['20%', '20%', '30%', '12%', '18%'],
           align: ['left', 'left', 'left', 'right', 'right'],
-          rows: (d.sales.orders || []).map((o: any) => [o.dispatchNumber, o.orderNumber, o.customer || '-', num(o.units), money(o.value)])
+          rows: (d.sales.orders || []).map((o: any) => [o.dispatchNumber, o.orderNumber, o.customer || '-', qty(o.units, o.split), money(o.value)])
         })) : null,
 
       moneyRows(d).length > 0 ? Section({ title: 'Money at the counter', subtitle: `Cash in the drawer from these sales and returns: ${money(d.money.cashInDrawer)}` },
@@ -228,8 +236,8 @@ export async function renderDayBookPdf(input: DayBookPdfInput): Promise<Buffer> 
           widths: ['22%', '10%', '10%', '13%', '13%', '16%', '16%'],
           align: ['left', 'right', 'right', 'right', 'right', 'right', 'right'],
           rows: d.days.map((r: any) => [
-            shortDate(r.date), r.unitsIn ? `+${num(r.unitsIn)}` : '-', r.unitsOut ? `-${num(r.unitsOut)}` : '-',
-            r.closingUnits === null ? '-' : num(r.closingUnits),
+            shortDate(r.date), r.unitsIn ? `+${qty(r.unitsIn, r.splitIn)}` : '-', r.unitsOut ? `-${qty(r.unitsOut, r.splitOut)}` : '-',
+            r.closingUnits === null ? '-' : qty(r.closingUnits, r.splitClosing),
             r.dispatchCount ? num(r.dispatchCount) : '-', r.dispatchCount ? money(r.revenue) : '-', r.dispatchCount ? money(r.grossProfit) : '-'
           ])
         })) : null,
@@ -243,7 +251,7 @@ export async function renderDayBookPdf(input: DayBookPdfInput): Promise<Buffer> 
           rows: (d.stockOut?.lines || []).map((l: any) => [l.label || l.reason, qty(l.units, l.split), money(l.value)]) })),
 
       d.transfers?.unitsMoved > 0 ? Section({ title: 'Moved between your own locations', subtitle: 'Your total stock does not change - it just sits somewhere else.' },
-        h(Text, { style: { fontSize: 9 } }, `${num(d.transfers.unitsMoved)} units moved`)) : null,
+        h(Text, { style: { fontSize: 9 } }, hasLengths(d.transfers.split) ? `${qty(0, d.transfers.split)} moved` : `${num(d.transfers.unitsMoved)} ${Number(d.transfers.unitsMoved) === 1 ? 'unit' : 'units'} moved`)) : null,
 
       d.byLocation?.length > 0 ? Section({ title: 'By location', subtitle: 'What changed where.' },
         Table({
@@ -251,18 +259,18 @@ export async function renderDayBookPdf(input: DayBookPdfInput): Promise<Buffer> 
           widths: ['30%', '12%', '12%', '16%', '15%', '15%'],
           align: ['left', 'right', 'right', 'right', 'right', 'right'],
           rows: d.byLocation.map((l: any) => [
-            `${l.name} (${l.code})`, `+${num(l.unitsIn)}`, `-${num(l.unitsOut)}`, signed(l.netChange),
-            l.transferIn ? `+${num(l.transferIn)}` : '-', l.transferOut ? `-${num(l.transferOut)}` : '-'
+            `${l.name} (${l.code})`, `+${qty(l.unitsIn, l.splitIn)}`, `-${qty(l.unitsOut, l.splitOut)}`, signedQty(l.netChange, l.splitNet),
+            l.transferIn ? `+${qty(l.transferIn, l.splitTransferIn)}` : '-', l.transferOut ? `-${qty(l.transferOut, l.splitTransferOut)}` : '-'
           ])
         })) : null,
 
       d.topMovers?.length > 0 ? Section({ title: 'Busiest items' },
         Table({ head: ['Item', 'SKU', 'In', 'Out'], widths: ['48%', '26%', '13%', '13%'], align: ['left', 'left', 'right', 'right'],
-          rows: d.topMovers.map((m: any) => [m.title || '-', m.sku || '-', `+${num(m.unitsIn)}`, `-${num(m.unitsOut)}`]) })) : null,
+          rows: d.topMovers.map((m: any) => [m.title || '-', m.sku || '-', `+${itemQty(m.unitsIn, m.soldBy)}`, `-${itemQty(m.unitsOut, m.soldBy)}`]) })) : null,
 
       d.adjustments?.length > 0 ? Section({ title: 'Manual corrections', subtitle: 'Changes somebody made by hand, rather than from an order or a delivery.' },
         Table({ head: ['Item', 'Change', 'Reason', 'By'], widths: ['38%', '14%', '26%', '22%'], align: ['left', 'right', 'left', 'left'],
-          rows: d.adjustments.slice(0, 40).map((a: any) => [`${a.title || ''} ${a.sku || ''}`.trim() || '-', signed(a.units), a.reason, a.by || '-']) }),
+          rows: d.adjustments.slice(0, 40).map((a: any) => [`${a.title || ''} ${a.sku || ''}`.trim() || '-', `${a.units >= 0 ? '+' : ''}${itemQty(a.units, a.soldBy)}`, a.reason, a.by || '-']) }),
         d.adjustments.length > 40 ? h(Text, { style: styles.sectionSub }, `and ${num(d.adjustments.length - 40)} more - see them in the app`) : null) : null,
 
       d.alsoToday ? Section({ title: isRange ? 'Also in these days' : 'Also on this day' },

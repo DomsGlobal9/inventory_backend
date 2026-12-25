@@ -132,8 +132,13 @@ export class ReportService {
       // not match what is on the shelf.
       prisma.$queryRaw<any[]>`
         SELECT
-          COALESCE(SUM(CASE WHEN ${unitCost} = 0 THEN COALESCE(s.qty, 0) ELSE 0 END), 0)::int as units,
-          COALESCE(SUM(CASE WHEN ${pricedNotCosted} THEN COALESCE(s.qty, 0) ELSE 0 END), 0)::int as "pricedUnits"
+          -- Pieces, cloth (cm) and weight (g) each on their own: added together a 25 m roll read "2,500 pieces".
+          COALESCE(SUM(s.qty) FILTER (WHERE ${unitCost} = 0 AND p.sold_by::text NOT IN ('METRE', 'KILOGRAM')), 0)::int as units,
+          COALESCE(SUM(s.qty) FILTER (WHERE ${unitCost} = 0 AND p.sold_by::text = 'METRE'), 0)::int as "unitsCm",
+          COALESCE(SUM(s.qty) FILTER (WHERE ${unitCost} = 0 AND p.sold_by::text = 'KILOGRAM'), 0)::int as "unitsG",
+          COALESCE(SUM(s.qty) FILTER (WHERE ${pricedNotCosted} AND p.sold_by::text NOT IN ('METRE', 'KILOGRAM')), 0)::int as "pricedUnits",
+          COALESCE(SUM(s.qty) FILTER (WHERE ${pricedNotCosted} AND p.sold_by::text = 'METRE'), 0)::int as "pricedCm",
+          COALESCE(SUM(s.qty) FILTER (WHERE ${pricedNotCosted} AND p.sold_by::text = 'KILOGRAM'), 0)::int as "pricedG"
         FROM "inventory_product_variants" v
         JOIN "inventory_products" p ON p.id = v.product_id
         LEFT JOIN (SELECT variant_id, SUM(quantity) as qty FROM inventory_stocks WHERE client_id = ${clientId} ${stockJoinFilter} GROUP BY variant_id) s ON s.variant_id = v.id
@@ -166,6 +171,8 @@ export class ReportService {
       companyWideValue,
       unitsWithoutCost: Number(uncostedRes[0]?.units || 0),
       unitsValuedAtPrice: Number(uncostedRes[0]?.pricedUnits || 0),
+      withoutCost: { pieces: Number(uncostedRes[0]?.units || 0), fabricCm: Number(uncostedRes[0]?.unitsCm || 0), weightG: Number(uncostedRes[0]?.unitsG || 0) },
+      valuedAtPrice: { pieces: Number(uncostedRes[0]?.pricedUnits || 0), fabricCm: Number(uncostedRes[0]?.pricedCm || 0), weightG: Number(uncostedRes[0]?.pricedG || 0) },
       openPoValue: Number(openPos._sum.totalAmount || 0),
       lowStockCount: Number(lowStockCountRes[0].count),
       outOfStockCount: Number(lowStockCountRes[0].outOfStock),

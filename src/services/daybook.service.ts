@@ -1,3 +1,4 @@
+import { addTo, fromBase, noSplit, plusSplit, type UnitSplit } from '../lib/units';
 import { getShopSettings } from '../lib/clientSettings';
 import { InventoryReason, Prisma, SalesOrderStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -64,6 +65,10 @@ export interface DayBookDayRow {
   unitsOut: number;
   /** Null when the opening count is unknown. */
   closingUnits: number | null;
+  /** The three counts above told apart: pieces, metres, kilograms (25 Dec 2026). */
+  splitIn: UnitSplit;
+  splitOut: UnitSplit;
+  splitClosing: UnitSplit | null;
   dispatchCount: number;
   unitsDispatched: number;
   /** What customers were billed that day, GST included. */
@@ -96,13 +101,7 @@ export interface DayBookLine {
  * sold 6 pieces and 6.75 m of silk said nothing. `units` stays exactly as it was (the books balance on it); `split`
  * says it in words a shop reads: 6 pieces, 6.75 metres.
  */
-export type UnitSplit = { pieces: number; metres: number; kilograms: number };
-const noSplit = (): UnitSplit => ({ pieces: 0, metres: 0, kilograms: 0 });
-function addTo(s: UnitSplit, soldBy: string | undefined, base: number) {
-  if (soldBy === 'METRE') s.metres = Math.round((s.metres + base / 100) * 100) / 100;
-  else if (soldBy === 'KILOGRAM') s.kilograms = Math.round((s.kilograms + base / 1000) * 1000) / 1000;
-  else s.pieces += base;
-}
+export type { UnitSplit } from '../lib/units';
 
 export class DayBookService {
   // Shares the snapshot engine's arithmetic for "what did a day close at", so the two cannot
@@ -164,6 +163,7 @@ export class DayBookService {
       // A location with no entry held nothing that day -- it did not exist yet, or was empty.
       return {
         units: forLocation?.units ?? 0,
+        split: forLocation?.split ?? noSplit(),
         value: Number((forLocation?.value ?? 0).toFixed(2)),
         source: 'derived' as const,
         asOf: dayStart
@@ -172,6 +172,7 @@ export class DayBookService {
 
     return {
       units: closing.units,
+      split: closing.split,
       // Exact in units. Value uses each variant's average cost as it stands today, because
       // cost history is not stored -- an approximation, and labelled as one.
       value: Number(closing.value.toFixed(2)),
@@ -349,11 +350,12 @@ export class DayBookService {
     // selling price as profit. That is not a wrong sum, it is an undisclosed assumption -- and
     // "you made 5,000 profit on a 5,000 sale" is a sentence a merchant will believe.
     let unitsSoldWithoutCost = 0;
+    const withoutCostSplit = noSplit();
 
     const perDay = new Map<string, DayBookDayRow>();
     if (isRange) {
       for (const k of dayKeysBetween(fromKey, toKey, MAX_RANGE_DAYS)) {
-        perDay.set(k, { date: k, unitsIn: 0, unitsOut: 0, closingUnits: null, dispatchCount: 0, unitsDispatched: 0, revenue: 0, gst: 0, returned: 0, returnedGst: 0, netSales: 0, costOfGoods: 0, returnedCost: 0, grossProfit: 0 });
+        perDay.set(k, { date: k, unitsIn: 0, unitsOut: 0, closingUnits: null, splitIn: noSplit(), splitOut: noSplit(), splitClosing: null, dispatchCount: 0, unitsDispatched: 0, revenue: 0, gst: 0, returned: 0, returnedGst: 0, netSales: 0, costOfGoods: 0, returnedCost: 0, grossProfit: 0 });
       }
     }
 
@@ -371,6 +373,7 @@ export class DayBookService {
 
       if (!back && m.reason === InventoryReason.SALE && units < 0 && !(Number(m.unitCost || 0) > 0)) {
         unitsSoldWithoutCost += Math.abs(units);
+        addTo(withoutCostSplit, soldByOf.get(m.variantId ?? ''), Math.abs(units));
       }
 
       // A transfer is the same stock in two places at once: it leaves one location and
@@ -395,6 +398,7 @@ export class DayBookService {
       const dayRow = perDay.get(localDayKey(m.createdAt, timezone));
       if (dayRow) {
         if (units > 0) dayRow.unitsIn += units; else dayRow.unitsOut += Math.abs(units);
+        addTo(units > 0 ? dayRow.splitIn : dayRow.splitOut, soldByOf.get(m.variantId ?? ''), Math.abs(units));
         if (!back && m.reason === InventoryReason.SALE && units < 0) dayRow.costOfGoods += value;
         if (!back && m.reason === InventoryReason.CUSTOMER_RETURN && units > 0) dayRow.returnedCost += value;
       }
@@ -430,7 +434,7 @@ export class DayBookService {
 
     // Closing is CALCULATED from the day's movements.
     const closing = opening
-      ? { units: opening.units + totalIn - totalOut, value: round(opening.value + totalInValue - totalOutValue) }
+      ? { units: opening.units + totalIn - totalOut, split: plusSplit(plusSplit(opening.split, inSplit), outSplit, -1), value: round(opening.value + totalInValue - totalOutValue) }
       : null;
 
     // ...and then checked against something that did not come from that calculation.
@@ -514,7 +518,7 @@ export class DayBookService {
         },
         select: {
           completedAt: true,
-          items: { select: { quantity: true, refundAmount: true, cgst: true, sgst: true, igst: true } }
+          items: { select: { quantity: true, refundAmount: true, cgst: true, sgst: true, igst: true, dispatchItem: { select: { salesOrderItem: { select: { variant: { select: { product: { select: { soldBy: true } } } } } } } } } }
         }
       })
     ]);
@@ -550,6 +554,9 @@ export class DayBookService {
       (a, i) => a + Number(i.cgst ?? 0) + Number(i.sgst ?? 0) + Number(i.igst ?? 0), 0), 0));
     const returnedUnits = returnRows.reduce((s, r) => s + r.items.reduce((a, i) => a + (i.quantity || 0), 0), 0);
 
+    const returnedSplit = noSplit();
+    for (const r of returnRows) for (const i of r.items) addTo(returnedSplit, i.dispatchItem?.salesOrderItem?.variant?.product.soldBy, i.quantity || 0);
+
     // What those goods cost, taken from the stock movements rather than the order, so profit
     // compares like with like.
     const costOfGoods = soldLine?.value || 0;
@@ -582,8 +589,10 @@ export class DayBookService {
       }
     }
     let running = opening ? opening.units : null;
+    let runningSplit = opening ? opening.split : null;
     for (const row of perDay.values()) {
       if (running !== null) { running += row.unitsIn - row.unitsOut; row.closingUnits = running; }
+      if (runningSplit) { runningSplit = plusSplit(plusSplit(runningSplit, row.splitIn), row.splitOut, -1); row.splitClosing = runningSplit; }
       row.revenue = round(row.revenue);
       row.gst = round(row.gst);
       row.returned = round(row.returned);
@@ -604,21 +613,26 @@ export class DayBookService {
         .reduce((s, m) => s + m.quantity, 0);
       const transferOut = own.filter(m => m.reason === InventoryReason.TRANSFER && m.quantity < 0)
         .reduce((s, m) => s + Math.abs(m.quantity), 0);
+      const splitOf = (rows: typeof own) => rows.reduce((s, m) => addTo(s, soldByOf.get(m.variantId ?? ''), Math.abs(m.quantity)), noSplit());
+      const splitIn = splitOf(own.filter(m => m.quantity > 0)), splitOut = splitOf(own.filter(m => m.quantity < 0));
 
       return {
         locationId: loc.id, name: loc.name, code: loc.code,
         unitsIn: inUnits, unitsOut: outUnits, netChange: inUnits - outUnits,
         transferIn, transferOut,
+        splitIn, splitOut, splitNet: plusSplit(splitIn, splitOut, -1),
+        splitTransferIn: splitOf(own.filter(m => m.reason === InventoryReason.TRANSFER && m.quantity > 0)),
+        splitTransferOut: splitOf(own.filter(m => m.reason === InventoryReason.TRANSFER && m.quantity < 0)),
         movementCount: own.length
       };
     }).filter(l => l.movementCount > 0 || !locationId);
 
     // ─── TOP MOVERS ───────────────────────────────────────────────────────────
-    const moverMap = new Map<string, { sku: string; title: string; unitsOut: number; unitsIn: number }>();
+    const moverMap = new Map<string, { sku: string; title: string; soldBy: string; unitsOut: number; unitsIn: number }>();
     for (const m of movements) {
       if (m.reason === InventoryReason.TRANSFER) continue;
       const key = m.variantId;
-      const e = moverMap.get(key) || { sku: m.sku || '', title: m.productTitle || '', unitsOut: 0, unitsIn: 0 };
+      const e = moverMap.get(key) || { sku: m.sku || '', title: m.productTitle || '', soldBy: soldByOf.get(key) ?? 'PIECE', unitsOut: 0, unitsIn: 0 };
       if (m.quantity < 0) e.unitsOut += Math.abs(m.quantity); else e.unitsIn += m.quantity;
       moverMap.set(key, e);
     }
@@ -648,7 +662,8 @@ export class DayBookService {
     }
 
     const topMovers = [...moverMap.values()]
-      .sort((a, b) => (b.unitsOut + b.unitsIn) - (a.unitsOut + a.unitsIn))
+      // In metres and pieces, not centimetres: 1 m of lace is not busier than 40 sarees.
+      .sort((a, b) => fromBase(b.unitsOut + b.unitsIn, b.soldBy) - fromBase(a.unitsOut + a.unitsIn, a.soldBy))
       .slice(0, 5);
 
     // ─── CORRECTIONS, WITH WHO MADE THEM ──────────────────────────────────────
@@ -664,6 +679,7 @@ export class DayBookService {
         sku: m.sku || titleByVariant.get(m.variantId)?.sku || null,
         title: m.productTitle || titleByVariant.get(m.variantId)?.title || null,
         units: m.quantity,
+        soldBy: soldByOf.get(m.variantId ?? '') ?? 'PIECE',
         reason: label(m.reason), by: m.createdBy, at: m.createdAt
       }));
 
@@ -743,7 +759,7 @@ export class DayBookService {
         gstCollected,
         // What came back in the period: its value (GST included), the GST in it, pieces, and the
         // cost of those that went back on the shelf.
-        returns: { count: returnRows.length, units: returnedUnits, value: returnedValue, gst: returnedGst, cost: returnedCost },
+        returns: { count: returnRows.length, units: returnedUnits, split: returnedSplit, value: returnedValue, gst: returnedGst, cost: returnedCost },
         // What the shop keeps: billed, less GST, less returns.
         netSales,
         costOfGoods,
@@ -754,6 +770,7 @@ export class DayBookService {
         // How much of that profit is a guess. Nonzero means some of what was sold had no cost
         // recorded, so its full selling price is sitting in the profit figure above.
         unitsSoldWithoutCost,
+        withoutCostSplit,
         orders: countable
           .filter(d => d.salesOrder)
           .map(d => ({
@@ -761,6 +778,7 @@ export class DayBookService {
             orderNumber: d.salesOrder!.orderNumber,
             customer: d.salesOrder!.customer?.name || null,
             units: d.items.reduce((a, i) => a + (i.quantity || 0), 0),
+            split: d.items.reduce((s, i) => addTo(s, soldByOf.get(i.salesOrderItem?.variantId ?? ''), i.quantity || 0), noSplit()),
             // This dispatch's own value, not the parent order's -- and from the same ledger the
             // day's total above is summed from, so the rows add up to the figure beside them.
             value: round(ledgerByDispatch.get(d.id) || 0),

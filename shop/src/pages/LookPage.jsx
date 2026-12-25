@@ -659,7 +659,7 @@ export default function LookPage({ slug, code, shop, footer, announcement }) {
             {total > 1 ? (
               <>
                 <h2 className="lk-endtitle">The whole look</h2>
-                <p className="lk-endsub">{total} pieces from {look.title}</p>
+                <p className="lk-endsub">{total} {total === 1 ? 'piece' : 'pieces'} from {look.title}</p>
                 <ul className="lk-rows">
                   {seen.map((s, i) => (
                     <li key={s.p.productCode} className={`lk-row${s.d.soldOut ? ' gone' : ''}`}>

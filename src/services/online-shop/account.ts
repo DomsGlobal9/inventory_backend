@@ -1,3 +1,4 @@
+import { isMeasured } from '../../lib/units';
 import { prisma } from '../../lib/prisma';
 import { OnlineShopRuleError } from './rules';
 import { whoIs, canVerify } from './otp';
@@ -73,7 +74,8 @@ export async function me(shop: Shop, token: unknown) {
     .filter(Boolean)
     .map((o: any) => ({
       token: o.token, orderNumber: o.orderNumber, placedAt: o.placedAt, state: o.state, total: o.total,
-      pieces: o.items.reduce((t: number, i: any) => t + i.quantity, 0),
+      // A length of cloth is one thing on the order, not 350 (its quantity is in centimetres).
+      pieces: o.items.reduce((t: number, i: any) => t + (isMeasured(i.soldBy) ? 1 : i.quantity), 0),
       firstTitle: o.items[0]?.title ?? null, firstImage: o.items[0]?.imageUrl ?? null
     }));
 

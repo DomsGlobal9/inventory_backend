@@ -4,6 +4,8 @@ import { badRequest, notFound } from '../../utils/httpError';
 import { inventoryMutationService } from '../inventory-mutation.service';
 import { sendMail } from '../../lib/mailer';
 import { compareWalk, walkKeys } from './addresses';
+import { addTo, noSplit, splitWords } from '../../lib/units';
+import { capacityNote } from './held';
 
 /**
  * The FIRST FILL: staff walk the shelves once and record what is really on each one.
@@ -255,7 +257,7 @@ export const fillService = {
             free,
             message: free <= 0
               ? `ScaleEzy has none of these left to put on a shelf here. Put ${line.quantity === 1 ? 'it' : 'them'} aside for a stock count.`
-              : `Only ${pieces(free)} of this ${free === 1 ? "is" : "are"} not on a shelf yet. Check how many are really here.`
+              : `Only ${splitWords(addTo(noSplit(), variant?.product.soldBy, free))} of this ${free === 1 ? "is" : "are"} not on a shelf yet. Check how many are really here.`
           });
         }
       }
@@ -268,12 +270,15 @@ export const fillService = {
         update: { state: 'COMPLETED', finishedBy: userId, finishedAt: new Date(), claimedBy: null, claimedAt: null }
       });
       const first = await startFirstFill(tx, clientId, spot.locationId);
+      const kinds = new Map((await tx.productVariant.findMany({ where: { clientId, id: { in: lines.map(l => l.variantId) } }, select: { id: true, product: { select: { soldBy: true } } } })).map(v => [v.id, v.product.soldBy]));
+      const put = lines.reduce((s, l) => addTo(s, kinds.get(l.variantId), l.quantity), noSplit());
       const answer = {
         saved: true as const,
         spotId,
         address: spot.address,
         items: lines.length,
-        pieces: lines.reduce((t, l) => t + l.quantity, 0),
+        pieces: put.pieces,
+        words: splitWords(put),
         state: state.state,
         capacityWarning: spot.capacity ? await capacityNote(tx, spotId, spot.capacity, spot.address) : null,
         firstFillStarted: first
@@ -444,13 +449,6 @@ async function freeToShelve(tx: Prisma.TransactionClient, clientId: string, loca
     tx.spotStock.aggregate({ where: { clientId, locationId, variantId }, _sum: { quantity: true } })
   ]);
   return Math.max(0, (stock?.quantity ?? 0) - (shelved._sum.quantity ?? 0));
-}
-
-async function capacityNote(tx: Prisma.TransactionClient, spotId: string, capacity: number, address: string) {
-  const onIt = await tx.spotStock.aggregate({ where: { spotId }, _sum: { quantity: true } });
-  const total = onIt._sum.quantity ?? 0;
-  // A warning only, never a refusal: the pieces really are on that shelf (R6).
-  return total > capacity ? `${address} now holds ${pieces(total)}, more than the ${capacity} it is meant for.` : null;
 }
 
 /** The first shelf saved starts the first fill, which changes how a till sale picks shelves (D1). */

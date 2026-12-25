@@ -5,6 +5,8 @@ import { badRequest, notFound } from '../../utils/httpError';
 import { inventoryMutationService } from '../inventory-mutation.service';
 import { compareWalk, walkKeys } from './addresses';
 import { MoveInput } from './shelf.schema';
+import { addTo, noSplit, splitWords } from '../../lib/units';
+import { capacityNote } from './held';
 
 /**
  * Stock on shelves: where an item is, what a shelf holds, what is waiting to be put away, and moving
@@ -175,12 +177,7 @@ async function cameOffFor(clientId: string, variantId: string, locationId: strin
 
 async function capacityWarning(spotId: string) {
   const spot = await prisma.storageSpot.findUnique({ where: { id: spotId }, select: { capacity: true, address: true } });
-  if (!spot?.capacity) return null;
-  const onIt = await prisma.spotStock.aggregate({ where: { spotId }, _sum: { quantity: true } });
-  const total = onIt._sum.quantity ?? 0;
-  return total > spot.capacity
-    ? `${spot.address} now holds ${pieces(total)}, more than the ${spot.capacity} it is meant for.`
-    : null;
+  return spot?.capacity ? capacityNote(prisma, spotId, spot.capacity, spot.address) : null;
 }
 
 export const shelfStockService = {
@@ -337,11 +334,12 @@ export const shelfStockService = {
     ]);
     if (!from || !to) throw notFound('That shelf was not found.');
     if (from.locationId !== to.locationId) throw badRequest('Those shelves are in different locations. Use a transfer to move stock between locations.');
-    const rows = await prisma.spotStock.findMany({ where: { clientId, spotId: fromSpotId }, select: { variantId: true, quantity: true } });
+    const rows = await prisma.spotStock.findMany({ where: { clientId, spotId: fromSpotId }, select: { variantId: true, quantity: true, variant: { select: { product: { select: { soldBy: true } } } } } });
     if (rows.length === 0) throw badRequest(`${from.address} is already empty.`);
 
     const moved: { variantId: string; quantity: number }[] = [];
     const failed: { variantId: string; message: string }[] = [];
+    const split = noSplit();
     for (const row of rows) {
       try {
         const current = await prisma.spotStock.findUnique({ where: { spotId_variantId: { spotId: fromSpotId, variantId: row.variantId } }, select: { quantity: true } });
@@ -352,6 +350,7 @@ export const shelfStockService = {
           referenceType: 'SHELF_MOVE', notes: `Everything on ${from.address} moved to ${to.address}`, createdBy: userId ?? undefined
         });
         moved.push({ variantId: row.variantId, quantity: current.quantity });
+        addTo(split, row.variant.product.soldBy, current.quantity);
       } catch (error: any) {
         failed.push({ variantId: row.variantId, message: typeof error?.statusCode === 'number' ? error.message : 'Could not move this item.' });
       }
@@ -360,7 +359,8 @@ export const shelfStockService = {
       from: from.address,
       to: to.address,
       moved: moved.length,
-      pieces: moved.reduce((t, m) => t + m.quantity, 0),
+      pieces: split.pieces,
+      words: splitWords(split),
       failed,
       warning: await capacityWarning(toSpotId)
     };

@@ -6,6 +6,7 @@ import { receiverOf } from './receiver';
 export { receiverOf } from './receiver';
 import { paymentSummary } from '../payments/payment-rules';
 import { toMinor } from '../pricing/money';
+import { addTo, noSplit, splitWords, type UnitSplit } from '../../lib/units';
 
 /**
  * WHO CARRIED A DISPATCH, ITS TRACKING NUMBER, AND WHETHER IT ARRIVED.
@@ -92,6 +93,7 @@ export function shippingFromShopify(fulfillments: unknown) {
  */
 export function parcelView(d: any) {
   const own = d.trackingUrl ? { url: d.trackingUrl, copies: false } : null;
+  const inside = (d.items ?? []).reduce((s: UnitSplit, i: any) => addTo(s, i.salesOrderItem?.variant?.product?.soldBy, i.quantity ?? 0), noSplit());
   const tracking = own ?? trackingFor(d.courier?.trackingLink, d.trackingNumber);
   return {
     id: d.id,
@@ -109,7 +111,9 @@ export function parcelView(d: any) {
     // Our page for the customer, and when they were sent it on WhatsApp (18 Dec 2026, ./track-link).
     trackLink: d.trackLink ?? null,
     notifiedAt: d.notifiedAt ?? null,
-    pieces: (d.items ?? []).reduce((t: number, i: any) => t + (i.quantity ?? 0), 0)
+    pieces: inside.pieces,
+    // "2 pieces and 3.50 m": cloth is stored in cm, so it is never counted as pieces (25 Dec 2026).
+    contents: splitWords(inside)
   };
 }
 
@@ -117,7 +121,7 @@ export const PARCEL_SELECT = {
   id: true, dispatchNumber: true, status: true, dispatchedAt: true,
   courierId: true, courierName: true, trackingNumber: true, trackingUrl: true, deliveredAt: true, trackLink: true, notifiedAt: true,
   courier: { select: { trackingLink: true, needsNumber: true } },
-  items: { select: { quantity: true } }
+  items: { select: { quantity: true, salesOrderItem: { select: { variant: { select: { product: { select: { soldBy: true } } } } } } } }
 } as const;
 
 async function find(clientId: string, dispatchId: string) {

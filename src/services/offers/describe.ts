@@ -84,7 +84,7 @@ export function describeChanges(before: any, after: any, labels: Labels): string
     out.push(after.minSubtotal == null ? 'No longer needs a minimum spend.' : `Minimum spend set to ${money(after.minSubtotal)}.`);
   }
   if (!same(before.minQuantity, after.minQuantity)) {
-    out.push(after.minQuantity == null ? 'No longer needs a minimum number of items.' : `Needs at least ${after.minQuantity} items.`);
+    out.push(after.minQuantity == null ? 'No longer needs a minimum number of items.' : `Needs at least ${after.minQuantity} ${after.minQuantity === 1 ? 'item' : 'items'}.`);
   }
   if (!same([...(before.channels ?? [])].sort(), [...(after.channels ?? [])].sort())) {
     const c = (after.channels ?? []) as string[];

@@ -85,8 +85,9 @@ async function tiedUpPart(clientId: string, locationId: string | undefined, now:
       where: { clientId, status: { in: ['SENT', 'PARTIALLY_RECEIVED'] } },
       select: { locationId: true, items: { select: { orderedQty: true, receivedQty: true, unitPrice: true } } }
     }),
-    prisma.$queryRaw<{ value: unknown; pieces: unknown; colours: bigint }[]>(Prisma.sql`
-      SELECT COALESCE(SUM(s.qty * ${UNIT_COST}), 0) AS value, COALESCE(SUM(s.qty), 0) AS pieces, COUNT(*) AS colours
+    prisma.$queryRaw<{ value: unknown; pieces: unknown; cm: unknown; g: unknown; colours: bigint }[]>(Prisma.sql`
+      SELECT COALESCE(SUM(s.qty * ${UNIT_COST}), 0) AS value, COALESCE(SUM(s.qty) FILTER (WHERE p.sold_by::text NOT IN ('METRE', 'KILOGRAM')), 0) AS pieces,
+             COALESCE(SUM(s.qty) FILTER (WHERE p.sold_by::text = 'METRE'), 0) AS cm, COALESCE(SUM(s.qty) FILTER (WHERE p.sold_by::text = 'KILOGRAM'), 0) AS g, COUNT(*) AS colours
       FROM inventory_product_variants v
       JOIN inventory_products p ON p.id = v.product_id
       JOIN (SELECT variant_id, SUM(quantity) AS qty FROM inventory_stocks WHERE client_id = ${clientId} ${here} GROUP BY variant_id) s ON s.variant_id = v.id
@@ -102,7 +103,7 @@ async function tiedUpPart(clientId: string, locationId: string | undefined, now:
     // The whole shop's, so a store with nothing coming can still see what is on its way elsewhere.
     toArriveAll: coming.reduce((t, o) => t + o.value, 0),
     toArriveAllOrders: coming.length,
-    dead: n(dead?.value), deadPieces: n(dead?.pieces), deadColours: Number(dead?.colours ?? 0)
+    dead: n(dead?.value), deadPieces: n(dead?.pieces), deadFabricCm: n(dead?.cm), deadWeightG: n(dead?.g), deadColours: Number(dead?.colours ?? 0)
   };
 }
 
@@ -161,32 +162,38 @@ async function stockPart(clientId: string, locationId: string | undefined, money
   // never a colour, never "sold out". Low and sold out only for what is on sale:
   // active or draft, as the low-stock count everywhere else in the app.
   const selling = Prisma.sql`p.status::text IN ('ACTIVE', 'DRAFT')`;
-  const [[c], lowest, soldOut, value, nights] = await Promise.all([prisma.$queryRaw<{ units: unknown; colours: bigint; low: bigint; out: bigint; low_pieces: unknown }[]>(Prisma.sql`
-    SELECT COALESCE(SUM(${qty}), 0) AS units, COUNT(*) AS colours,
+  // Cloth is kept in centimetres and weight in grams, so neither can be added to the pieces (25 Dec 2026: a 25 m roll
+  // read "2,500 pieces"). Each is summed on its own.
+  const whole = Prisma.sql`p.sold_by::text NOT IN ('METRE', 'KILOGRAM')`;
+  const [[c], lowest, soldOut, value, nights] = await Promise.all([prisma.$queryRaw<{ units: unknown; cm: unknown; g: unknown; colours: bigint; low: bigint; out: bigint; low_pieces: unknown; low_cm: unknown; low_g: unknown }[]>(Prisma.sql`
+    SELECT COALESCE(SUM(${qty}) FILTER (WHERE ${whole}), 0) AS units, COALESCE(SUM(${qty}) FILTER (WHERE p.sold_by::text = 'METRE'), 0) AS cm,
+           COALESCE(SUM(${qty}) FILTER (WHERE p.sold_by::text = 'KILOGRAM'), 0) AS g, COUNT(*) AS colours,
            COUNT(*) FILTER (WHERE ${selling} AND ${lowStockSql(qty)}) AS low, COUNT(*) FILTER (WHERE ${selling} AND ${outOfStockSql(qty)}) AS out,
-           COALESCE(SUM(${qty}) FILTER (WHERE ${selling} AND ${lowStockSql(qty)}), 0) AS low_pieces ${base}`),
-  prisma.$queryRaw<{ product_id: string; title: string; colour: string | null; size: string | null; qty: unknown; level: number }[]>(Prisma.sql`
-    SELECT p.id AS product_id, p.title, v.color_name AS colour, v.size, ${qty} AS qty, v.reorder_level AS level ${base} AND ${selling} AND ${lowStockSql(qty)}
+           COALESCE(SUM(${qty}) FILTER (WHERE ${whole} AND ${selling} AND ${lowStockSql(qty)}), 0) AS low_pieces,
+           COALESCE(SUM(${qty}) FILTER (WHERE p.sold_by::text = 'METRE' AND ${selling} AND ${lowStockSql(qty)}), 0) AS low_cm,
+           COALESCE(SUM(${qty}) FILTER (WHERE p.sold_by::text = 'KILOGRAM' AND ${selling} AND ${lowStockSql(qty)}), 0) AS low_g ${base}`),
+  prisma.$queryRaw<{ product_id: string; title: string; sold_by: string; colour: string | null; size: string | null; qty: unknown; level: number }[]>(Prisma.sql`
+    SELECT p.id AS product_id, p.title, p.sold_by::text AS sold_by, v.color_name AS colour, v.size, ${qty} AS qty, v.reorder_level AS level ${base} AND ${selling} AND ${lowStockSql(qty)}
     ORDER BY ${qty}::float / NULLIF(v.reorder_level, 0) ASC, p.title LIMIT ${NEED_LIST}`),
   // Published and sold out here: sales being lost right now, so first on the restocking list. Drafts
   // with nothing yet are not on sale and are left to the Products page.
-  prisma.$queryRaw<{ product_id: string; title: string; colour: string | null; size: string | null; level: number }[]>(Prisma.sql`
-    SELECT p.id AS product_id, p.title, v.color_name AS colour, v.size, v.reorder_level AS level ${base} AND p.status::text = 'ACTIVE' AND ${outOfStockSql(qty)} AND ${onceHadPlentySql}
+  prisma.$queryRaw<{ product_id: string; title: string; sold_by: string; colour: string | null; size: string | null; level: number }[]>(Prisma.sql`
+    SELECT p.id AS product_id, p.title, p.sold_by::text AS sold_by, v.color_name AS colour, v.size, v.reorder_level AS level ${base} AND p.status::text = 'ACTIVE' AND ${outOfStockSql(qty)} AND ${onceHadPlentySql}
     ORDER BY p.title, v.color_name LIMIT ${NEED_LIST}`),
   // What it is worth, the same figure as the Inventory value tile; only for somebody allowed money.
   money ? inventoryValueFor(clientId, locationId) : Promise.resolve(null),
   money ? nightlyValues(clientId, locationId, now) : Promise.resolve(null)]);
   const valueTrend = nights && value != null ? endingToday(nights, value, now) : null;
   return {
-    units: n(c?.units), colours: Number(c?.colours ?? 0), low: Number(c?.low ?? 0), out: Number(c?.out ?? 0), lowPieces: n(c?.low_pieces),
+    units: n(c?.units), fabricCm: n(c?.cm), weightG: n(c?.g), colours: Number(c?.colours ?? 0), low: Number(c?.low ?? 0), out: Number(c?.out ?? 0), lowPieces: n(c?.low_pieces), lowFabricCm: n(c?.low_cm), lowWeightG: n(c?.low_g),
     value,
     // What it was worth night by night over the last 30 days, this store's (or the whole shop's), ending today.
     valueTrend,
-    lowest: lowest.slice(0, LOW_LIST).map(r => ({ productId: r.product_id, title: r.title, colour: r.colour, size: r.size, left: n(r.qty), level: r.level })),
+    lowest: lowest.slice(0, LOW_LIST).map(r => ({ productId: r.product_id, title: r.title, soldBy: r.sold_by, colour: r.colour, size: r.size, left: n(r.qty), level: r.level })),
     // The lower half's restocking list: sold out (published) first, then running low, lowest first.
     toRestock: [
-      ...soldOut.map(r => ({ productId: r.product_id, title: r.title, colour: r.colour, size: r.size, left: 0, level: r.level, soldOut: true })),
-      ...lowest.map(r => ({ productId: r.product_id, title: r.title, colour: r.colour, size: r.size, left: n(r.qty), level: r.level, soldOut: false }))
+      ...soldOut.map(r => ({ productId: r.product_id, title: r.title, soldBy: r.sold_by, colour: r.colour, size: r.size, left: 0, level: r.level, soldOut: true })),
+      ...lowest.map(r => ({ productId: r.product_id, title: r.title, soldBy: r.sold_by, colour: r.colour, size: r.size, left: n(r.qty), level: r.level, soldOut: false }))
     ].slice(0, NEED_LIST),
     soldOutLive: soldOut.length
   };
@@ -214,22 +221,22 @@ function endingToday(nights: { day: string; value: number }[], today: number, no
 
 /** The best sellers of the last 30 days, by value (or by pieces for somebody not allowed money), with a photo. */
 async function topPart(real: Prisma.Sql, now: Date, money: boolean) {
-  const rows = await prisma.$queryRaw<{ product_id: string; title: string; pieces: unknown; revenue: unknown }[]>(Prisma.sql`
-    SELECT p.id AS product_id, p.title, SUM(i.quantity) AS pieces, SUM(i.total_price) AS revenue
+  const rows = await prisma.$queryRaw<{ product_id: string; title: string; sold_by: string; pieces: unknown; revenue: unknown }[]>(Prisma.sql`
+    SELECT p.id AS product_id, p.title, p.sold_by::text AS sold_by, SUM(i.quantity) AS pieces, SUM(i.total_price) AS revenue
     FROM sales_orders so
     JOIN sales_order_items i ON i.sales_order_id = so.id
     JOIN inventory_product_variants v ON v.id = i.variant_id
     JOIN inventory_products p ON p.id = v.product_id
     WHERE ${real} AND so.created_at > ${new Date(now.getTime() - 30 * DAY)} AND p.trashed_at IS NULL
-    GROUP BY p.id, p.title
-    ORDER BY ${money ? Prisma.sql`SUM(i.total_price)` : Prisma.sql`SUM(i.quantity)`} DESC, p.title LIMIT ${TOP}`);
+    GROUP BY p.id, p.title, p.sold_by
+    ORDER BY ${money ? Prisma.sql`SUM(i.total_price)` : Prisma.sql`SUM(i.quantity)::float / (CASE p.sold_by::text WHEN 'METRE' THEN 100 WHEN 'KILOGRAM' THEN 1000 ELSE 1 END)`} DESC, p.title LIMIT ${TOP}`);
   const photos = rows.length ? await prisma.productImage.findMany({
     where: { productId: { in: rows.map(r => r.product_id) } },
     orderBy: [{ isPrimary: 'desc' }, { orderIndex: 'asc' }],
     select: { productId: true, url: true }
   }) : [];
   return rows.map(r => ({
-    productId: r.product_id, title: r.title, pieces: n(r.pieces),
+    productId: r.product_id, title: r.title, soldBy: r.sold_by, pieces: n(r.pieces),
     revenue: money ? n(r.revenue) : null,
     photo: photos.find(p => p.productId === r.product_id)?.url ?? null
   }));
@@ -240,10 +247,13 @@ async function latestPart(clientId: string, locationId: string | undefined) {
   const orders = await prisma.salesOrder.findMany({
     where: { clientId, deletedAt: null, status: { not: 'DRAFT' }, ...(locationId ? { locationId } : {}) },
     orderBy: { createdAt: 'desc' }, take: LATEST,
-    select: { id: true, orderNumber: true, total: true, channel: true, status: true, createdAt: true, customerName: true, customer: { select: { name: true } } }
+    select: { id: true, orderNumber: true, total: true, channel: true, status: true, createdAt: true, customerName: true, customer: { select: { name: true } },
+      // What the status word is worked out from: the same facts the Orders page uses.
+      sourceSystem: true, handover: true, handedOverAt: true, dispatches: { select: { courierName: true, status: true } } }
   });
   return orders.map(o => ({
     id: o.id, orderNumber: o.orderNumber, channel: o.channel, status: o.status, at: o.createdAt,
+    sourceSystem: o.sourceSystem, handover: o.handover, handedOverAt: o.handedOverAt, dispatches: o.dispatches,
     who: o.customer?.name || o.customerName || null,
     // The same as the Orders list shows anybody allowed to open orders.
     total: n(o.total)

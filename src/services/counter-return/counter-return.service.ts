@@ -29,7 +29,7 @@ import { post as postCredit, rupees } from '../store-credit';
 import { normalisePhone } from '../../lib/phone';
 import * as onlinePayments from '../payments/online-payment.service';
 import { OnlineShopRuleError } from '../online-shop/rules';
-import { isMeasured } from '../../lib/units';
+import { addTo, isMeasured, noSplit, splitWords } from '../../lib/units';
 
 /** Cloth sold by length (or weight): what "Cut cloth can be returned" is about. Pieces and packets return as always. */
 const isCutCloth = (product: { soldBy?: string | null }) => isMeasured(product.soldBy);
@@ -397,7 +397,7 @@ export async function preview(actor: Actor, input: { orderId?: unknown; lines?: 
 function needsManager(actor: Actor, daysAgo: number, moneyMinor: number, rules: { returnWindowDays: number | null; counterReturnMax: number | null }): string | null {
   const reasons: string[] = [];
   if (rules.returnWindowDays !== null && daysAgo > rules.returnWindowDays) {
-    reasons.push(`this bill is ${daysAgo} days old and your shop takes returns within ${rules.returnWindowDays} days`);
+    reasons.push(`this bill is ${daysAgo} ${daysAgo === 1 ? 'day' : 'days'} old and your shop takes returns within ${rules.returnWindowDays} ${rules.returnWindowDays === 1 ? 'day' : 'days'}`);
   }
   if (rules.counterReturnMax !== null && moneyMinor > Math.round(rules.counterReturnMax * 100)) {
     reasons.push(`${rupees(moneyMinor)} is more than the ${rupees(Math.round(rules.counterReturnMax * 100))} a salesperson may pay back`);
@@ -507,9 +507,12 @@ async function summary(clientId: string, returnId: string) {
     select: {
       id: true, returnNumber: true, refundTotal: true, refundMethod: true, pointsBack: true, pointsBackValue: true, pointsTakenBack: true,
       salesOrder: { select: { id: true, orderNumber: true, customer: { select: { id: true, name: true, storeCreditPaise: true } } } },
-      items: { select: { quantity: true, disposition: true } }
+      items: { select: { quantity: true, disposition: true, dispatchItem: { select: { salesOrderItem: { select: { variant: { select: { product: { select: { soldBy: true } } } } } } } } } }
     }
   });
+  // Cloth is counted in centimetres, so what came back is said in words: "1 piece and 1.00 m".
+  const splitOf = (items: typeof r.items) => items.reduce((s, i) => addTo(s, i.dispatchItem?.salesOrderItem?.variant?.product.soldBy, i.quantity), noSplit());
+  const back = splitOf(r.items), onSale = splitOf(r.items.filter(i => i.disposition === 'RESTOCK'));
   const money = Number(r.refundTotal);
   // How it actually went back, from the refund rows: "₹1,000 in cash and ₹2,000 in store credit".
   const rows = await prisma.salesOrderPayment.findMany({ where: { clientId, salesReturnId: r.id, kind: 'REFUND' }, select: { method: true, amount: true }, orderBy: { amount: 'asc' } });
@@ -522,6 +525,7 @@ async function summary(clientId: string, returnId: string) {
     customer: r.salesOrder.customer ? { id: r.salesOrder.customer.id, name: r.salesOrder.customer.name, storeCredit: r.salesOrder.customer.storeCreditPaise / 100 } : null,
     pieces: r.items.reduce((s, i) => s + i.quantity, 0),
     backOnSale: r.items.filter(i => i.disposition === 'RESTOCK').reduce((s, i) => s + i.quantity, 0),
+    cameBackWords: splitWords(back), backOnSaleWords: splitWords(onSale), cloth: back.metres > 0 || back.kilograms > 0,
     money, refundMethod: r.refundMethod, refundWords: words || null, online,
     pointsBack: r.pointsBack, pointsBackValue: Number(r.pointsBackValue), pointsTakenBack: r.pointsTakenBack
   };

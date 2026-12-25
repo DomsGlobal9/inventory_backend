@@ -94,6 +94,36 @@ export function formatQty(base: number, soldBy: unknown, { short = false } = {})
 }
 
 /**
+ * Units told apart (20 Nov 2026; shared here 25 Dec 2026). A quantity is a piece, a centimetre of cloth or a gram, so
+ * one plain sum of quantities turns a 25 m roll into "2,500 pieces". Anything that totals quantities of several
+ * products keeps a split beside (or instead of) the total.
+ */
+export type UnitSplit = { pieces: number; metres: number; kilograms: number };
+export const noSplit = (): UnitSplit => ({ pieces: 0, metres: 0, kilograms: 0 });
+/** Adds a base quantity (negative takes away) to the split, in place, and returns it. */
+export function addTo(s: UnitSplit, soldBy: unknown, base: number): UnitSplit {
+  if (soldBy === 'METRE') s.metres = Math.round((s.metres + base / 100) * 100) / 100;
+  else if (soldBy === 'KILOGRAM') s.kilograms = Math.round((s.kilograms + base / 1000) * 1000) / 1000;
+  else s.pieces += base;
+  return s;
+}
+export const plusSplit = (a: UnitSplit, b: UnitSplit, sign = 1): UnitSplit => ({
+  pieces: a.pieces + sign * b.pieces,
+  metres: Math.round((a.metres + sign * b.metres) * 100) / 100,
+  kilograms: Math.round((a.kilograms + sign * b.kilograms) * 1000) / 1000
+});
+/** "3 pieces", "25.00 m", "3 pieces and 25.00 m". "0 pieces" when there is nothing. */
+export function splitWords(s: UnitSplit): string {
+  const parts = [
+    s.pieces ? `${s.pieces.toLocaleString('en-IN')} ${s.pieces === 1 ? 'piece' : 'pieces'}` : '',
+    s.metres ? `${s.metres.toFixed(2)} m` : '',
+    s.kilograms ? `${s.kilograms.toFixed(3)} kg` : ''
+  ].filter(Boolean);
+  if (!parts.length) return '0 pieces';
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/**
  * Why a quantity cannot be used for this product, in plain words, or null when it can. Base units in. Positive,
  * whole base units, and for a measured product a multiple of its smallest cut.
  */

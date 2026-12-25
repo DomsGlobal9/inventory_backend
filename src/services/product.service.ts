@@ -14,6 +14,7 @@ import { StorefrontEventType } from '@prisma/client';
 import { conflict } from '../utils/httpError';
 import { validateProductTransition, isLive } from '../utils/product-state-machine';
 import { unitFieldsFor } from './fabrics';
+import { formatQty } from '../lib/units';
 
 /**
  * Tell any connected storefront that a product appeared, changed or was withdrawn.
@@ -230,7 +231,8 @@ export class ProductService {
     if (data.isService === true) {
       const held = await prisma.inventoryStock.aggregate({ where: { clientId, variant: { productId: id } }, _sum: { quantity: true } });
       if ((held._sum.quantity ?? 0) !== 0) {
-        throw conflict(`This product still has ${held._sum.quantity} in stock. A service keeps no stock: sell, return or correct those pieces to 0 first, then tick it as a service.`);
+        const { soldBy } = await prisma.product.findUniqueOrThrow({ where: { id }, select: { soldBy: true } });
+        throw conflict(`This product still has ${formatQty(held._sum.quantity ?? 0, soldBy)} in stock. A service keeps no stock: sell, return or correct it to 0 first, then tick it as a service.`);
       }
     }
 

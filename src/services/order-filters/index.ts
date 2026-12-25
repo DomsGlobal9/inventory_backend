@@ -1,3 +1,4 @@
+import { addTo, noSplit } from '../../lib/units';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { literal } from '../../utils/likeText';
@@ -95,7 +96,7 @@ export async function filterOrders(clientId: string, query: OrderFilterQuery) {
       total: true, roundOff: true, writtenOff: true, customerName: true, customerPhone: true,
       customer: { select: { name: true, phone: true } },
       payments: { select: { kind: true, amount: true } },
-      items: { select: { quantity: true } },
+      items: { select: { quantity: true, variant: { select: { product: { select: { soldBy: true } } } } } },
       dispatches: {
         orderBy: { createdAt: 'asc' },
         select: { courierName: true, trackingNumber: true, status: true, deliveredAt: true, courier: { select: { needsNumber: true } } }
@@ -227,7 +228,8 @@ export async function filterOrders(clientId: string, query: OrderFilterQuery) {
         customer: x.o.customerName || x.o.customer?.name || null,
         phone: x.o.customerPhone || x.o.customer?.phone || null,
         status: x.o.status,
-        pieces: x.o.items.reduce((t, i) => t + i.quantity, 0),
+        // Pieces, and cloth and weight on their own: a 3.50 m cut is stored as 350 and is not 350 pieces.
+        ...x.o.items.reduce((s, i) => addTo(s, i.variant?.product.soldBy, i.quantity), noSplit()),
         total: x.payable,
         paid: x.pay.paid,
         refunded: x.pay.refunded,

@@ -161,7 +161,7 @@ export class ShopifyFulfilmentService {
     const units = toDispatch.reduce((s, d) => s + d.quantity, 0);
     // A shop that ships through Logistics should never see this: our own fulfilments come back as an
     // ECHO above. So pieces fulfilled in Shopify by hand: recorded (they did go), and said on the order.
-    if (await logisticsIsOn(clientId)) await noteFulfilledInShopify(clientId, order.id, made?.id ?? null, units);
+    if (await logisticsIsOn(clientId)) await noteFulfilledInShopify(clientId, order.id, made?.id ?? null, toDispatch);
     console.log(
       `[Shopify] order ${shopifyOrderId} -- ${units} unit(s) shipped, recorded against ${order.orderNumber}`
     );

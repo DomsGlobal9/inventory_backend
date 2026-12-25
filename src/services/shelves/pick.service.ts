@@ -1,6 +1,7 @@
 import { prisma } from '../../lib/prisma';
 import { badRequest, notFound } from '../../utils/httpError';
 import { compareWalk, walkKeys } from './addresses';
+import { addTo, noSplit, splitWords } from '../../lib/units';
 
 /**
  * Pick lists: the orders waiting to go out from a location, and one walk through its shelves that
@@ -48,9 +49,10 @@ export const pickService = {
       select: {
         id: true, orderNumber: true, channel: true, sourceSystem: true, handover: true, status: true, createdAt: true,
         customerName: true, customer: { select: { name: true } },
-        items: { select: { quantity: true, fulfilledQty: true } }
+        items: { select: { quantity: true, fulfilledQty: true, variant: { select: { product: { select: { soldBy: true } } } } } }
       }
     });
+    const leftOf = (o: typeof orders[number]) => o.items.reduce((s, i) => addTo(s, i.variant.product.soldBy, Math.max(0, i.quantity - i.fulfilledQty)), noSplit());
     return {
       location,
       orders: orders
@@ -58,9 +60,9 @@ export const pickService = {
           id: o.id, orderNumber: o.orderNumber, channel: o.channel, source: o.sourceSystem, handover: o.handover, status: o.status,
           createdAt: o.createdAt, customer: o.customerName || o.customer?.name || null,
           lines: o.items.filter(i => i.quantity > i.fulfilledQty).length,
-          pieces: o.items.reduce((t, i) => t + Math.max(0, i.quantity - i.fulfilledQty), 0)
+          pieces: leftOf(o).pieces, words: splitWords(leftOf(o))
         }))
-        .filter(o => o.pieces > 0)
+        .filter(o => o.lines > 0)
     };
   },
 

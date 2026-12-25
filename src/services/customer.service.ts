@@ -326,7 +326,7 @@ export class CustomerService {
                 items: {
                   include: {
                     // What each line IS, so a return can say "Cotton Blouse, Green, M" instead of Item 2.
-                    salesOrderItem: { select: { variant: { select: { sku: true, colorName: true, size: true, product: { select: { title: true } } } } } },
+                    salesOrderItem: { select: { variant: { select: { sku: true, colorName: true, size: true, product: { select: { title: true, soldBy: true, minCut: true } } } } } },
                     // Pieces already on a return that is still open, so the screen does not offer them twice.
                     returnItems: { where: { salesReturn: { status: { in: ['REQUESTED', 'RECEIVED', 'INSPECTED'] } } }, select: { quantity: true } }
                   }

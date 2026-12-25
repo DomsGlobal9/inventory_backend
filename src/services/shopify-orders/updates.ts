@@ -31,6 +31,7 @@
 import { prisma } from '../../lib/prisma';
 import { backoffMs } from '../../utils/retryBackoff';
 import { ShopifyAdminApi, ShopifyApiError } from '../shopify-mapping';
+import { addTo, noSplit, splitWords } from '../../lib/units';
 
 export const NEEDED_SCOPES = {
   fulfil: ['write_merchant_managed_fulfillment_orders', 'write_fulfillments'],
@@ -130,7 +131,10 @@ export async function fromCodCollected(clientId: string, salesOrderId: string, c
 }
 
 /** Shopify says it was fulfilled there, by hand, on a shop that ships through Logistics. */
-export async function noteFulfilledInShopify(clientId: string, salesOrderId: string, dispatchId: string | null, units: number) {
+export async function noteFulfilledInShopify(clientId: string, salesOrderId: string, dispatchId: string | null, sent: { salesOrderItemId: string; quantity: number }[]) {
+  const kinds = await prisma.salesOrderItem.findMany({ where: { id: { in: sent.map(s => s.salesOrderItemId) } }, select: { id: true, variant: { select: { product: { select: { soldBy: true } } } } } }).catch(() => []);
+  const split = sent.reduce((t, s) => addTo(t, kinds.find(k => k.id === s.salesOrderItemId)?.variant?.product.soldBy, s.quantity), noSplit());
+  const units = sent.reduce((n, s) => n + s.quantity, 0);
   await queue({
     clientId, salesOrderId, dispatchId, kind: 'FULFILLED_IN_SHOPIFY', state: 'NOTICE', dedupeKey: `by-hand:${dispatchId ?? `${salesOrderId}:${Date.now()}`}`,
     detail: { units },
@@ -141,7 +145,7 @@ export async function noteFulfilledInShopify(clientId: string, salesOrderId: str
   if (order) await prisma.inventoryAlert.create({ data: {
     clientId, type: 'ONLINE_ORDER', severity: 'WARNING', locationId: order.locationId,
     title: `Shopify order ${order.orderNumber} was fulfilled in Shopify`,
-    message: `${units} ${units === 1 ? 'piece was' : 'pieces were'} marked fulfilled in Shopify by hand, not sent through ScaleEzy Logistics. The stock has been taken off; check the parcel really went.`
+    message: `${splitWords(split)} ${split.pieces === 1 && !split.metres && !split.kilograms ? 'was' : 'were'} marked fulfilled in Shopify by hand, not sent through ScaleEzy Logistics. The stock has been taken off; check the parcel really went.`
   } }).catch(e => console.warn(`[Shopify updates] could not raise the notice for ${salesOrderId}: ${e?.message}`));
 }
 

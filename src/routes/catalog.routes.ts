@@ -219,7 +219,7 @@ router.delete('/items/:id', requirePermission('admin:catalog'), async (req: Requ
     if (usageCount > 0) {
       return res.status(400).json({ 
         success: false, 
-        message: `Cannot delete this item. It is currently used by ${usageCount} products/variants. Disable it instead.` 
+        message: `Cannot delete this item. It is currently used by ${usageCount} ${usageCount === 1 ? 'product or variant' : 'products or variants'}. Disable it instead.` 
       });
     }
 

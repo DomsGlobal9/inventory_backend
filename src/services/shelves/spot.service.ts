@@ -8,6 +8,7 @@ import {
 } from './addresses';
 import { BulkSpotsInput, CreateSpotInput, UpdateSpotInput } from './shelf.schema';
 import { planSetup, SetupSpec, Snapshot } from './setup-plan';
+import { heldOn } from './held';
 
 /**
  * A location's rack tree: areas, racks and cupboards, shelves, boxes. Setting it up, changing it,
@@ -174,9 +175,9 @@ export const spotService = {
           parent = await tx.storageSpot.findFirst({ where: { id: input.parentId, clientId, locationId } });
           if (!parent) throw notFound('The rack or shelf to add this under was not found in this location.');
           if (parent.depth >= MAX_DEPTH) throw badRequest(`${parent.address} is already ${MAX_DEPTH} levels deep, so nothing more fits under it.`);
-          const onIt = await tx.spotStock.aggregate({ where: { spotId: parent.id }, _sum: { quantity: true } });
-          if ((onIt._sum.quantity ?? 0) > 0) {
-            throw conflict(`${parent.address} holds ${pieces(onIt._sum.quantity ?? 0)}. Move them off it first, then add shelves or boxes inside it.`);
+          const onIt = await heldOn(tx, [parent.id]);
+          if (onIt.any) {
+            throw conflict(`${parent.address} holds ${onIt.words}. Move ${onIt.one ? 'it' : 'them'} off it first, then add shelves or boxes inside it.`);
           }
         }
         if (input.isShopFloor !== undefined && parent) {
@@ -282,8 +283,7 @@ export const spotService = {
         const branch = await subtreeIds(tx, clientId, spot);
         // Everything in the branch is locked: no put-away can land on it while it changes.
         await tx.$queryRaw`SELECT id FROM storage_spots WHERE id IN (${Prisma.join(branch.map(b => b.id))}) FOR UPDATE`;
-        const branchStock = await tx.spotStock.aggregate({ where: { spotId: { in: branch.map(b => b.id) } }, _sum: { quantity: true } });
-        const held = branchStock._sum.quantity ?? 0;
+        const held = await heldOn(tx, branch.map(b => b.id));
 
         const data: Prisma.StorageSpotUpdateInput = {};
         if (input.name !== undefined) data.name = input.name?.trim() || null;
@@ -294,7 +294,7 @@ export const spotService = {
         if (input.kind !== undefined) data.kind = input.kind as StorageSpotKind;
 
         if (input.active === false && spot.active) {
-          if (held > 0) throw conflict(`${spot.address} ${branch.length > 1 ? 'and what is inside it hold' : 'holds'} ${pieces(held)}. Move ${held === 1 ? 'it' : 'them'} first, then switch it off.`);
+          if (held.any) throw conflict(`${spot.address} ${branch.length > 1 ? 'and what is inside it hold' : 'holds'} ${held.words}. Move ${held.one ? 'it' : 'them'} first, then switch it off.`);
           await tx.storageSpot.updateMany({ where: { id: { in: branch.map(b => b.id) } }, data: { active: false } });
         }
         if (input.active === true && !spot.active) {
@@ -350,9 +350,9 @@ export const spotService = {
       const spot = await spotOf(clientId, spotId, tx);
       const branch = await subtreeIds(tx, clientId, spot);
       await tx.$queryRaw`SELECT id FROM storage_spots WHERE id IN (${Prisma.join(branch.map(b => b.id))}) FOR UPDATE`;
-      const held = await tx.spotStock.aggregate({ where: { spotId: { in: branch.map(b => b.id) } }, _sum: { quantity: true } });
-      if ((held._sum.quantity ?? 0) > 0) {
-        throw conflict(`${spot.address} ${branch.length > 1 ? 'and what is inside it hold' : 'holds'} ${pieces(held._sum.quantity ?? 0)}. Move ${(held._sum.quantity ?? 0) === 1 ? 'it' : 'them'} to another shelf first.`);
+      const held = await heldOn(tx, branch.map(b => b.id));
+      if (held.any) {
+        throw conflict(`${spot.address} ${branch.length > 1 ? 'and what is inside it hold' : 'holds'} ${held.words}. Move ${held.one ? 'it' : 'them'} to another shelf first.`);
       }
       // Deepest first: a parent cannot go while a child still points at it.
       for (let depth = MAX_DEPTH; depth >= spot.depth; depth--) {

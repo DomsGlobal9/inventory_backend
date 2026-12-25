@@ -173,7 +173,9 @@ export function paymentSummary(totalMinor: number, rows: { kind: string; amount:
   }
   // Udhaar written off at the till closes that much of the due; it is not money, so not "paid".
   const dueMinor = Math.max(0, totalMinor - paidMinor - writtenOffMinor);
-  const status = refundedMinor > 0 && refundedMinor >= paidMinor ? 'REFUNDED'
+  // Only money that came in can have gone back. A return on a cash-on-delivery bill nobody has paid yet gives store
+  // credit, which is a REFUND row with no payment: that bill read "Refunded" with its whole amount still to collect.
+  const status = paidMinor > 0 && refundedMinor > 0 && refundedMinor >= paidMinor ? 'REFUNDED'
     : writtenOffMinor > 0 && dueMinor === 0 ? 'WRITTEN_OFF'
     : paidMinor === 0 ? (totalMinor === 0 ? 'PAID' : 'UNPAID')
     : dueMinor > 0 ? 'PART_PAID'

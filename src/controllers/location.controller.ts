@@ -1,3 +1,4 @@
+import { addTo, noSplit, splitWords } from '../lib/units';
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { LocationType } from '@prisma/client';
@@ -98,15 +99,14 @@ export const updateLocation = async (req: Request, res: Response) => {
      */
     if (active === false) {
       const [held, incoming] = await Promise.all([
-        prisma.inventoryStock.aggregate({ where: { clientId, locationId: id }, _sum: { quantity: true } }),
+        stockHeld(clientId, id),
         prisma.purchaseOrder.count({ where: { clientId, locationId: id, status: { in: ['DRAFT', 'SENT', 'PARTIALLY_RECEIVED'] } } })
       ]);
-      const pieces = held._sum.quantity ?? 0;
-      if (pieces > 0 || incoming > 0) {
+      if (held.any || incoming > 0) {
         // field says which box was refused, so the form can put the switch back where it is saved.
         return res.status(409).json({
           field: 'active',
-          error: `This store still has ${pieces > 0 ? `${pieces} ${pieces === 1 ? 'piece' : 'pieces'} in stock` : ''}${pieces > 0 && incoming > 0 ? ' and ' : ''}${incoming > 0 ? `${incoming} open purchase order${incoming === 1 ? '' : 's'}` : ''}. Move the stock and finish or move the orders before switching it off.`
+          error: `This store still has ${held.any ? `${held.words} in stock` : ''}${held.any && incoming > 0 ? ' and ' : ''}${incoming > 0 ? `${incoming} open purchase order${incoming === 1 ? '' : 's'}` : ''}. Move the stock and finish or move the orders before switching it off.`
         });
       }
     }
@@ -140,6 +140,16 @@ export const updateLocation = async (req: Request, res: Response) => {
   }
 };
 
+/** What a store still holds, in words: "3 pieces and 25.00 m". Cloth is kept in centimetres, so one sum would call a roll 2,500 pieces. */
+async function stockHeld(clientId: string, locationId: string) {
+  const rows = await prisma.inventoryStock.findMany({
+    where: { clientId, locationId, quantity: { gt: 0 } },
+    select: { quantity: true, variant: { select: { product: { select: { soldBy: true } } } } }
+  });
+  const split = rows.reduce((s, r) => addTo(s, r.variant.product.soldBy, r.quantity), noSplit());
+  return { any: rows.length > 0, lines: rows.length, words: splitWords(split) };
+}
+
 export const deleteLocation = async (req: Request, res: Response) => {
   try {
     const clientId = (req as any).clientId as string;
@@ -155,18 +165,12 @@ export const deleteLocation = async (req: Request, res: Response) => {
     // "Cannot delete location with active stock." is true but leaves the person nowhere: they
     // cannot tell whether it is one forgotten piece or the whole shop, and nothing suggests
     // the way out. Both facts are one query away.
-    const stockRows = await prisma.inventoryStock.aggregate({
-      where: { locationId: id, quantity: { gt: 0 } },
-      _sum: { quantity: true },
-      _count: { _all: true }
-    });
-
-    const units = stockRows._sum.quantity ?? 0;
-    if (units > 0) {
-      const lines = stockRows._count._all;
+    const held = await stockHeld(clientId, id);
+    if (held.any) {
+      const lines = held.lines;
       return res.status(400).json({
         error:
-          `"${location.name}" still holds ${units} ${units === 1 ? 'piece' : 'pieces'} ` +
+          `"${location.name}" still holds ${held.words} ` +
           `across ${lines} ${lines === 1 ? 'item' : 'items'}. Move that stock to another ` +
           `location first, or count it out, and then this can be deleted.`
       });

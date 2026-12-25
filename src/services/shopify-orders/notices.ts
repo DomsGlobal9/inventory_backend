@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma';
+import { addTo, noSplit, splitWords } from '../../lib/units';
 
 /**
  * The bell, for Shopify orders.
@@ -22,11 +23,11 @@ export async function tellShopOfShopifyOrder(clientId: string, salesOrderId: str
       where: { clientId, id: salesOrderId },
       select: {
         orderNumber: true, total: true, locationId: true, status: true,
-        customer: { select: { name: true } }, items: { select: { quantity: true } }, payments: { select: { kind: true, amount: true } }
+        customer: { select: { name: true } }, items: { select: { quantity: true, variant: { select: { product: { select: { soldBy: true } } } } } }, payments: { select: { kind: true, amount: true } }
       }
     });
     if (!order) return;
-    const pieces = order.items.reduce((n, i) => n + i.quantity, 0);
+    const what = splitWords(order.items.reduce((s, i) => addTo(s, i.variant?.product.soldBy, i.quantity), noSplit()));
     const paid = order.payments.reduce((s, p) => s + (p.kind === 'PAYMENT' ? Number(p.amount) : -Number(p.amount)), 0);
     // What the shop has to do about the money, in a few words: nothing, or collect it.
     const money = order.status === 'DRAFT'
@@ -39,7 +40,7 @@ export async function tellShopOfShopifyOrder(clientId: string, salesOrderId: str
         clientId, type: 'ONLINE_ORDER', severity: 'INFO', locationId: order.locationId,
         title: `New Shopify order ${order.orderNumber}`,
         message:
-          `${order.customer?.name || 'A customer'} ordered ${pieces} ${pieces === 1 ? 'piece' : 'pieces'} ` +
+          `${order.customer?.name || 'A customer'} ordered ${what} ` +
           `for ₹${Number(order.total).toLocaleString('en-IN')} on Shopify${shopifyName ? ` (${shopifyName})` : ''}. ${money}`
       }
     });

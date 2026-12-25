@@ -1,3 +1,4 @@
+import { addTo, noSplit, type UnitSplit } from '../lib/units';
 import { getShopSettings } from '../lib/clientSettings';
 import { prisma } from '../lib/prisma';
 import { ReportService } from './report.service';
@@ -92,7 +93,7 @@ export class SnapshotService {
         where: { clientId },
         select: {
           variantId: true, locationId: true, quantity: true,
-          variant: { select: { averageCost: true } }
+          variant: { select: { averageCost: true, product: { select: { soldBy: true } } } }
         }
       }),
       prisma.inventoryTransaction.groupBy({
@@ -105,10 +106,12 @@ export class SnapshotService {
     ]);
 
     const costOf = new Map<string, number>();
+    const soldByOf = new Map<string, string>();
     const liveByVariant = new Map<string, number>();
     const liveByVariantLocation = new Map<string, number>();
     for (const row of stocks) {
       costOf.set(row.variantId, Number(row.variant?.averageCost || 0));
+      if (row.variant) soldByOf.set(row.variantId, String(row.variant.product.soldBy));
       liveByVariant.set(row.variantId, (liveByVariant.get(row.variantId) || 0) + row.quantity);
       const k = `${row.variantId}|${row.locationId}`;
       liveByVariantLocation.set(k, (liveByVariantLocation.get(k) || 0) + row.quantity);
@@ -116,6 +119,8 @@ export class SnapshotService {
 
     // Company-wide: undo, per variant, everything that moved after the day ended.
     let units = 0, value = 0;
+    // The same count told apart: pieces, metres of cloth, kilograms.
+    const split = noSplit();
     const variantIds = new Set<string>([
       ...liveByVariant.keys(),
       ...afterByVariant.map(g => g.variantId)
@@ -124,14 +129,15 @@ export class SnapshotService {
       const movedAfter = afterByVariant.find(g => g.variantId === variantId);
       const qty = (liveByVariant.get(variantId) || 0) - Number(movedAfter?._sum.quantity || 0);
       units += qty;
+      addTo(split, soldByOf.get(variantId), qty);
       value += qty * (costOf.get(variantId) || 0);
     }
 
     // Per location, the same subtraction against that location's own movements. A location
     // that has since emptied still gets a row, or its previous snapshot stands as its most
     // recent reading and it reads as still full.
-    const byLocation = new Map<string, { units: number; value: number }>();
-    for (const loc of locations) byLocation.set(loc.id, { units: 0, value: 0 });
+    const byLocation = new Map<string, { units: number; value: number; split: UnitSplit }>();
+    for (const loc of locations) byLocation.set(loc.id, { units: 0, value: 0, split: noSplit() });
 
     const pairs = new Set<string>([
       ...liveByVariantLocation.keys(),
@@ -143,13 +149,14 @@ export class SnapshotService {
         g => g.variantId === variantId && g.locationId === locationId
       );
       const qty = (liveByVariantLocation.get(key) || 0) - Number(movedAfter?._sum.quantity || 0);
-      const acc = byLocation.get(locationId) || { units: 0, value: 0 };
+      const acc = byLocation.get(locationId) || { units: 0, value: 0, split: noSplit() };
       acc.units += qty;
+      addTo(acc.split, soldByOf.get(variantId), qty);
       acc.value += qty * (costOf.get(variantId) || 0);
       byLocation.set(locationId, acc);
     }
 
-    return { units, value, byLocation };
+    return { units, value, split, byLocation };
   }
 
   /**

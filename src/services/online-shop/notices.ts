@@ -1,3 +1,4 @@
+import { addTo, noSplit, splitWords } from '../../lib/units';
 import { prisma } from '../../lib/prisma';
 import { getShopSettings } from '../../lib/clientSettings';
 import { whatsappConfigured } from '../whatsapp/client';
@@ -93,12 +94,12 @@ export async function tellTheShop(clientId: string, salesOrderId: string): Promi
       where: { clientId, id: salesOrderId },
       select: {
         orderNumber: true, total: true, customerName: true, customerPhone: true, locationId: true,
-        items: { select: { quantity: true } }
+        items: { select: { quantity: true, variant: { select: { product: { select: { soldBy: true } } } } } }
       }
     });
     if (!order) return 'skipped';
 
-    const pieces = order.items.reduce((n, i) => n + i.quantity, 0);
+    const ordered = splitWords(order.items.reduce((s, i) => addTo(s, i.variant?.product.soldBy, i.quantity), noSplit()));
     await prisma.inventoryAlert.create({
       data: {
         clientId,
@@ -108,7 +109,7 @@ export async function tellTheShop(clientId: string, salesOrderId: string): Promi
         severity: 'INFO',
         title: `New online order ${order.orderNumber}`,
         message:
-          `${order.customerName || 'A customer'} ordered ${pieces} ${pieces === 1 ? 'piece' : 'pieces'} ` +
+          `${order.customerName || 'A customer'} ordered ${ordered} ` +
           `for ₹${Number(order.total).toLocaleString('en-IN')}` +
           `${order.customerPhone ? ` · ${order.customerPhone}` : ''}. The stock is held for them.`,
         locationId: order.locationId
