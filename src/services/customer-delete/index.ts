@@ -85,6 +85,7 @@ export async function removeOrErase(clientId: string, id: string, phone: string 
     // Tied to the number: what they looked at and tried on, their phone code, door check-ins, look-ups.
     if (phone) {
       await tx.shopProductView.deleteMany({ where: { clientId, phone } });
+      await tx.fittingRoom.deleteMany({ where: { clientId, phone } });
       reviewPhotos = await forgetNumberRows(tx, clientId, phone);
       await tx.onlineShopPhoneCode.deleteMany({ where: { clientId, phone } });
       // Signed in to the online shop on any phone: signed out, and the sign-ins gone with the number.

@@ -18,6 +18,7 @@ import * as crmReads from '../services/crm-reads';
 import { pricesToday } from '../services/crm-reads/prices-today';
 import * as crmRows from '../services/crm-reads/rows';
 import * as crmFloor from '../services/crm-reads/floor';
+import * as fittingRoom from '../services/fitting-room';
 import { customerService } from '../services/customer.service';
 import * as customerDelete from '../services/customer-delete';
 import { pastPurchases } from '../services/past-purchases';
@@ -347,6 +348,12 @@ router.get('/shops/:clientId/team', shop, readable, act(req => crmFloor.team(cid
 router.get('/shops/:clientId/stores/:locationId/pieces', shop, readable, act(req => crmFloor.storePieces(cid(req), String(req.params.locationId), req.query as any)));
 router.get('/shops/:clientId/pieces', shop, readable, act(req => crmFloor.piecesById(cid(req), req.query as any)));
 router.get('/shops/:clientId/customers/hearts', shop, readable, act(req => crmFloor.hearts(cid(req), req.query as any)));
+// The fitting room (28 Dec 2026): the pieces picked on a visit, opened together in Try-On on the customer's phone, and what
+// they tried on and liked there. One per visit (ref): asked again, the link stays and its pieces change. 409 in words when
+// the shop has no try-ons left.
+router.get('/shops/:clientId/fitting-rooms/available', shop, readable, act(req => fittingRoom.available(cid(req)), undefined, undefined, 500));
+router.post('/shops/:clientId/fitting-rooms', shop, readable, act(req => fittingRoom.open(cid(req), req.body), undefined, undefined, 500));
+router.get('/shops/:clientId/fitting-rooms/:code', shop, readable, act(req => fittingRoom.state(cid(req), req.params.code), undefined, undefined, 500));
 router.get('/shops/:clientId/shop-link', shop, readable, act(req => crmReads.shopLink(cid(req))));
 router.get('/shops/:clientId/shop-link/products', shop, readable,
   act(req => (req.query.variantIds !== undefined || req.query.productIds !== undefined) ? crmReads.linksForIds(cid(req), req.query) : crmReads.linksFor(cid(req), req.query.codes)));

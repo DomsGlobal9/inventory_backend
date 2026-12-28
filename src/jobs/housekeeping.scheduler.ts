@@ -7,6 +7,7 @@ import { links } from '../services/links';
 import { purgeUnusedCampaignMedia } from '../services/campaigns';
 import { shopCheckout, shopOtp } from '../services/online-shop';
 import { forgetOldViews } from '../services/shop-views';
+import { forgetOldRooms } from '../services/fitting-room';
 import { forgetOldSessions } from '../services/online-shop/sessions';
 import { forgetOldBags } from '../services/online-shop/saved-bag';
 import { fillMissingBarcodes } from '../services/variant-barcodes';
@@ -108,6 +109,10 @@ export class HousekeepingScheduler {
     const shopViews = await forgetOldViews(now)
       .catch(error => { console.error('[Housekeeping] shop views clean-up failed:', (error as Error)?.message); return 0; });
 
+    // Fitting rooms of visits long over (28 Dec 2026).
+    const fittingRooms = await forgetOldRooms(now)
+      .catch(error => { console.error('[Housekeeping] fitting room clean-up failed:', (error as Error)?.message); return 0; });
+
     // Online shop sign-ins that ran out, or were signed out over a month ago.
     const shopSignIns = await forgetOldSessions(now)
       .catch(error => { console.error('[Housekeeping] shop sign-in clean-up failed:', (error as Error)?.message); return 0; });
@@ -126,7 +131,7 @@ export class HousekeepingScheduler {
       unusedQuotes: quotes.count, oauthStates, privacyRequestsRetried,
       whatsappEvents: whatsappEvents.count, firstFillsReminded: shelfFills.reminded,
       shelfSaveKeys: shelfSaveKeys.count, shortLinkTaps: shortLinks.taps, testShortLinks: shortLinks.testLinks,
-      staleHolds, phoneCodes, tillHolds, shopViews
+      staleHolds, phoneCodes, tillHolds, shopViews, fittingRooms
     };
   }
 

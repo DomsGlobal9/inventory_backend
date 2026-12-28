@@ -25,10 +25,15 @@ export type SeenKind = 'VIEW' | 'TRYON';
  */
 export async function seen(clientId: string, token: unknown, productCode: unknown, kind: SeenKind, variantCode?: unknown, now = new Date()): Promise<boolean> {
   const phone = await whoIs(clientId, token);
-  if (!phone) return false;
+  return phone ? seenBy(clientId, phone, productCode, kind, variantCode, now) : false;
+}
+
+/** The same, for a number our own side already knows (a fitting room CRM opened for a customer). Never a page's word. */
+export async function seenBy(clientId: string, phone: string, productCode: unknown, kind: SeenKind, variantCode?: unknown, now = new Date()): Promise<boolean> {
   const code = typeof productCode === 'string' ? productCode.trim() : '';
   if (!code) return false;
-  const product = await prisma.product.findFirst({ where: { clientId, productCode: code, status: 'ACTIVE', trashedAt: null, sellInShop: true, sellOnline: true }, select: { id: true } });
+  // A try-on from a tag or the shop floor: a piece sold only in the shop counts too (28 Dec 2026).
+  const product = await prisma.product.findFirst({ where: { clientId, productCode: code, status: 'ACTIVE', trashedAt: null, sellInShop: true, ...(kind === 'VIEW' ? { sellOnline: true } : {}) }, select: { id: true } });
   if (!product) return false;
   const vCode = typeof variantCode === 'string' ? variantCode.trim() : '';
   const variant = vCode
@@ -70,7 +75,11 @@ export type SavedFrom = 'SHOP' | 'ONLINE';
  */
 export async function like(clientId: string, token: unknown, productCode: unknown, liked: unknown, variantCode?: unknown, now = new Date(), from: SavedFrom = 'ONLINE'): Promise<boolean> {
   const phone = await whoIs(clientId, token);
-  if (!phone) return false;
+  return phone ? likeBy(clientId, phone, productCode, liked, variantCode, now, from) : false;
+}
+
+/** The same, for a number our own side already knows (a fitting room CRM opened for a customer). Never a page's word. */
+export async function likeBy(clientId: string, phone: string, productCode: unknown, liked: unknown, variantCode?: unknown, now = new Date(), from: SavedFrom = 'ONLINE'): Promise<boolean> {
   const code = typeof productCode === 'string' ? productCode.trim() : '';
   if (!code) return false;
   // A piece saved in the shop (from its swing tag) only needs to be on sale in the shop.

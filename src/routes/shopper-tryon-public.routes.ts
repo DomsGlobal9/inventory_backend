@@ -7,6 +7,7 @@ import { shopperFor, asksForNumber, NumberNeededError } from '../services/shoppe
 import { sendCode, checkCode, whoIs } from '../services/online-shop/otp';
 import { OnlineShopRuleError } from '../services/online-shop/rules';
 import * as shopViews from '../services/shop-views';
+import * as fittingRoom from '../services/fitting-room';
 
 /**
  * Try-On, as a shopper reaches it: scan the QR code on a garment, upload a photograph of
@@ -54,9 +55,21 @@ const provedNumber = async (req: any): Promise<boolean> => {
   return req._provedNumber;
 };
 
+/*
+ * The fitting room this request is in (services/fitting-room): only a real one, still open, and only for one of its own
+ * pieces. Asked once per request, like the number above.
+ */
+const roomOf = async (req: any): Promise<fittingRoom.LiveRoom | null> => {
+  if (req._room === undefined) {
+    const clientId = String(req.params.clientId ?? ''), room = await fittingRoom.live(clientId, req.body?.room).catch(() => null);
+    req._room = room && await fittingRoom.holds(clientId, room, String(req.params.productCode ?? ''), req.body?.variant) ? room : null;
+  }
+  return req._room;
+};
+
 const generateLimiter = rateLimit({
-  // Not for a proved number: that shopper is counted by the limit below instead, per number.
-  skip: provedNumber,
+  // Not for a proved number, or a fitting room: that shopper is counted by the limits below instead.
+  skip: async (req) => (await provedNumber(req)) || !!(await roomOf(req)),
   windowMs: 10 * 60 * 1000,
   // Enough for a shopper to try a few photographs and change their mind; not enough for one
   // address to burn a shop's monthly allowance in an afternoon.
@@ -84,6 +97,36 @@ const provedLimiter = rateLimit({
   message: {
     success: false,
     message: 'That is a lot of try-ons in a short time. Please wait a few minutes and try again.'
+  }
+});
+
+/*
+ * A fitting room: ten pieces, a second photo, a retry or two. Counted per room, because every customer on the shop's
+ * wifi shares one address and four of them would have used up its eight.
+ */
+const roomLimiter = rateLimit({
+  skip: async (req) => !(await roomOf(req)),
+  windowMs: 10 * 60 * 1000,
+  max: 30,
+  keyGenerator: (req) => `room:${String(req.body?.room ?? '')}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'That is a lot of try-ons in a short time. Please wait a few minutes and try again.'
+  }
+});
+
+/**
+ * The pieces a customer picked on the shop floor, for Try-On to open together (28 Dec 2026).
+ */
+router.get('/:clientId/room/:code', lookupLimiter, async (req, res, next) => {
+  try {
+    const room = await fittingRoom.forShopper(String(req.params.clientId), req.params.code);
+    if (!room) return res.status(404).json({ success: false, message: 'This link has ended. Please ask the staff for a new one.' });
+    res.set('Cache-Control', 'no-store').json({ success: true, data: room });
+  } catch (error) {
+    next(error);
   }
 });
 
@@ -191,6 +234,8 @@ router.post('/:clientId/verify/check', codeLimiter, async (req, res, next) => {
 const likeLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 60,
+  // In a fitting room, per room: every customer on the shop's wifi shares one address.
+  keyGenerator: async (req) => { const room = await roomOf(req); return room ? `room:${room.code}` : req.ip ?? 'unknown'; },
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many taps just now. Wait a moment and try again.' }
@@ -202,8 +247,17 @@ router.post('/:clientId/:productCode/liked', likeLimiter, async (req, res, next)
     // the try-on page passes the link's source on): saved in the shop. Anything else, the online shop.
     // Plain text only: a list like ['label-sheet'] turns into the same text, and must not count as the shop.
     const source = typeof req.body?.source === 'string' ? req.body.source : '';
+    const clientId = String(req.params.clientId), code = String(req.params.productCode), on = req.body?.liked !== false;
+    // In a fitting room: the salesperson sees it at once, and it is saved for the customer whose visit it is.
+    const room = await roomOf(req);
+    if (room) {
+      await fittingRoom.liked(clientId, room, code, req.body?.variant, on);
+      if (room.phone) await shopViews.likeBy(clientId, room.phone, code, on, req.body?.variant, new Date(), 'SHOP');
+      else await shopViews.like(clientId, req.body?.token, code, on, req.body?.variant, new Date(), 'SHOP');
+      return res.json({ success: true, data: { saved: true } });
+    }
     const from = ['label-sheet', 'product-screen'].includes(source) ? 'SHOP' : 'ONLINE';
-    const saved = await shopViews.like(String(req.params.clientId), req.body?.token, String(req.params.productCode), req.body?.liked !== false, req.body?.variant, new Date(), from);
+    const saved = await shopViews.like(clientId, req.body?.token, code, on, req.body?.variant, new Date(), from);
     res.json({ success: true, data: { saved } });
   } catch (error) { if (!refusal(res, error)) next(error); }
 });
@@ -216,7 +270,7 @@ router.post('/:clientId/:productCode/liked', likeLimiter, async (req, res, next)
  * upload endpoint is a bucket anyone can fill, and there is no reason to own that risk to save
  * a hop.
  */
-router.post('/:clientId/:productCode/generate', generateLimiter, provedLimiter, async (req, res, next) => {
+router.post('/:clientId/:productCode/generate', generateLimiter, provedLimiter, roomLimiter, async (req, res, next) => {
   const clientId = String(req.params.clientId);
   const productCode = String(req.params.productCode);
   // Set once the generation is under way, so a refusal before it (no photograph, no garment, at
@@ -258,7 +312,9 @@ router.post('/:clientId/:productCode/generate', generateLimiter, provedLimiter, 
     }
 
     // Who, before anything is spent: a proved number when the shop can send codes, else anonymous.
-    const shopper = await shopperFor(clientId, req.body?.token);
+    // In a fitting room the salesperson already has the number, so it is not asked for a second time.
+    const room = await roomOf(req);
+    const shopper = room?.phone ?? await shopperFor(clientId, req.body?.token);
 
     // Checked before anything is started, so a shop out of allowance costs nothing and the
     // shopper is told rather than left waiting.
@@ -279,8 +335,13 @@ router.post('/:clientId/:productCode/generate', generateLimiter, provedLimiter, 
     );
     void garmentTryOns.record(clientId, started, 'TAG', true);
     // Against their number too, for their Customer card and CRM. Never fails the try-on.
+    if (room) {
+      // Awaited: the salesperson's screen asks for it as soon as the customer sees the picture.
+      await fittingRoom.tried(clientId, room, productCode, req.body?.variant)
+        .catch(e => console.error('[tryon] a try-on was not recorded in the fitting room:', (e as Error)?.message));
+    }
     if (shopper) {
-      void shopViews.seen(clientId, req.body?.token, productCode, 'TRYON', req.body?.variant)
+      void shopViews.seenBy(clientId, shopper, productCode, 'TRYON', req.body?.variant)
         .catch(e => console.error('[tryon] a try-on was not recorded for the shopper:', (e as Error)?.message));
     }
 

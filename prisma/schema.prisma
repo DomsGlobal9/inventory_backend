@@ -6213,6 +6213,41 @@ model TryOnKioskHeartDay {
   @@map("tryon_kiosk_heart_days")
 }
 
+/// What a customer picked on CRM's Shop floor, opened together in Try-On by one link (28 Dec 2026). One per visit.
+/// See services/fitting-room. The code is the only key to it, and works for 12 hours.
+model FittingRoom {
+  code      String    @id
+  clientId  String    @map("client_id")
+  /// CRM's visit.
+  ref       String
+  /// The customer's number as CRM knows it (E.164); null when they gave none.
+  phone     String?
+  openedAt  DateTime? @map("opened_at")
+  expiresAt DateTime  @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  pieces FittingRoomPiece[]
+
+  @@unique([clientId, ref])
+  @@index([clientId, phone])
+  @@index([expiresAt])
+  @@map("fitting_rooms")
+}
+
+model FittingRoomPiece {
+  roomCode  String    @map("room_code")
+  variantId String    @map("variant_id")
+  productId String    @map("product_id")
+  position  Int       @default(0)
+  triedAt   DateTime? @map("tried_at")
+  likedAt   DateTime? @map("liked_at")
+
+  room FittingRoom @relation(fields: [roomCode], references: [code], onDelete: Cascade)
+
+  @@id([roomCode, variantId])
+  @@map("fitting_room_pieces")
+}
+
 /// What a fabric (one colour of it) can be used for (2 Dec 2026, moved from CRM-B): garment + section + part, from the
 /// shared list in src/lib/fabric-taxonomy.ts. Tied to the colour by id, so a changed item code or an archived colour
 /// keeps its uses; deleting the colour deletes them. Blank section/slot = anywhere on that garment.

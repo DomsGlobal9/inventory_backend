@@ -40,7 +40,7 @@ export async function team(clientId: string) {
   return { people: users.map(u => ({ id: u.id, name: (u.name ?? '').trim(), active: u.status === 'ACTIVE', owner: own.has(u.id) })) };
 }
 
-type Row = { variant_id: string; product_id: string; title: string; kind: string | null; fabric: string | null; size: string | null; colour: string | null; price: unknown; sku: string | null; here: number; product_code: string | null; sold_by: string | null };
+type Row = { variant_id: string; product_id: string; title: string; kind: string | null; fabric: string | null; size: string | null; colour: string | null; price: unknown; sku: string | null; here: number; product_code: string | null; sold_by: string | null; status: string };
 
 /** Photos, new-in and hearts for the rows, in the shape CRM reads. */
 async function dress(clientId: string, rows: Row[], phone: string, days: number) {
@@ -69,7 +69,9 @@ async function dress(clientId: string, rows: Row[], phone: string, days: number)
   return rows.map(r => ({
     variantId: r.variant_id, productId: r.product_id, title: r.title, kind: r.kind, fabric: r.fabric, size: r.size, colour: r.colour,
     price: r.price == null ? null : String(r.price), sku: r.sku, here: Number(r.here), productCode: r.product_code, soldBy: r.sold_by,
-    newIn: newIn.has(r.variant_id), hearted: phone ? hearted.has(r.product_id) : false, photos: photosOf.get(r.product_id) ?? []
+    newIn: newIn.has(r.variant_id), hearted: phone ? hearted.has(r.product_id) : false, photos: photosOf.get(r.product_id) ?? [],
+    // Whether Try-On can show it on the customer (services/fitting-room asks again when the link is made).
+    canTryOn: r.status === 'ACTIVE' && (photosOf.get(r.product_id) ?? []).some(p => /^https:\/\//i.test(p.url))
   }));
 }
 
@@ -80,7 +82,7 @@ export async function storePieces(clientId: string, locationId: string, query: {
   const rows = await prisma.$queryRaw<Row[]>`
     SELECT v.id AS variant_id, v.product_id, p.title, p.dress_type AS kind, p.fabric, v.size, v.color_name AS colour,
            COALESCE(v.selling_price, p.base_price) * CASE p.sold_by WHEN 'METRE' THEN 100 WHEN 'KILOGRAM' THEN 1000 ELSE 1 END AS price,
-           v.sku, (s.quantity - COALESCE(s.reserved_qty, 0))::int AS here, p.product_code, p.sold_by
+           v.sku, (s.quantity - COALESCE(s.reserved_qty, 0))::int AS here, p.product_code, p.sold_by, p.status::text AS status
       FROM inventory_stocks s
       JOIN inventory_product_variants v ON v.id = s.variant_id
       JOIN inventory_products p ON p.id = v.product_id
@@ -97,7 +99,7 @@ export async function piecesById(clientId: string, query: { variantIds?: unknown
     SELECT v.id AS variant_id, v.product_id, p.title, p.dress_type AS kind, p.fabric, v.size, v.color_name AS colour,
            COALESCE(v.selling_price, p.base_price) * CASE p.sold_by WHEN 'METRE' THEN 100 WHEN 'KILOGRAM' THEN 1000 ELSE 1 END AS price,
            v.sku, COALESCE((SELECT SUM(GREATEST(s.quantity - COALESCE(s.reserved_qty, 0), 0)) FROM inventory_stocks s WHERE s.variant_id = v.id), 0)::int AS here,
-           p.product_code, p.sold_by
+           p.product_code, p.sold_by, p.status::text AS status
       FROM inventory_product_variants v JOIN inventory_products p ON p.id = v.product_id
      WHERE p.client_id = ${clientId} AND (v.id = ANY(${vids}) OR v.product_id = ANY(${pids}))`;
   return { pieces: await dress(clientId, rows, phoneKey(query.customerPhone), daysOf(query.days)) };
