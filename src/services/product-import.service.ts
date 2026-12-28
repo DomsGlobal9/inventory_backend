@@ -9,7 +9,7 @@ import { inventoryMutationService } from './inventory-mutation.service';
 import { InventoryAlertService } from './inventory-alert.service';
 import { isWholePaise } from '../validations/money';
 import { generateSequentialCode } from '../utils/codeGenerator';
-import { guardVariantPrice } from './boutique/price-lock';
+import { guardProductPrice, guardVariantPrice } from './boutique/price-lock';
 import { noColourTargets } from './product-photos';
 import { factorOf } from '../lib/units';
 import { newVariantBarcode } from './variant-barcodes';
@@ -188,10 +188,94 @@ class ProductImportService {
     return places.find(p => p.id === chosenId) ?? places.find(p => String(p.type) === 'STORE') ?? places[0] ?? null;
   }
 
+  /**
+   * What the prices in the file mean for products already here (28 Dec 2026: a new price was ignored without a word,
+   * because only a piece's own SellingPrice was compared). Worked out once, for the preview and the write alike.
+   *   - Another software's sheet: the price on a row is the price of that piece. The product's own price moves only when
+   *     every piece of it is in the sheet at one price, so a piece the sheet does not name never changes.
+   *   - Our own sheet: BasePrice is the product's price, and the pieces that were following it move with it, as when the
+   *     price is edited on the product itself. A piece priced on its own keeps its price.
+   */
+  private async settlePrices(clientId: string, rows: ImportRow[]) {
+    const price = (v: unknown) => { const n = this.num(v); return n !== undefined && n > 0 ? Math.round(n * 100) / 100 : undefined; };
+    /** Product id -> its new price as a shopper reads it (per metre for cloth). */
+    const bases = new Map<string, number>();
+    /** Variant id -> what a customer paid for it and will pay. */
+    const repriced = new Map<string, { title: string; from: number; to: number }>();
+    const notes: ImportIssue[] = [];
+    if (!rows.some(r => price(r.basePrice) !== undefined || price(r.sellingPrice) !== undefined)) return { rows, bases, repriced, notes };
+
+    const codes = new Set<string>(), keys = new Set<string>();
+    for (const r of rows) {
+      const code = r.productCode?.trim(), key = this.normaliseKey(r.productKey);
+      if (code) codes.add(code); else if (key) keys.add(key);
+    }
+    const products = await prisma.product.findMany({
+      where: { clientId, OR: [{ productCode: { in: [...codes] } }, { importKey: { in: [...keys] }, trashedAt: null }] },
+      select: { id: true, productCode: true, importKey: true, title: true, basePrice: true, soldBy: true, variants: { select: { id: true, sku: true, sellingPrice: true } } }
+    });
+    if (!products.length) return { rows, bases, repriced, notes };
+    const byCode = new Map(products.map(p => [p.productCode, p]));
+    const byKey = new Map(products.filter(p => p.importKey).map(p => [p.importKey!, p]));
+
+    const out = rows.map(r => ({ ...r }));
+    const groups = new Map<string, { p: (typeof products)[number]; mine: ImportRow[] }>();
+    for (const r of out) {
+      const code = r.productCode?.trim();
+      const p = code ? byCode.get(code) : byKey.get(this.normaliseKey(r.productKey) ?? '');
+      if (!p) continue;
+      if (!groups.has(p.id)) groups.set(p.id, { p, mine: [] });
+      groups.get(p.id)!.mine.push(r);
+    }
+    for (const { p, mine } of groups.values()) {
+      const f = factorOf(p.soldBy);
+      const shown = (v: unknown) => Math.round(Number(v) * f * 100) / 100;
+      const base = shown(p.basePrice);
+      const nowOf = (v: { sellingPrice: unknown }) => (v.sellingPrice === null ? base : shown(v.sellingPrice));
+      const pieces = new Map(p.variants.map(v => [skuKey(v.sku), v]));
+      const pieceOf = (r: ImportRow) => pieces.get(skuKey(r.sku?.trim() || this.buildSku(p.productCode, r.color, r.size)));
+
+      if (mine.every(r => r.autoKey)) {
+        const asked = mine.map(r => price(r.sellingPrice) ?? price(r.basePrice));
+        mine.forEach((r, i) => {
+          const to = asked[i], v = pieceOf(r), from = v ? nowOf(v) : base;
+          if (to === undefined) return;
+          r.sellingPrice = to === from ? undefined : to;
+          if (v && to !== from) repriced.set(v.id, { title: p.title, from, to });
+        });
+        const inSheet = new Set(mine.map(r => pieceOf(r)?.id).filter(Boolean));
+        if (asked[0] !== undefined && asked[0] !== base && new Set(asked).size === 1 && inSheet.size === p.variants.length) bases.set(p.id, asked[0]);
+        continue;
+      }
+
+      const asked = [...new Set(mine.map(r => price(r.basePrice)).filter((n): n is number => n !== undefined && n !== base))];
+      if (asked.length) {
+        const to = asked[0];
+        if (asked.length > 1) notes.push({ rowNumber: mine.find(r => price(r.basePrice) === asked[1])!.rowNumber, message: `"${p.title}" has more than one new BasePrice in this file. ₹${to} is used. To price one size or colour on its own, use SellingPrice.` });
+        bases.set(p.id, to);
+        const named = new Map(mine.map(r => [pieceOf(r)?.id, r]));
+        let follow = 0;
+        for (const v of p.variants) {
+          const r = named.get(v.id), own = r ? price(r.sellingPrice) : undefined;
+          if (nowOf(v) !== base || (own !== undefined && own !== base)) continue;
+          if (r) r.sellingPrice = v.sellingPrice === null ? undefined : to;
+          repriced.set(v.id, { title: p.title, from: base, to });
+          follow++;
+        }
+        if (!follow) notes.push({ rowNumber: mine[0].rowNumber, message: `The BasePrice of "${p.title}" becomes ₹${to}, but each of its sizes and colours has its own SellingPrice, and that is what customers pay. To change it, change SellingPrice.` });
+      }
+      for (const r of mine) {
+        const v = pieceOf(r), to = price(r.sellingPrice);
+        if (v && to !== undefined && to !== nowOf(v)) repriced.set(v.id, { title: p.title, from: nowOf(v), to });
+      }
+    }
+    return { rows: out, bases, repriced, notes };
+  }
+
   async plan(clientId: string, sent: ImportRow[], heldPermissions: string[], chosenLocationId?: string | null): Promise<ImportPlan> {
-    const rows = await this.nameKnownRows(clientId, sent);
+    const { rows, bases, repriced, notes } = await this.settlePrices(clientId, await this.nameKnownRows(clientId, sent));
     const errors: ImportIssue[] = [];
-    const warnings: ImportIssue[] = [];
+    const warnings: ImportIssue[] = [...notes];
     const places = await this.stockPlaces(clientId);
     if (chosenLocationId && !places.some(p => p.id === chosenLocationId)) {
       errors.push({ rowNumber: 0, message: 'The store chosen at the top is not one of this shop\'s open stores. Choose the store again.' });
@@ -400,7 +484,7 @@ class ProductImportService {
           continue;
         }
         if (!withPrice) {
-          errors.push({ rowNumber: group.rows[0].rowNumber, message: `New product "${group.key}" has no BasePrice on any of its rows.` });
+          errors.push({ rowNumber: group.rows[0].rowNumber, message: `New product "${withTitle.title!.trim()}" has no price (BasePrice) on any of its rows.` });
           continue;
         }
 
@@ -505,7 +589,7 @@ class ProductImportService {
           // Prices in the file are what a shopper reads: per METRE for cloth, stored per cm (2 Dec 2026). Compared so.
           const f = factorOf((existing as any).product?.soldBy);
           const shown = (v: unknown) => Math.round(Number(v ?? NaN) * f * 100) / 100;
-          const changes =
+          const changes = repriced.has(existing.id) ||
             (this.num(row.sellingPrice) !== undefined && shown(existing.sellingPrice) !== this.num(row.sellingPrice)) ||
             (this.num(row.costPrice) !== undefined && shown(existing.costPrice) !== this.num(row.costPrice)) ||
             (this.num(row.reorderLevel) !== undefined && existing.reorderLevel !== this.num(row.reorderLevel));
@@ -628,6 +712,13 @@ class ProductImportService {
      * the shop, and finds nothing there. Row 0 means "this is about the file", the same
      * convention the permission refusals use.
      */
+    for (const id of bases.keys()) touchedExistingProducts.add(id);
+    // A price is what a customer pays, so a change is said before it is made.
+    if (repriced.size) {
+      const [first] = repriced.values();
+      const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+      warnings.unshift({ rowNumber: 0, message: `${repriced.size === 1 ? 'The price of 1 piece changes' : `The price of ${repriced.size} pieces changes`}: "${first.title}", ${rupees(first.from)} to ${rupees(first.to)}${repriced.size > 1 ? ', and more' : ''}.` });
+    }
     if (newProducts > 0 && errors.length === 0) {
       warnings.push({
         rowNumber: 0,
@@ -668,7 +759,7 @@ class ProductImportService {
     chosenLocationId?: string | null
   ) {
     const plan = await this.plan(clientId, sent, heldPermissions, chosenLocationId);
-    const rows = await this.nameKnownRows(clientId, sent);
+    const { rows, bases, repriced } = await this.settlePrices(clientId, await this.nameKnownRows(clientId, sent));
 
     if (plan.fingerprint !== fingerprint) {
       throw { statusCode: 409, message: 'This file has changed since it was previewed. Upload it again to see what it would do.' };
@@ -734,6 +825,15 @@ class ProductImportService {
         if (found) {
           productId = found.id;
           productCode = found.productCode;
+          const newBase = bases.get(found.id);
+          if (newBase !== undefined) {
+            const was = await tx.product.findUniqueOrThrow({ where: { id: found.id }, select: { basePrice: true } });
+            const basePrice = toStored(newBase);
+            await guardProductPrice(clientId, found.id, { basePrice }, tx as any);
+            // Pieces of our own sheet that follow the product's price without being named in the file (settlePrices).
+            if (group.rows.some(r => !r.autoKey)) await tx.productVariant.updateMany({ where: { clientId, productId: found.id, id: { in: [...repriced.keys()] }, sellingPrice: was.basePrice }, data: { sellingPrice: basePrice } });
+            await tx.product.update({ where: { id: found.id }, data: { basePrice } });
+          }
         } else if (group.isExisting) {
           return; // planned against, cannot happen; skip rather than throw
         } else {
@@ -806,8 +906,8 @@ class ProductImportService {
             if (Object.keys(data).length) {
               await guardVariantPrice(clientId, { id: existing.id }, data as any, tx as any);
               await tx.productVariant.update({ where: { id: existing.id }, data });
-              updatedVariants++;
             }
+            if (Object.keys(data).length || repriced.has(existing.id)) updatedVariants++;
             variantId = existing.id;
           } else {
             const variantCode = await generateSequentialCode(clientId, 'VAR', 'VARIANT', tx as any);
