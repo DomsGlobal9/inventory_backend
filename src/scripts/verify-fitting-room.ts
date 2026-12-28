@@ -115,8 +115,9 @@ async function run() {
     studioFails = true; r = await go(shopOnly, shopOnly.vs[0]); studioFails = false; now = await at();
     check('a try-on that failed is not shown as tried', r.status >= 500 && !now.get(shopOnly.vs[0].id).triedAt, r);
     check('a piece sold only in the shop can be tried on', (await go(shopOnly, shopOnly.vs[0])).status === 200);
-    await new Promise(res => setTimeout(res, 400));
-    const views = await prisma.shopProductView.findMany({ where: { clientId: C, phone: PHONE } });
+    // Written after the customer has the picture, so nobody waits for it: look until it is there.
+    const seenViews = () => prisma.shopProductView.findMany({ where: { clientId: C, phone: PHONE } });
+    let views = await seenViews(); for (let i = 0; i < 50 && views.length < 2; i++) { await new Promise(res => setTimeout(res, 200)); views = await seenViews(); }
     check('both are on the customer\'s own record', views.length === 2 && views.every(v => v.tryOns === 1), views);
     let many = 0; for (let i = 0; i < 12; i++) if ((await go(saree, saree.vs[0])).status === 200) many++;
     check('more than eight tries from one shop wifi are fine in a room', many === 12, many);
@@ -130,6 +131,16 @@ async function run() {
     check('opening the page again shows the heart', (await call(`${pub}/room/${room.code}`)).data.pieces[0].liked === true);
     await heart(saree, saree.vs[0], false); now = await at();
     check('taken off again: gone in both places', !now.get(saree.vs[0].id).likedAt && (await call(`${door}/customers/saved-pieces?phone=${encodeURIComponent(PHONE)}`, undefined, T)).data.pieces.length === 0);
+
+    const pair = (await call(`${door}/fitting-rooms`, { ref: 'visit-colours', customerPhone: PHONE, variantIds: ids(saree.vs[0], saree.vs[2]) }, T)).data;
+    const tap = (v: any, liked: boolean) => call(`${pub}/${saree.productCode}/liked`, { room: pair.code, liked, variant: v.variantCode });
+    const mine = () => prisma.shopProductView.findFirst({ where: { clientId: C, phone: PHONE, productId: saree.id }, select: { likedAt: true, variantId: true } });
+    await tap(saree.vs[0], true); await tap(saree.vs[2], true); await tap(saree.vs[2], false);
+    let colours = (await call(`${pub}/room/${pair.code}`)).data.pieces.map((p: any) => `${p.colourName} ${p.liked}`).sort().join(', '), kept = await mine();
+    check('two colours: each has its own heart in the room', colours === 'Green false, Red true', colours);
+    check('...the green heart off leaves the red one saved on the customer', !!kept?.likedAt && kept.variantId === saree.vs[0].id, kept);
+    await tap(saree.vs[0], false); kept = await mine();
+    check('...and both off takes it off the customer', kept?.likedAt === null, kept);
 
     console.log('\nTHE SAME VISIT, OTHER PIECES');
     r = await call(`${door}/fitting-rooms`, { ref: 'visit-1', customerPhone: PHONE, variantIds: ids(rest.vs[0], saree.vs[0]) }, T);

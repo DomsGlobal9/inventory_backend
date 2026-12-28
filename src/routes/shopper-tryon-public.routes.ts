@@ -252,8 +252,10 @@ router.post('/:clientId/:productCode/liked', likeLimiter, async (req, res, next)
     const room = await roomOf(req);
     if (room) {
       await fittingRoom.liked(clientId, room, code, req.body?.variant, on);
-      if (room.phone) await shopViews.likeBy(clientId, room.phone, code, on, req.body?.variant, new Date(), 'SHOP');
-      else await shopViews.like(clientId, req.body?.token, code, on, req.body?.variant, new Date(), 'SHOP');
+      const still = on ? null : await fittingRoom.otherColourLiked(clientId, room, code);
+      const keep = on || !!still, colour = still ?? req.body?.variant;
+      if (room.phone) await shopViews.likeBy(clientId, room.phone, code, keep, colour, new Date(), 'SHOP');
+      else await shopViews.like(clientId, req.body?.token, code, keep, colour, new Date(), 'SHOP');
       return res.json({ success: true, data: { saved: true } });
     }
     const from = ['label-sheet', 'product-screen'].includes(source) ? 'SHOP' : 'ONLINE';

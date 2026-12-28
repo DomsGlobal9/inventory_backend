@@ -167,6 +167,16 @@ export async function liked(clientId: string, room: LiveRoom, productCode: strin
   return count > 0;
 }
 
+/**
+ * A room has a heart per colour; the customer has one per garment. With the red still loved, taking the heart off the
+ * green must not take the garment off their page: this is the colour that is still loved, or null.
+ */
+export async function otherColourLiked(clientId: string, room: LiveRoom, productCode: string) {
+  const mine = await prisma.productVariant.findMany({ where: { clientId, product: { clientId, productCode } }, select: { id: true, variantCode: true } });
+  const row = await prisma.fittingRoomPiece.findFirst({ where: { roomCode: room.code, variantId: { in: mine.map(v => v.id) }, likedAt: { not: null } }, orderBy: { likedAt: 'desc' }, select: { variantId: true } });
+  return mine.find(v => v.id === row?.variantId)?.variantCode ?? null;
+}
+
 /** Rooms nobody can open any more (kept 7 days, so an open visit can still be read). Called by housekeeping. */
 export async function forgetOldRooms(now = new Date()) {
   const { count } = await prisma.fittingRoom.deleteMany({ where: { expiresAt: { lt: new Date(now.getTime() - 7 * 86_400_000) } } });
