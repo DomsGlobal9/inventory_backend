@@ -12,6 +12,8 @@ import { generateSequentialCode } from '../utils/codeGenerator';
 import { guardVariantPrice } from './boutique/price-lock';
 import { noColourTargets } from './product-photos';
 import { factorOf } from '../lib/units';
+import { newVariantBarcode } from './variant-barcodes';
+import { literal } from '../utils/likeText';
 
 /**
  * Creating and updating a whole catalogue from one file.
@@ -38,7 +40,9 @@ export interface ImportRow {
   // Identity
   productCode?: string;  // existing product, from an export
   productKey?: string;   // groups rows of a NEW product; never stored
-  sku?: string;          // variant identity within the product
+  sku?: string;          // variant identity within the product; what the shop's old stickers hold, so kept exactly
+  /** The sheet had no ProductKey (another software's export): the browser made one up from the name or the SKU. */
+  autoKey?: boolean;
   // Product fields
   title?: string;
   description?: string;
@@ -95,6 +99,10 @@ export interface ImportPlan {
   canApply: boolean;
 }
 
+/** What Excel leaves of a long number (8.90123E+12): the real digits are gone, so no old sticker could ever match. */
+const CUT_BY_EXCEL = /^\d+([.,]\d+)?E\+?\d+$/i;
+const skuKey = (s: string) => s.trim().toLowerCase();
+
 const CATEGORIES = ['WOMEN', 'MEN', 'KIDS', 'UNISEX'];
 const MAX_ROWS = 2000;
 
@@ -126,6 +134,33 @@ class ProductImportService {
     return t || undefined;
   }
 
+  /**
+   * A sheet from another software names pieces by SKU only. A SKU this shop already has says which product the row is
+   * about, so the same export brought in again updates it instead of being refused or adding a second one. Only for
+   * rows whose key we made up: a key the shop typed itself keeps its meaning.
+   */
+  private async nameKnownRows(clientId: string, rows: ImportRow[]): Promise<ImportRow[]> {
+    const auto = rows.filter(r => r.autoKey && !r.productCode?.trim() && r.sku?.trim());
+    if (!auto.length) return rows;
+    const known = await prisma.productVariant.findMany({
+      where: { clientId, sku: { in: auto.map(r => r.sku!.trim()), mode: 'insensitive' }, product: { trashedAt: null } },
+      select: { sku: true, product: { select: { productCode: true } } }
+    });
+    const codeOfSku = new Map(known.map(v => [skuKey(v.sku), v.product.productCode]));
+    const codesOfKey = new Map<string, Set<string>>();
+    for (const r of auto) {
+      const code = codeOfSku.get(skuKey(r.sku!)), key = this.normaliseKey(r.productKey);
+      if (code && key) codesOfKey.set(key, (codesOfKey.get(key) ?? new Set()).add(code));
+    }
+    return rows.map(r => {
+      if (!r.autoKey || r.productCode?.trim()) return r;
+      const own = r.sku?.trim() ? codeOfSku.get(skuKey(r.sku)) : undefined;
+      const group = codesOfKey.get(this.normaliseKey(r.productKey) ?? '');
+      const code = own ?? (group?.size === 1 ? [...group][0] : undefined);
+      return code ? { ...r, productCode: code } : r;
+    });
+  }
+
   /** Text that has to fit on a screen and in a report. */
   private readonly MAX_TEXT = 200;
 
@@ -153,7 +188,8 @@ class ProductImportService {
     return places.find(p => p.id === chosenId) ?? places.find(p => String(p.type) === 'STORE') ?? places[0] ?? null;
   }
 
-  async plan(clientId: string, rows: ImportRow[], heldPermissions: string[], chosenLocationId?: string | null): Promise<ImportPlan> {
+  async plan(clientId: string, sent: ImportRow[], heldPermissions: string[], chosenLocationId?: string | null): Promise<ImportPlan> {
+    const rows = await this.nameKnownRows(clientId, sent);
     const errors: ImportIssue[] = [];
     const warnings: ImportIssue[] = [];
     const places = await this.stockPlaces(clientId);
@@ -161,26 +197,29 @@ class ProductImportService {
       errors.push({ rowNumber: 0, message: 'The store chosen at the top is not one of this shop\'s open stores. Choose the store again.' });
     }
     const stockTo = new Set<string>();
+    const sendStock = (row: ImportRow, i = 0) => {
+      const place = this.placeFor(row, places, chosenLocationId);
+      if (!place) errors.push({ rowNumber: row.rowNumber ?? i + 2, message: row.locationCode?.trim() ? `"${row.locationCode.trim()}" is not one of your stores or godowns. Use its name or code, or leave it empty.` : 'This shop has no stock location, so its stock has nowhere to go.' });
+      else stockTo.add(place.name);
+    };
     rows.forEach((row, i) => {
       const qty = this.num(row.quantity);
       if (row.productCode || qty === undefined || qty <= 0) return;
-      const place = this.placeFor(row, places, chosenLocationId);
-      if (!place) errors.push({ rowNumber: (row as any).rowNumber ?? i + 2, message: row.locationCode?.trim() ? `"${row.locationCode.trim()}" is not one of your stores or godowns. Use its name or code, or leave it empty.` : 'This shop has no stock location, so its stock has nowhere to go.' });
-      else stockTo.add(place.name);
+      sendStock(row, i);
     });
 
     if (rows.length === 0) {
       return {
         summary: { newProducts: 0, newVariants: 0, updatedProducts: 0, updatedVariants: 0, unchangedVariants: 0 },
         errors: [{ rowNumber: 0, message: 'The file has no rows.' }],
-        warnings: [], fingerprint: this.fingerprintOf(rows), canApply: false
+        warnings: [], fingerprint: this.fingerprintOf(sent), canApply: false
       };
     }
     if (rows.length > MAX_ROWS) {
       return {
         summary: { newProducts: 0, newVariants: 0, updatedProducts: 0, updatedVariants: 0, unchangedVariants: 0 },
         errors: [{ rowNumber: 0, message: `This file has ${rows.length} rows. Split it into batches of ${MAX_ROWS} or fewer.` }],
-        warnings: [], fingerprint: this.fingerprintOf(rows), canApply: false
+        warnings: [], fingerprint: this.fingerprintOf(sent), canApply: false
       };
     }
 
@@ -210,7 +249,7 @@ class ProductImportService {
     if (errors.length) {
       return {
         summary: { newProducts: 0, newVariants: 0, updatedProducts: 0, updatedVariants: 0, unchangedVariants: 0 },
-        errors, warnings, fingerprint: this.fingerprintOf(rows), canApply: false
+        errors, warnings, fingerprint: this.fingerprintOf(sent), canApply: false
       };
     }
 
@@ -288,11 +327,19 @@ class ProductImportService {
     const skus = [...rows.map(r => r.sku?.trim()).filter(Boolean) as string[], ...derived];
     const existingVariants = skus.length
       ? await prisma.productVariant.findMany({
-          where: { clientId, sku: { in: skus } },
-          select: { id: true, sku: true, productId: true, size: true, colorName: true, sellingPrice: true, costPrice: true, reorderLevel: true, product: { select: { priceOwner: true, soldBy: true } } }
+          // Ignoring case: a scan does, so KS-104 and ks-104 must never become two pieces.
+          where: { clientId, sku: { in: skus, mode: 'insensitive' } },
+          select: { id: true, sku: true, productId: true, size: true, colorName: true, sellingPrice: true, costPrice: true, reorderLevel: true, product: { select: { priceOwner: true, soldBy: true, title: true, productCode: true, trashedAt: true } } }
         })
       : [];
-    const variantBySku = new Map(existingVariants.map(v => [v.sku, v]));
+    const variantBySku = new Map(existingVariants.map(v => [skuKey(v.sku), v]));
+    // A SKU that is another piece's barcode or item code here: a scan of it would find two pieces.
+    const typed = skus.filter(Boolean);
+    const otherCodes = typed.length ? await prisma.productVariant.findMany({
+      where: { clientId, OR: [{ barcode: { in: typed, mode: 'insensitive' } }, { variantCode: { in: typed, mode: 'insensitive' } }] },
+      select: { sku: true, barcode: true, variantCode: true, product: { select: { title: true } } }
+    }) : [];
+    const ownerOfCode = new Map(otherCodes.flatMap(v => [v.barcode, v.variantCode].filter(Boolean).map(c => [skuKey(c!), v] as const)));
 
     let newProducts = 0, newVariants = 0, updatedVariants = 0, unchangedVariants = 0;
     const touchedExistingProducts = new Set<string>();
@@ -416,21 +463,34 @@ class ProductImportService {
         const sku = row.sku?.trim()
           || (product ? this.buildSku(product.productCode, row.color, row.size) : undefined);
 
-        if (sku && seenSkus.has(sku)) {
+        if (row.sku && CUT_BY_EXCEL.test(row.sku.trim())) {
+          errors.push({ rowNumber: row.rowNumber, message: `Excel has cut this SKU short: "${row.sku.trim()}". Your old stickers would not scan. In Excel, select the SKU column, choose Format Cells > Text, type the full number again, and save.` });
+          continue;
+        }
+
+        if (sku && seenSkus.has(skuKey(sku))) {
           errors.push({ rowNumber: row.rowNumber, message: `SKU ${sku} appears more than once in this file.` });
           continue;
         }
-        if (sku) seenSkus.add(sku);
+        if (sku) seenSkus.add(skuKey(sku));
 
-        const existing = sku ? variantBySku.get(sku) : undefined;
+        const existing = sku ? variantBySku.get(skuKey(sku)) : undefined;
+        const twin = row.sku?.trim() ? ownerOfCode.get(skuKey(row.sku)) : undefined;
+        if (twin && skuKey(twin.sku) !== skuKey(row.sku!)) {
+          warnings.push({ rowNumber: row.rowNumber, message: `SKU ${sku} is also the barcode or item code of "${twin.product.title}". Scanning it will show both, to pick from.` });
+        }
 
         if (existing) {
           if (product && existing.productId !== product.id) {
-            errors.push({ rowNumber: row.rowNumber, message: `SKU ${sku} already belongs to a different product.` });
+            errors.push({ rowNumber: row.rowNumber, message: `SKU ${sku} already belongs to a different product${existing.product.title ? ` ("${existing.product.title}")` : ''}.` });
+            continue;
+          }
+          if (!product && existing.product.trashedAt) {
+            errors.push({ rowNumber: row.rowNumber, message: `SKU ${sku} is on "${existing.product.title}", which is in the Recycle Bin. Restore it there, or delete it forever, then choose this file again.` });
             continue;
           }
           if (!product) {
-            errors.push({ rowNumber: row.rowNumber, message: `SKU ${sku} already exists, so this row cannot create a new product. Use its ProductCode to update it.` });
+            errors.push({ rowNumber: row.rowNumber, message: `SKU ${sku} already exists, on "${existing.product.title}". To update that product, put its ProductCode (${existing.product.productCode}) on this row. If this is another piece, give it its own SKU.` });
             continue;
           }
           /*
@@ -464,6 +524,8 @@ class ProductImportService {
             continue;
           }
           newVariants++;
+          // A new size or colour of a product already here brings stock too: its store is checked the same way.
+          if (row.productCode && (this.num(row.quantity) ?? 0) > 0) sendStock(row);
           if (product) touchedExistingProducts.add(product.id);
         }
 
@@ -570,8 +632,8 @@ class ProductImportService {
       warnings.push({
         rowNumber: 0,
         message: addsPhotos
-          ? `${newProducts} new ${newProducts === 1 ? 'product arrives' : 'products arrive'} as a draft. Their photos are added straight after; then publish the ones with photos.`
-          : `${newProducts} new ${newProducts === 1 ? 'product arrives' : 'products arrive'} as a draft, with no photos yet. Add their photos next (a folder named by SKU works), then publish.`
+          ? `${newProducts} new ${newProducts === 1 ? 'product arrives as a draft. Its photos' : 'products arrive as drafts. Their photos'} are added straight after; then publish the ones with photos.`
+          : `${newProducts} new ${newProducts === 1 ? 'product arrives as a draft, with no photos yet. Add its photos' : 'products arrive as drafts, with no photos yet. Add their photos'} next (a folder named by SKU works), then publish.`
       });
     }
 
@@ -586,7 +648,7 @@ class ProductImportService {
       errors,
       warnings,
       stockTo: [...stockTo],
-      fingerprint: this.fingerprintOf(rows),
+      fingerprint: this.fingerprintOf(sent),
       canApply: errors.length === 0
     };
   }
@@ -599,13 +661,14 @@ class ProductImportService {
    */
   async apply(
     clientId: string,
-    rows: ImportRow[],
+    sent: ImportRow[],
     heldPermissions: string[],
     userId: string | undefined,
     fingerprint: string,
     chosenLocationId?: string | null
   ) {
-    const plan = await this.plan(clientId, rows, heldPermissions, chosenLocationId);
+    const plan = await this.plan(clientId, sent, heldPermissions, chosenLocationId);
+    const rows = await this.nameKnownRows(clientId, sent);
 
     if (plan.fingerprint !== fingerprint) {
       throw { statusCode: 409, message: 'This file has changed since it was previewed. Upload it again to see what it would do.' };
@@ -725,7 +788,7 @@ class ProductImportService {
             photoLinks.set(k, set);
           }
           const sku = row.sku?.trim() || this.buildSku(productCode, row.color, row.size);
-          const existing = await tx.productVariant.findFirst({ where: { clientId, sku }, select: { id: true } });
+          const existing = await tx.productVariant.findFirst({ where: { clientId, sku: { equals: literal(sku), mode: 'insensitive' } }, select: { id: true, barcode: true } });
 
           let variantId: string;
 
@@ -738,6 +801,8 @@ class ProductImportService {
               data.reorderLevel = this.num(row.reorderLevel)!;
               newLevels.push(existing.id);
             }
+            // A piece an earlier import brought in without a barcode gets it now.
+            if (!existing.barcode) await tx.productVariant.update({ where: { id: existing.id }, data: { barcode: await newVariantBarcode(tx), barcodeType: 'INTERNAL_CODE128' } });
             if (Object.keys(data).length) {
               await guardVariantPrice(clientId, { id: existing.id }, data as any, tx as any);
               await tx.productVariant.update({ where: { id: existing.id }, data });
@@ -749,6 +814,8 @@ class ProductImportService {
             const created = await tx.productVariant.create({
               data: {
                 clientId, productId, sku, variantCode,
+                // Our own barcode for new labels; the shop's old stickers hold the SKU and scan too.
+                barcode: await newVariantBarcode(tx), barcodeType: 'INTERNAL_CODE128',
                 size: row.size?.trim() || null,
                 colorName: row.color?.trim() || null,
                 // The swatch, when the shop's own palette knows this colour by name. A

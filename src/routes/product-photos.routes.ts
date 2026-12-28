@@ -31,4 +31,8 @@ router.get('/find', requirePermission('product:update'), handle(req =>
 router.post('/from-link', requirePermission('product:update'), handle(req =>
   productPhotos.fromLink((req as any).clientId, req.body ?? {})));
 
+/** The photos in a shared Google Drive folder, by name (28 Dec 2026). Only reads; nothing is saved. */
+router.post('/drive-folder', requirePermission('product:update'), handle(req =>
+  Array.isArray(req.body?.urls) ? productPhotos.driveFolders(req.body.urls) : productPhotos.driveFolder(req.body?.url)));
+
 export default router;

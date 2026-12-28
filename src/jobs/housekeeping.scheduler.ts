@@ -9,6 +9,7 @@ import { shopCheckout, shopOtp } from '../services/online-shop';
 import { forgetOldViews } from '../services/shop-views';
 import { forgetOldSessions } from '../services/online-shop/sessions';
 import { forgetOldBags } from '../services/online-shop/saved-bag';
+import { fillMissingBarcodes } from '../services/variant-barcodes';
 
 /**
  * Throwing away what has stopped meaning anything.
@@ -115,7 +116,12 @@ export class HousekeepingScheduler {
     const shopBags = await forgetOldBags(now)
       .catch(error => { console.error('[Housekeeping] saved bag clean-up failed:', (error as Error)?.message); return 0; });
 
+    // Pieces a sheet brought in before 28 Dec 2026 had no barcode, so no label could be printed for them.
+    const barcodesGiven = await fillMissingBarcodes()
+      .catch(error => { console.error('[Housekeeping] missing barcodes not given:', (error as Error)?.message); return 0; });
+
     return {
+      barcodesGiven,
       unusedCampaignPictures: campaignPictures, shopSignIns, shopBags,
       unusedQuotes: quotes.count, oauthStates, privacyRequestsRetried,
       whatsappEvents: whatsappEvents.count, firstFillsReminded: shelfFills.reminded,
@@ -133,6 +139,7 @@ export class HousekeepingScheduler {
         if (removed.privacyRequestsRetried) {
           console.log(`[Housekeeping] finished ${removed.privacyRequestsRetried} Shopify privacy request(s) that had failed`);
         }
+        if (removed.barcodesGiven) console.log(`[Housekeeping] gave a barcode to ${removed.barcodesGiven} piece(s) that had none`);
         if (removed.staleHolds) {
           console.log(`[Housekeeping] let go of ${removed.staleHolds} online order(s) whose number was never proved`);
         }

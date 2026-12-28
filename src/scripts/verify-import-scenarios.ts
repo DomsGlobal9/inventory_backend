@@ -110,7 +110,7 @@ async function main() {
       row({ productKey: 'saree-d', title: 'New One', category: 'WOMEN', basePrice: 500, sku: firstsVariant!.sku, size: 'M', color: 'Black' })
     ];
     check('an existing SKU cannot be used to create a NEW product',
-      errorsSay(await plan(skuOnNewProduct), 'cannot create a new product'),
+      errorsSay(await plan(skuOnNewProduct), 'already exists, on "'),
       JSON.stringify((await plan(skuOnNewProduct)).errors));
 
     const dupeInFile = [

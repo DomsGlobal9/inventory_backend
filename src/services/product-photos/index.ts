@@ -182,12 +182,114 @@ export async function find(clientId: string, raw: unknown) {
 /** Share links that open a page rather than the picture, turned into the picture itself. */
 export function directLink(raw: string): string {
   const u = new URL(raw);
-  if (/(^|\.)drive\.google\.com$/.test(u.hostname)) {
+  if (/(^|\.)drive\.google\.com$/.test(u.hostname) && u.pathname !== '/thumbnail') {
     const id = /\/file\/d\/([^/]+)/.exec(u.pathname)?.[1] ?? u.searchParams.get('id');
     if (id) return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
   }
   if (/(^|\.)dropbox\.com$/.test(u.hostname)) { u.searchParams.set('dl', '1'); return u.toString(); }
   return u.toString();
+}
+
+/** The id in a Google Drive folder link, or null when it is not one. */
+export function driveFolderId(raw: string): string | null {
+  let u: URL; try { u = new URL(raw.trim()); } catch { return null; }
+  if (!/(^|\.)drive\.google\.com$/.test(u.hostname)) return null;
+  const id = /\/folders\/([^/]+)/.exec(u.pathname)?.[1] ?? (/folderview|\/open/.test(u.pathname) ? u.searchParams.get('id') : null);
+  return id && /^[\w-]{10,80}$/.test(id) ? id : null;
+}
+/** The id in a Google Drive link to one file, or null. */
+const driveFileId = (raw: string) => {
+  try {
+    const u = new URL(raw);
+    if (!/(^|\.)drive\.google\.com$/.test(u.hostname)) return null;
+    return /\/file\/d\/([^/]+)/.exec(u.pathname)?.[1] ?? u.searchParams.get('id');
+  } catch { return null; }
+};
+
+/** A local test serves its own pretend Drive (the same origin as PHOTO_LINKS_TEST_ORIGIN); never in production. */
+const DRIVE = () => (process.env.NODE_ENV !== 'production' && process.env.DRIVE_TEST_ORIGIN) || 'https://drive.google.com';
+const MAX_FOLDERS = 200;
+const PRIVATE_FOLDER = 'This Google Drive folder is private, or the link is not complete. In Google Drive, right-click the folder, choose Share, set "General access" to "Anyone with the link", copy the link, and paste it again.';
+const words = (s: string) => s.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+
+/** What Google's own page for a shared folder lists: files and folders, by name. Exported for the test. */
+export function readDrivePage(html: string): { name: string; id: string; folder: boolean }[] {
+  return html.split('class="flip-entry"').slice(1).flatMap(part => {
+    const link = /href="https:\/\/(?:drive|docs)\.google\.com\/([^"]+)"/.exec(part)?.[1];
+    const name = /class="flip-entry-title">([^<]*)</.exec(part)?.[1];
+    if (!link || name === undefined) return [];
+    const folder = /^drive\/(?:u\/\d+\/)?folders\/([\w-]+)/.exec(link), file = /(?:^|\/)d\/([\w-]+)/.exec(link);
+    const id = folder?.[1] ?? file?.[1];
+    return id ? [{ name: words(name).trim(), id, folder: !!folder }] : [];
+  });
+}
+
+/**
+ * The photos in a shared Google Drive folder and the folders inside it (28 Dec 2026): each one's name and its link, for
+ * the import to put on the right rows. Reads the page Google shows anybody who has the link, so the shop connects
+ * nothing and hands over no login; a folder that is not shared is refused with how to share it.
+ */
+export async function driveFolder(raw: unknown) {
+  const link = typeof raw === 'string' ? raw.trim() : '';
+  if (!link) throw badRequest('Paste the Google Drive folder link first.');
+  const root = driveFolderId(link);
+  if (!root) throw badRequest(driveFileId(link) ? 'That is a link to one photo. Open the folder in Google Drive and copy the folder\'s link.' : 'That is not a Google Drive folder link. It looks like https://drive.google.com/drive/folders/...');
+  const files: { name: string; url: string; folder: string }[] = [];
+  let notPhotos = 0, tooMany = false;
+  const seen = new Set([root]);
+  let level = [{ id: root, path: '' }];
+  // Folder by folder, four at a time, three deep: Photos / Saree / Red.
+  for (let depth = 0; depth < 4 && level.length; depth++) {
+    const next: typeof level = [];
+    for (let i = 0; i < level.length; i += 4) {
+      const pages = await Promise.all(level.slice(i, i + 4).map(async f => ({ f, html: await drivePage(f.id) })));
+      for (const { f, html } of pages) {
+        if (html === null) { if (f.id === root) throw badRequest(PRIVATE_FOLDER); continue; }
+        for (const e of readDrivePage(html)) {
+          if (e.folder) {
+            if (seen.has(e.id)) continue;
+            if (seen.size >= MAX_FOLDERS) { tooMany = true; continue; }
+            seen.add(e.id); next.push({ id: e.id, path: f.path ? `${f.path}/${e.name}` : e.name });
+          } else if (PICTURE.test(e.name) || APPLE.test(e.name)) {
+            if (files.length >= MAX_FILES) { tooMany = true; continue; }
+            files.push({ name: e.name, url: `${DRIVE()}/file/d/${e.id}/view`, folder: f.path });
+          } else notPhotos++;
+        }
+      }
+    }
+    level = next;
+  }
+  return { files, notPhotos, tooMany };
+}
+
+/** Several folders at once: a sheet whose rows each name their own Drive folder. Each link gets its own answer. */
+export async function driveFolders(raw: unknown) {
+  if (!Array.isArray(raw) || !raw.length) throw badRequest('Paste the Google Drive folder link first.');
+  if (raw.length > 25) throw badRequest('Up to 25 folder links at a time.');
+  const out: { url: string; files?: { name: string; url: string; folder: string }[]; error?: string }[] = [];
+  for (let i = 0; i < raw.length; i += 5) {
+    out.push(...await Promise.all(raw.slice(i, i + 5).map(async u => {
+      const url = String(u ?? '');
+      try { return { url, files: (await driveFolder(url)).files }; } catch (e: any) { if (!e?.statusCode) throw e; return { url, error: e.message as string }; }
+    })));
+  }
+  return { folders: out };
+}
+
+/** Google's page for one shared folder; null when it is not shared (Google answers 404, or asks to sign in). */
+async function drivePage(id: string): Promise<string | null> {
+  const url = new URL(`${DRIVE()}/embeddedfolderview?id=${id}`);
+  await assertPublic(url);
+  const res = await ask(url).catch(() => null);
+  if (!res) throw badRequest('Google Drive did not answer just now. Try again in a minute.');
+  if (res.status === 429 || res.status >= 500) { res.body.resume(); throw badRequest('Google Drive is busy just now. Try again in a few minutes.'); }
+  if (res.status !== 200) { res.body.resume(); return null; }
+  let html = '';
+  res.body.setEncoding('utf8');
+  for await (const chunk of res.body) { html += chunk; if (html.length > 8_000_000) { res.body.destroy(); break; } }
+  // Signed-out Google can also answer 200 with its sign-in page.
+  return /flip-list|flip-entr/.test(html) ? html : null;
 }
 
 /** Addresses a shop's sheet must never make this server fetch: this machine, private networks, cloud metadata. */
@@ -266,6 +368,15 @@ function ask(url: URL): Promise<Answer> {
 }
 
 async function download(raw: string): Promise<{ bytes: Buffer; type: string }> {
+  const drive = driveFileId(raw);
+  if (!drive) return fetchPicture(raw);
+  try { return await fetchPicture(raw); } catch (e) {
+    // An iPhone HEIC, or a camera photo over 15 MB: Google makes a large JPEG of it, which is all a shop page needs.
+    try { return await fetchPicture(`https://drive.google.com/thumbnail?id=${encodeURIComponent(drive)}&sz=w2400`); } catch { throw e; }
+  }
+}
+
+async function fetchPicture(raw: string): Promise<{ bytes: Buffer; type: string }> {
   let url = new URL(directLink(raw));
   for (let hop = 0; hop < 4; hop++) {
     await assertPublic(url);
@@ -282,7 +393,8 @@ async function download(raw: string): Promise<{ bytes: Buffer; type: string }> {
     }
     if (res.status < 200 || res.status >= 300) {
       res.body.resume();
-      throw badRequest(`That photo link answered ${res.status}. Check it opens in a browser without signing in.`);
+      throw badRequest(res.status === 429 || res.status >= 500 ? 'The website with this photo is busy just now. Try again in a minute.'
+        : 'This photo is not there, or it is private. Check that its link opens in a browser without signing in.');
     }
     if (res.length > MAX_BYTES) { res.body.destroy(); throw badRequest('That photo is bigger than 15 MB.'); }
     const chunks: Buffer[] = []; let total = 0;
@@ -322,6 +434,7 @@ export async function fromLink(clientId: string, input: { productId?: unknown; c
   if (!productId) throw badRequest('Which product is missing.');
   if (!url) throw badRequest('Which photo link is missing.');
   try { new URL(url); } catch { throw badRequest('That is not a web link.'); }
+  if (driveFolderId(url)) throw badRequest('That link is a whole Google Drive folder, not one photo.');
   const product = await prisma.product.findFirst({
     where: { id: productId, clientId, trashedAt: null },
     select: { id: true, title: true, status: true, variants: { select: { id: true, colorName: true } }, images: { where: { isPrimary: true }, select: { variantId: true } } }

@@ -4,7 +4,7 @@
  *
  * Through the local server's real routes (verify-suites-tenant, token cookies). Storage is the local
  * stand-in (SUPABASE_URL=http://127.0.0.1:18200), never the real bucket, and the "website" with photos
- * on it is the stand-in on 18201 (PHOTO_LINKS_TEST_ORIGIN). Start both with scratchpad photo-standins.mjs.
+ * on it is the stand-in on 18201 (PHOTO_LINKS_TEST_ORIGIN). Start everything with PLAN-help/robot/import-standins.mjs (API=http://localhost:4036/api/v1).
  *
  * LOCAL DATABASE by default.
  *   DATABASE_URL=… DIRECT_URL=… ROLE_TOKENS=<old scratchpad>/local-tokens.json npx tsx src/scripts/verify-bulk-photos.ts
@@ -38,7 +38,7 @@ const SITE = 'http://127.0.0.1:18201';
 (async () => {
   const { prisma } = await import('../lib/prisma');
   const { isPrivateAddress, directLink } = await import('../services/product-photos');
-  const api = 'http://localhost:4016/api/v1';
+  const api = process.env.API ?? 'http://localhost:4016/api/v1';
   const tokens: Record<string, string> = JSON.parse(fs.readFileSync(process.env.ROLE_TOKENS!, 'utf8'));
   const call = (who: string, method: string, path: string, body?: unknown) =>
     fetch(`${api}${path}`, { method, headers: { 'content-type': 'application/json', origin: 'http://localhost:5183', cookie: `token=${tokens[who]}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
@@ -73,13 +73,13 @@ const SITE = 'http://127.0.0.1:18201';
     ];
     const bad = (photos: unknown) => owner('POST', '/products/import/validate', { rows: [{ ...rows[0], photos }] });
     let v = await bad(['http://example.com/a.jpg']);
-    check('a plain http link is refused before anything is imported', !v.body?.data?.canApply && /not an https web link/.test(JSON.stringify(v.body?.data?.errors)), v.body);
+    check('a plain http link is refused before anything is imported', !v.body?.data?.canApply && /is not a photo/.test(JSON.stringify(v.body?.data?.errors)), v.body);
     v = await bad(['ftp://example.com/a.jpg']);
     check('an ftp link is refused', !v.body?.data?.canApply, v.body?.data?.errors);
     v = await bad(['photo of the red one']);
     check('words that are not a link are refused', !v.body?.data?.canApply, v.body?.data?.errors);
-    v = await bad(Array.from({ length: 6 }, (_, i) => `https://example.com/${i}.jpg`));
-    check('six links on one row are refused (five at most)', /Keep it to 5/.test(JSON.stringify(v.body?.data?.errors)), v.body?.data?.errors);
+    v = await bad(Array.from({ length: 11 }, (_, i) => `https://example.com/${i}.jpg`));
+    check('eleven links on one row are refused (ten at most)', /Keep it to 10/.test(JSON.stringify(v.body?.data?.errors)), v.body?.data?.errors);
     v = await bad('https://example.com/a.jpg');
     check('Photos that is not a list is refused', !v.body?.data?.canApply, v.body?.data?.errors);
 
@@ -93,7 +93,7 @@ const SITE = 'http://127.0.0.1:18201';
     const B = await prisma.product.findFirstOrThrow({ where: { clientId: C, title: `Bulk Photo Kurti ${STAMP}` }, include: { variants: true } });
     made.push(A.id, B.id);
     eq('it names both products it touched', [...(d?.productIds ?? [])].sort(), [A.id, B.id].sort());
-    eq('the links come back once per product, duplicates dropped, rows merged', d?.photoLinks, [{ productId: B.id, colour: null, urls: [`${SITE}/red.jpg`, `${SITE}/green.png`] }]);
+    eq('the links come back once per product, duplicates dropped, rows merged', d?.photoLinks?.map((s: any) => ({ productId: s.productId, colour: s.colour, urls: s.urls })), [{ productId: B.id, colour: null, urls: [`${SITE}/red.jpg`, `${SITE}/green.png`] }]);
     eq('both arrive as drafts', [A.status, B.status], ['DRAFT', 'DRAFT']);
 
     console.log('\n2. MATCHING A FOLDER BY NAME');
@@ -159,7 +159,7 @@ const SITE = 'http://127.0.0.1:18201';
     const prep = await owner('POST', `/products/${A.id}/images/upload-url`, { fileName: name0 });
     const { storagePath, signedUrl, publicUrl } = prep.body?.data ?? {};
     if (LIVE) check('storage hands out an upload address on the real bucket', /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/upload\/sign\/inventory-images\//.test(String(signedUrl)), String(signedUrl).slice(0, 60));
-    else check('storage hands out an upload address (the stand-in, never the real bucket)', String(signedUrl).startsWith('http://127.0.0.1:18200/'), signedUrl);
+    else check('storage hands out an upload address (the stand-in, never the real bucket)', /^http:\/\/(127\.0\.0\.1|localhost):18200\//.test(String(signedUrl)), signedUrl);
     stored.add(storagePath);
     const jpeg = await fetch(`${SITE}/red.jpg`).then(r => r.arrayBuffer());
     const put = await fetch(signedUrl, { method: 'PUT', body: Buffer.from(jpeg), headers: { 'content-type': 'image/jpeg' } });
@@ -177,23 +177,25 @@ const SITE = 'http://127.0.0.1:18201';
 
     console.log('\n4. PHOTOS FROM LINKS');
     const link = (url: string, extra: Record<string, unknown> = {}) => owner('POST', '/product-photos/from-link', { productId: B.id, url, position: 1, ...extra });
+    // No colour on the product: a photo goes on every size of it (2 Dec 2026).
+    const sizes = B.variants.length;
     let r = await link(`${SITE}/red.jpg`);
-    check('a JPG link is fetched, stored and added', r.status === 200 && r.body?.data?.registered === 1 && r.body?.data?.already === false, r.body);
+    check('a JPG link is fetched, stored and added', r.status === 200 && r.body?.data?.registered === sizes && r.body?.data?.already === false, r.body);
     stored.add(r.body?.data?.storagePath);
     if (LIVE) {
       const got = await fetch(r.body?.data?.publicUrl).then(async x => ({ status: x.status, jpeg: Buffer.from(await x.arrayBuffer()).subarray(0, 3).toString('hex') })).catch(() => null);
       eq('it is in the real bucket, and is the picture', got, { status: 200, jpeg: 'ffd8ff' });
     } else {
-      check('it went to the storage stand-in', fs.existsSync(`C:/Users/HP/AppData/Local/Temp/claude/D--villy-inventory/3a9af89a-c63e-40d7-b55a-2e611cb491cb/scratchpad/storage-standin/inventory-images/${r.body?.data?.storagePath}`), r.body?.data?.storagePath);
+      check('it went to the storage stand-in', (await fetch(`http://127.0.0.1:18200/storage/v1/object/public/inventory-images/${r.body?.data?.storagePath}`)).status === 200, r.body?.data?.storagePath);
     }
     eq('it names the product and that it is a draft, for the publish step', [r.body?.data?.productTitle, r.body?.data?.productStatus], [B.title, 'DRAFT']);
     r = await link(`${SITE}/red.jpg`);
     eq('the same link again adds nothing (a sheet imported twice)', [r.status, r.body?.data?.registered, r.body?.data?.already], [200, 0, true]);
-    eq('a PNG link, photo 2', (await link(`${SITE}/green.png`, { position: 2 })).body?.data?.registered, 1);
-    eq('a WebP link, photo 3', (await link(`${SITE}/blue.webp`, { position: 3 })).body?.data?.registered, 1);
-    eq('a link that moves once (302) is followed to the photo', (await link(`${SITE}/moved`, { position: 4 })).body?.data?.registered, 1);
+    eq('a PNG link, photo 2', (await link(`${SITE}/green.png`, { position: 2 })).body?.data?.registered, sizes);
+    eq('a WebP link, photo 3', (await link(`${SITE}/blue.webp`, { position: 3 })).body?.data?.registered, sizes);
+    eq('a link that moves once (302) is followed to the photo', (await link(`${SITE}/moved`, { position: 4 })).body?.data?.registered, sizes);
     const bImgs = await prisma.productImage.findMany({ where: { productId: B.id }, orderBy: { orderIndex: 'asc' } });
-    eq('B: four photos in order, only the first is the main one', bImgs.map(i => [i.orderIndex, i.isPrimary]), [[0, true], [1, false], [2, false], [3, false]]);
+    eq('B: four photos in order, only the first is the main one', bImgs.map(i => [i.orderIndex, i.isPrimary]), [0, 1, 2, 3].flatMap(n => Array.from({ length: sizes }, () => [n, n === 0])));
     check('each stored file name carries the link\'s fingerprint', bImgs.every(i => /^link-[0-9a-f]{12}\.(jpg|png|webp)$/.test(String(i.fileName))), bImgs.map(i => i.fileName));
 
     r = await link(`${SITE}/red.jpg`, { productId: A.id, colour: 'green', position: 1 });
@@ -209,7 +211,7 @@ const SITE = 'http://127.0.0.1:18201';
     await refused('a web page pretending to be a JPG (a sign-in page)', `${SITE}/sign-in-page.jpg`, /not a JPG, PNG or WebP/);
     await refused('a photo that says it is 20 MB', `${SITE}/says-big.jpg`, /bigger than 15 MB/);
     await refused('16 MB with no size given (counted as it arrives)', `${SITE}/really-big.jpg`, /bigger than 15 MB/);
-    await refused('a link that is gone (404)', `${SITE}/gone.jpg`, /answered 404/);
+    await refused('a link that is gone (404)', `${SITE}/gone.jpg`, /not there, or it is private/);
     await refused('a link that redirects for ever', `${SITE}/round`, /too many times/);
     await refused('a redirect to this very server (plain http)', `${SITE}/to-this-server`, /Only https/);
     await refused('a redirect to the cloud metadata address', `${SITE}/to-metadata`, /not a public address/);
