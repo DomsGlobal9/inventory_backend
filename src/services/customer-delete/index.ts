@@ -129,7 +129,7 @@ export async function removeOrErase(clientId: string, id: string, phone: string 
         data: { ...FORGOTTEN, whatsappOffers: false, whatsappOffersAt: null, whatsappOffersBy: null, externalCustomerId: null }
       });
     }
-  });
+  }, { timeout: 30000, maxWait: 15000 }); // a long history on a busy moment took over the usual 5 seconds (28 Dec 2026)
   void forgetPhotos(reviewPhotos);
 }
 
