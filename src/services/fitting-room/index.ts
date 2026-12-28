@@ -29,12 +29,12 @@ const newCode = () => [...randomBytes(16)].map(b => ALPHABET[b % 32]).join('');
 
 type Why = 'NOT_FOUND' | 'NOT_ON_SALE' | 'NO_PHOTO';
 
-/** Whether this shop can offer Try-On now. The words are for the salesperson, never the customer. */
-export async function available(clientId: string): Promise<{ available: boolean; message: string | null }> {
-  if (!env.SHOPPER_TRYON_GATEWAY_URL || !env.SHOPPER_TRYON_APP_URL) return { available: false, message: 'Try-On is not set up yet. Please contact ScaleEzy.' };
+/** Whether this shop can offer Try-On now, and why not: CRM shows the words to the salesperson only when it is USED_UP. */
+export async function available(clientId: string): Promise<{ available: boolean; reason: 'NOT_SET_UP' | 'USED_UP' | null; message: string | null }> {
+  if (!env.SHOPPER_TRYON_GATEWAY_URL || !env.SHOPPER_TRYON_APP_URL) return { available: false, reason: 'NOT_SET_UP', message: 'Try-On is not set up yet. Please contact ScaleEzy.' };
   const usage = await tryOnUsageService.summary(clientId, undefined, 'SHOPPER_TRYON');
-  if (usage.overLimit) return { available: false, message: 'This month\'s try-ons are used up. Ask ScaleEzy to raise the limit.' };
-  return { available: true, message: null };
+  if (usage.overLimit) return { available: false, reason: 'USED_UP', message: 'This month\'s try-ons are used up. Ask ScaleEzy to raise the limit.' };
+  return { available: true, reason: null, message: null };
 }
 
 const linkOf = (clientId: string, code: string) =>

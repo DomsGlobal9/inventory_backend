@@ -37,11 +37,11 @@ const fake = http.createServer(async (q, s) => {
   studio.push(JSON.parse(Buffer.concat(parts).toString() || '{}'));
   if (studioFails) { s.statusCode = 500; return s.end('{}'); }
   s.end(JSON.stringify({ resultImageUrl: 'https://pictures.example.invalid/you.jpg' }));
-}).listen(18302, '127.0.0.1');
+}).listen(18303, '127.0.0.1');
 const cfg = JSON.parse(fs.readFileSync('../.claude/launch.json', 'utf8')).configurations.find((c: any) => c.name === 'backend-localdb-4036-fakestore').env;
 const server = spawn(process.execPath, ['node_modules/ts-node/dist/bin.js', '--transpile-only', 'src/server.ts'], {
-  env: { ...process.env, ...cfg, PORT: '4046', POS_EVENTS_URL: '', POS_API_URL: '', POS_QUEUE_IN_DEV: 'false', SHOPPER_TRYON_GATEWAY_URL: 'http://127.0.0.1:18302', SHOPPER_TRYON_API_KEY: 'pretend',
-    SHOPPER_TRYON_APP_URL: APP, WHATSAPP_SERVICE_URL: 'http://127.0.0.1:18302', WHATSAPP_SERVICE_KEY: 'pretend-whatsapp-key-for-tests', RATE_LIMIT_MAX: '100000' }, stdio: ['ignore', fs.openSync('../PLAN-help/robot/fitting-room-server.log', 'w'), fs.openSync('../PLAN-help/robot/fitting-room-server.log', 'a')] });
+  env: { ...process.env, ...cfg, PORT: '4046', POS_EVENTS_URL: '', POS_API_URL: '', POS_QUEUE_IN_DEV: 'false', SHOPPER_TRYON_GATEWAY_URL: 'http://127.0.0.1:18303', SHOPPER_TRYON_API_KEY: 'pretend',
+    SHOPPER_TRYON_APP_URL: APP, WHATSAPP_SERVICE_URL: 'http://127.0.0.1:18303', WHATSAPP_SERVICE_KEY: 'pretend-whatsapp-key-for-tests', RATE_LIMIT_MAX: '100000' }, stdio: ['ignore', fs.openSync('../PLAN-help/robot/fitting-room-server.log', 'w'), fs.openSync('../PLAN-help/robot/fitting-room-server.log', 'a')] });
 
 async function run() {
   const [shop, other] = await Promise.all([makeThrowawayShop('Room'), makeThrowawayShop('RoomOther')]);
@@ -72,7 +72,7 @@ async function run() {
 
     console.log('\nASKING FOR A ROOM');
     r = await call(`${door}/fitting-rooms/available`, undefined, T);
-    check('the shop can offer Try-On', r.status === 200 && r.data.available === true && r.data.message === null, r);
+    check('the shop can offer Try-On', r.status === 200 && r.data.available === true && r.data.reason === null && r.data.message === null, r);
     r = await call(`${door}/stores/${shop.locationId}/pieces`, undefined, T);
     const can = new Map(r.data.pieces.map((p: any) => [p.variantId, p.canTryOn]));
     check('the shop floor says which pieces can be tried on', can.get(saree.vs[0].id) === true && can.get(shopOnly.vs[0].id) === true && can.get(plain.vs[0].id) === false && can.get(draft.vs[0].id) === false, [...can]);
@@ -166,7 +166,7 @@ async function run() {
     check('the customer is deleted: their room is gone too', !(await prisma.fittingRoom.findUnique({ where: { code: room.code } })) && (await prisma.fittingRoomPiece.count({ where: { roomCode: room.code } })) === 0);
     await prisma.clientServiceLimit.create({ data: { clientId: C, service: 'SHOPPER_TRYON', monthlyLimit: 5, updatedByAdmin: 'verify' } });
     r = await call(`${door}/fitting-rooms/available`, undefined, T);
-    check('no try-ons left: said before anybody is offered it', r.data.available === false && /used up/.test(r.data.message), r.data);
+    check('no try-ons left: said before anybody is offered it', r.data.available === false && r.data.reason === 'USED_UP' && /used up/.test(r.data.message), r.data);
     r = await call(`${door}/fitting-rooms`, { ref: 'visit-3', variantIds: ids(saree.vs[0]) }, T);
     check('...and asking anyway: 409 in words', r.status === 409 && /used up/.test(r.message), r);
   } finally {
