@@ -32,6 +32,9 @@ const base = {
 /** Client session cookie. 24h, matching the JWT's own expiry. */
 export const authCookieOptions = { ...base, maxAge: 24 * 60 * 60 * 1000 };
 
+/** Only tells whether this browser keeps our cookies (GET /auth/cookie-check). Holds nothing, gone in two minutes. */
+export const cookieCheckOptions = { ...base, path: '/api/v1/auth/cookie-check', maxAge: 2 * 60 * 1000 };
+
 /** Platform admin console cookie. 8h. */
 export const platformAdminCookieOptions = { ...base, maxAge: 8 * 60 * 60 * 1000 };
 

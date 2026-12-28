@@ -1,11 +1,18 @@
 import { Router } from 'express';
 import { login, logout, session, updateMyProfile, changeMyPassword, logoutOtherDevices, markTourSeen, appTicket, appOpen } from '../controllers/auth.controller';
 import { authenticate } from '../middleware/auth.middleware';
+import { cookieCheckOptions } from '../lib/cookies';
 
 const router = Router();
 
 router.post('/login', login);
 router.post('/logout', logout);
+// Asked twice before signing in: the first answer sets a cookie, the second says whether the browser sent it back. Private
+// windows and Brave do not when we are another site, and then the app uses its own address (frontend lib/road.ts).
+router.get('/cookie-check', (req, res) => {
+  res.cookie('cookie_check', '1', cookieCheckOptions);
+  res.json({ success: true, kept: req.cookies?.cookie_check === '1' });
+});
 router.get('/session', authenticate, session);
 // One sign-in for Inventory and CRM (PLAN-one-login.md): a ticket to open another app, and opening Inventory with one.
 router.post('/ticket', authenticate, appTicket);
