@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
+import { callerKey } from '../middleware/rate-limiter.middleware';
 import { prisma } from '../lib/prisma';
 import { requirePermission } from '../middleware/permission.middleware';
 import { wearIt, allowanceFor, TryOnWearError } from '../services/shopper-tryon/wear.service';
@@ -29,6 +30,7 @@ const router = Router();
 const counterLimiter = rateLimit({
   windowMs: 10 * 60_000,
   max: Number(process.env.RATE_LIMIT_MAX) > 0 ? 2000 : 25,
+  keyGenerator: callerKey, // per signed-in person: through the app's own address (Safari) many share one address
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'That is a lot of try-ons in a short time. Please wait a few minutes.' }
