@@ -552,20 +552,44 @@ export async function recordRefund(actor: Actor, returnId: string, input: { meth
   if (method === 'CREDIT' && !ret.salesOrder.customerId) throw badRequest('Store credit needs a customer on the bill.');
   const locationId = (typeof input.locationId === 'string' && input.locationId) || ret.locationId || ret.salesOrder.locationId;
   if (!locationId) throw badRequest('Choose the store you are at in the top bar.');
-  const moneyMinor = toMinor(ret.refundTotal as any);
+  await payOut(actor.clientId, ret, { method, reference, locationId, userId: actor.id });
+  return summary(actor.clientId, ret.id);
+}
 
+/** The money of one finished return, once: whoever claims the return first pays it, a second try is refused. */
+async function payOut(
+  clientId: string,
+  ret: { id: string; returnNumber: string; refundTotal: unknown; salesOrderId: string; salesOrder: { customerId: string | null } },
+  { method, reference, locationId, userId }: { method: CounterMethod; reference: string | null; locationId: string; userId: string | null }
+) {
+  const moneyMinor = toMinor(ret.refundTotal as any);
   await prisma.$transaction(async tx => {
     const claimed = await tx.salesReturn.updateMany({
       where: { id: ret.id, refundStatus: 'PENDING' },
-      data: { refundStatus: 'REFUNDED', refundMethod: method, refundedAt: new Date(), refundedById: actor.id }
+      data: { refundStatus: 'REFUNDED', refundMethod: method, refundedAt: new Date(), refundedById: userId }
     });
     if (claimed.count === 0) throw conflict('The money for this return has just been recorded by somebody else.');
-    const creditBackMinor = await creditShare(tx, actor.clientId, ret.salesOrderId, moneyMinor, ret.id);
+    const creditBackMinor = await creditShare(tx, clientId, ret.salesOrderId, moneyMinor, ret.id);
     const recorded = await giveBack(tx, {
-      clientId: actor.clientId, orderId: ret.salesOrderId, returnId: ret.id, returnNumber: ret.returnNumber, locationId,
-      customerId: ret.salesOrder.customerId, moneyMinor, creditBackMinor, method, reference, userId: actor.id
+      clientId, orderId: ret.salesOrderId, returnId: ret.id, returnNumber: ret.returnNumber, locationId,
+      customerId: ret.salesOrder.customerId, moneyMinor, creditBackMinor, method, reference, userId
     });
     if (recorded !== method) await tx.salesReturn.update({ where: { id: ret.id }, data: { refundMethod: recorded } });
   }, { timeout: 20000, maxWait: 15000 });
-  return summary(actor.clientId, ret.id);
+}
+
+/**
+ * The money of a finished return, sent back by itself when the order was paid online -- for a door where finishing the
+ * return is the last step a person takes (Boutique). Nothing happens, and the return keeps saying the money is owed,
+ * when the order was not paid online: a person then gives it back by hand and records it with recordRefund.
+ */
+export async function payBackOnline(clientId: string, returnId: string): Promise<void> {
+  const ret = await prisma.salesReturn.findFirst({
+    where: { id: returnId, clientId, status: 'COMPLETED', refundStatus: 'PENDING' },
+    select: { id: true, refundTotal: true, returnNumber: true, locationId: true, salesOrderId: true, salesOrder: { select: { locationId: true, customerId: true } } }
+  });
+  if (!ret || !(await onlinePayments.roomToGiveBack(prisma, clientId, ret.salesOrderId, false))) return;
+  const locationId = ret.locationId || ret.salesOrder.locationId;
+  if (!locationId) return;
+  await payOut(clientId, ret, { method: 'ONLINE', reference: null, locationId, userId: null });
 }

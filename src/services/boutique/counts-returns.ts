@@ -1,6 +1,8 @@
 import { prisma } from '../../lib/prisma';
 import { stockCountService } from '../stock-count.service';
 import { returnService } from '../return.service';
+import { payBackOnline } from '../counter-return/counter-return.service';
+import { refundOfReturn } from '../payments/online-payment.service';
 import { SHOP_SOURCE } from '../online-shop/checkout';
 import { factorOf } from '../../lib/units';
 import { problem, storeOf, baseQty, type Actor } from './index';
@@ -9,10 +11,12 @@ import { problem, storeOf, baseQty, type Actor } from './index';
  * Stock count sessions and returns of online orders through the boutique API (20 Nov 2026, PLAN-boutique-backend.md
  * #28 #32): the same services as Inventory's Stock count and Returns screens, with items named by the boutique's codes
  * and quantities in the item's unit (metres for cloth).
- *   Counts: stock:write. Returns: orders:write.
+ *   Counts: stock:write. Returns: the goods (ask, receive, inspect) orders:write or stock:write; finishing one sends
+ *   money back and refusing one ends the customer's claim, so those two need orders:write.
  */
 const mustCount = (a: Actor) => { if (!a.can.includes('stock:write')) throw problem('This person may not run stock counts.', 403); };
-const mustReturn = (a: Actor) => { if (!a.can.includes('orders:write')) throw problem('This person may not handle returns.', 403); };
+const mustReturn = (a: Actor) => { if (!a.can.includes('orders:write')) throw problem('This person may not finish or refuse a return.', 403); };
+const mustHandle = (a: Actor) => { if (!a.can.includes('orders:write') && !a.can.includes('stock:write')) throw problem('This person may not handle returns.', 403); };
 const by = (a: Actor) => `${a.name} (Boutique)`.slice(0, 120);
 async function said<T>(run: () => Promise<T>): Promise<T> {
   try { return await run(); } catch (e: any) {
@@ -72,12 +76,20 @@ export async function cancelCount(a: Actor, id: string) { mustCount(a); await ow
 
 /* ── returns of online orders ─────────────────────────────────────────────────────────────────── */
 const REASONS = ['DAMAGED_IN_TRANSIT', 'WRONG_ITEM', 'SIZE_ISSUE', 'CUSTOMER_REJECTED', 'DEFECTIVE', 'OTHER'];
+function moneyState(r: { status: string; refundStatus: string }, online?: string): 'NONE' | 'NOT_YET' | 'OWED' | 'GOING_BACK' | 'BACK' {
+  if (r.status === 'REJECTED' || r.refundStatus === 'NONE') return 'NONE';
+  if (r.refundStatus !== 'REFUNDED') return r.status === 'COMPLETED' ? 'OWED' : 'NOT_YET';
+  return online && online !== 'PROCESSED' ? 'GOING_BACK' : 'BACK';
+}
 async function returnFull(clientId: string, id: string) {
   const r = await prisma.salesReturn.findFirst({ where: { id, clientId }, include: { salesOrder: { select: { orderNumber: true } },
     items: { include: { dispatchItem: { include: { salesOrderItem: { include: { variant: { select: { boutiqueRef: true, variantCode: true, product: { select: { title: true, soldBy: true } } } } } } } } } } } as any }) as any;
   if (!r) throw problem('That return is not this shop\'s.', 404);
+  const online = r.refundMethod === 'ONLINE' ? await refundOfReturn(clientId, r.id) : null;
   return {
     id: r.id, returnNumber: r.returnNumber, orderNumber: r.salesOrder?.orderNumber ?? null, status: r.status, reason: r.reason, notes: r.notes ?? null, createdAt: r.createdAt,
+    // The money: what goes back, and where it stands. GOING_BACK = Razorpay has it; OWED = a person gives it back.
+    money: { amount: Number(r.refundTotal), state: moneyState(r, online?.status), way: r.refundMethod ?? null },
     items: r.items.map((i: any) => { const v = i.dispatchItem?.salesOrderItem?.variant; const f = factorOf(v?.product?.soldBy);
       return { itemCode: v?.boutiqueRef ?? v?.variantCode ?? null, name: v?.product?.title ?? null, quantity: i.quantity / f, disposition: i.disposition, refund: i.refundAmount != null ? Number(i.refundAmount) : null }; })
   };
@@ -93,7 +105,7 @@ export async function returns(a: Actor, q: Record<string, unknown>) {
 export const getReturn = (a: Actor, id: string) => returnFull(a.clientId, id);
 /** A customer wants to send pieces back: { lines: [{ itemCode, quantity }], reason, notes }. Only pieces that were sent. */
 export async function askReturn(a: Actor, orderNumber: string, body: any) {
-  mustReturn(a);
+  mustHandle(a);
   const order = await prisma.salesOrder.findFirst({ where: { clientId: a.clientId, orderNumber, sourceSystem: SHOP_SOURCE, deletedAt: null }, select: { id: true } });
   if (!order) throw problem(`No online order ${orderNumber} in this shop.`, 404);
   const reason = String(body?.reason ?? 'OTHER').toUpperCase();
@@ -113,10 +125,10 @@ export async function askReturn(a: Actor, orderNumber: string, body: any) {
   const made: any = await said(() => returnService.createReturn(a.clientId, order.id, items, notes, reason as any) as any);
   return returnFull(a.clientId, made.id);
 }
-export async function receiveReturn(a: Actor, id: string) { mustReturn(a); await ownReturn(a.clientId, id); await said(() => returnService.receiveReturn(a.clientId, id) as any); return returnFull(a.clientId, id); }
+export async function receiveReturn(a: Actor, id: string) { mustHandle(a); await ownReturn(a.clientId, id); await said(() => returnService.receiveReturn(a.clientId, id) as any); return returnFull(a.clientId, id); }
 /** What came back is: { lines: [{ itemCode, disposition: RESTOCK | DAMAGED | SCRAP }] }. RESTOCK puts it back on sale. */
 export async function inspectReturn(a: Actor, id: string, body: any) {
-  mustReturn(a); await ownReturn(a.clientId, id);
+  mustHandle(a); await ownReturn(a.clientId, id);
   const r = await prisma.salesReturn.findFirst({ where: { id }, include: { items: { include: { dispatchItem: { include: { salesOrderItem: { include: { variant: { select: { boutiqueRef: true, variantCode: true, sku: true } } } } } } } } } as any }) as any;
   if (!Array.isArray(body?.lines) || !body.lines.length) throw problem('Send lines: each { itemCode, disposition }.');
   const dispositions = body.lines.map((l: any) => {
@@ -130,6 +142,22 @@ export async function inspectReturn(a: Actor, id: string, body: any) {
   await said(() => returnService.inspectReturn(a.clientId, id, dispositions as any) as any);
   return returnFull(a.clientId, id);
 }
-/** Completes: restocked pieces go back on sale; money paid online goes back. */
-export async function completeReturn(a: Actor, id: string) { mustReturn(a); await ownReturn(a.clientId, id); await said(() => returnService.completeReturn(a.clientId, id) as any); return returnFull(a.clientId, id); }
+/**
+ * Completes: restocked pieces go back on sale; money paid online goes back through Razorpay. The goods are settled
+ * first and stay settled if the money is refused: the return then says OWED with the reason, and completing it again
+ * tries the money once more. An order not paid online stays OWED until the shop gives it back and records it.
+ */
+export async function completeReturn(a: Actor, id: string) {
+  mustReturn(a); await ownReturn(a.clientId, id);
+  const owed = await prisma.salesReturn.count({ where: { id, clientId: a.clientId, status: 'COMPLETED', refundStatus: 'PENDING' } });
+  if (!owed) await said(() => returnService.completeReturn(a.clientId, id) as any);
+  let moneyNote: string | null = null;
+  try { await payBackOnline(a.clientId, id); } catch (e: any) {
+    if (!e?.statusCode) console.error('[boutique] a return is finished but its money was not sent:', id, e?.message);
+    moneyNote = e?.statusCode ? String(e.message) : 'The return is finished, but the money could not be sent back yet. Try again in a minute.';
+  }
+  const done = await returnFull(a.clientId, id);
+  if (!moneyNote && done.money.state === 'OWED') moneyNote = 'This order was not paid online, so give the money back yourself and record it under Returns in ScaleEzy Inventory.';
+  return { ...done, moneyNote };
+}
 export async function rejectReturn(a: Actor, id: string) { mustReturn(a); await ownReturn(a.clientId, id); await said(() => returnService.rejectReturn(a.clientId, id) as any); return returnFull(a.clientId, id); }
