@@ -524,9 +524,12 @@ export async function once<T>(clientId: string, requestId: unknown, run: (tx: Db
 
 /**
  * For changes made by code that keeps its own transactions (purchase orders, shelves): the request id is claimed
- * first (PENDING), the change runs, then its answer is stored. A retry while it runs is told to wait; a refusal or a
- * crash frees the id; a claim left by a server that stopped mid-change is freed after 5 minutes.
+ * first (PENDING), the change runs, then its answer is stored. A retry while it runs is told to wait; a refusal saved
+ * nothing and frees the id. When it is not known whether it was saved (the server stopped half-way, or failed), a repeat
+ * is refused and says to check first; it was run again before 29 Dec 2026, which could make a second purchase order.
  */
+const UNKNOWN = -1;
+const unsure = () => problem('We could not confirm that this was saved. Check it in ScaleEzy Inventory before you save it again.', 409);
 export async function onceOutside<T>(clientId: string, requestId: unknown, fingerprint: string, run: () => Promise<{ status: number; answer: T }>) {
   const id = requestIdOk(requestId);
   const key = { clientId_requestId: { clientId, requestId: id } };
@@ -535,22 +538,26 @@ export async function onceOutside<T>(clientId: string, requestId: unknown, finge
     const seen = await tx.boutiqueRequest.findUnique({ where: key });
     if (seen) {
       if (seen.fingerprint && seen.fingerprint !== fingerprint) throw reused();
+      if (seen.status === UNKNOWN) throw unsure();
       if (seen.status !== PENDING) return { status: seen.status, answer: seen.answer as T, repeat: true };
       if (Date.now() - seen.createdAt.getTime() < 5 * 60_000) throw problem('This change is still being saved. Ask again in a moment with the same request id.', 409);
-      await tx.boutiqueRequest.delete({ where: key });
+      throw unsure();
     }
     await tx.boutiqueRequest.create({ data: { clientId, requestId: id, status: PENDING, answer: { pending: true }, fingerprint } });
     return null;
   });
   if (claimed) return claimed;
-  try {
-    const result = await run();
-    await prisma.boutiqueRequest.update({ where: key, data: { status: result.status, answer: result.answer as any } });
-    return { ...result, repeat: false };
-  } catch (e) {
-    await prisma.boutiqueRequest.delete({ where: key }).catch(() => undefined);
+  let result: { status: number; answer: T };
+  try { result = await run(); } catch (e: any) {
+    // A refusal, or a write that lost to another and was undone (P2034): nothing was saved.
+    const nothingSaved = (e?.statusCode >= 400 && e.statusCode < 500) || e?.code === 'P2034';
+    await (nothingSaved ? prisma.boutiqueRequest.delete({ where: key }) : prisma.boutiqueRequest.update({ where: key, data: { status: UNKNOWN } })).catch(() => undefined);
     throw e;
   }
+  // Saved. If only its answer cannot be kept, the id stays claimed: a repeat is told to check, never run again.
+  await prisma.boutiqueRequest.update({ where: key, data: { status: result.status, answer: result.answer as any } })
+    .catch(err => console.error('boutique: could not keep an answer', err?.message));
+  return { ...result, repeat: false };
 }
 
 /* ── items ───────────────────────────────────────────────────────────────────────────────────────── */
