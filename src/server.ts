@@ -8,6 +8,7 @@ import { PhotoJobsScheduler } from './jobs/photo-jobs.scheduler';
 import { PosQueueScheduler } from './jobs/pos-queue.scheduler';
 import { PaymentsScheduler } from './jobs/payments.scheduler';
 import { DoorWaitScheduler } from './jobs/door-wait.scheduler';
+import { PhoneNoticesScheduler } from './jobs/phone-notices.scheduler';
 import express from 'express'; // Restart trigger 2
 // Before any route is made: nothing a user does may stop the server (lib/crashGuard.ts, lib/heavyWork.ts).
 import { installCrashGuard } from './lib/crashGuard';
@@ -354,4 +355,5 @@ app.listen(PORT, () => {
   // Same shape: safe on two servers, off on a development machine unless asked and scoped.
   PaymentsScheduler.start();
   DoorWaitScheduler.start();
+  PhoneNoticesScheduler.start();
 });

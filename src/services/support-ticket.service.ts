@@ -2,6 +2,7 @@ import { prisma } from '../lib/prisma';
 import { generateSequentialCode } from '../utils/codeGenerator';
 import { grants, holdsEverything } from '../config/permissions';
 import { tellTicketNews } from './live/support-chat';
+import { tellQuietly } from './phone-notices';
 
 /**
  * Whether this person sees every ticket the shop has raised, or only their own.
@@ -106,6 +107,10 @@ export class SupportTicketService {
     ]);
 
     tellTicketNews({ ticket: updated, message });
+    if (params.authorType === 'PLATFORM_ADMIN' && ticket.createdByUserId) tellQuietly({
+      clientId: ticket.clientId, key: `support:${message.id}`, kind: 'support', title: 'ScaleEzy replied to you', body: 'Open Support to read the answer.',
+      screen: 'support', id: ticketId, audience: { userIds: [ticket.createdByUserId] }
+    });
     return message;
   }
 

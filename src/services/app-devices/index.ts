@@ -82,9 +82,15 @@ export async function signInDevice(person: Person, device: DeviceInput): Promise
   const now = new Date();
   const before = await prisma.appDevice.findMany({ where: { clientId: person.clientId, installId: device.installId, endedAt: null }, select: { id: true } });
   await endDevices(before.map(d => d.id));
+  const known = await prisma.appDevice.count({ where: { userId: person.id, installId: device.installId } });
   const row = await prisma.appDevice.create({
     data: { id: crypto.randomUUID(), clientId: person.clientId, userId: person.id, ...device, sessionVersion: person.sessionVersion, endsAt: new Date(now.getTime() + LONGEST_MS), lastUsedAt: now, steppedAt: now }
   });
+  // Their other phones are told, unless this phone has been theirs before.
+  if (!known) import('../phone-notices').then(n => n.tellQuietly({
+    clientId: person.clientId, key: `signin:${row.id}`, kind: 'signins', title: 'New sign-in to your account', body: `Signed in on ${row.name}. If this was not you, change your password.`,
+    screen: 'devices', audience: { userIds: [person.id], notSignIn: row.id }
+  })).catch(() => {});
   return { device: { id: row.id, name: row.name }, pass: passFor(row, person, now) };
 }
 

@@ -2076,6 +2076,9 @@ model User {
   /// stores. Sent to other modules on the session answer as user.locationIds (CRM limits its floor screens).
   locationIds String[] @default([]) @map("location_ids")
 
+  /// The kinds of phone notice this person switched off (services/phone-notices).
+  noticesOff String[] @default([]) @map("notices_off")
+
   dailyReportDeliveries DailyReportDelivery[]
 
   /// Orders this person rang up.
@@ -6345,6 +6348,8 @@ model AppDevice {
   lastUsedAt     DateTime  @default(now()) @map("last_used_at")
   endsAt         DateTime  @map("ends_at")
   endedAt        DateTime? @map("ended_at")
+  /// The app this phone receives notices in (package name or bundle id); null: no notices on it (services/phone-notices).
+  pushApp        String?   @map("push_app")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   @@index([clientId, userId])
@@ -6368,4 +6373,45 @@ model OnceRequest {
   @@id([clientId, userId, key])
   @@index([createdAt])
   @@map("once_requests")
+}
+
+/// A notice for people's phones, kept until the push service has taken it (services/phone-notices).
+model PhoneNotice {
+  id        String    @id @default(uuid())
+  clientId  String    @map("client_id")
+  /// What it is about: the same key twice is one notice.
+  key       String
+  app       String
+  kind      String
+  title     String
+  body      String
+  data      Json      @default("{}")
+  audience  Json
+  /// The bell alerts it speaks of: those settled before it is sent are left out of it.
+  alertIds  String[]  @default([]) @map("alert_ids")
+  /// WAITING, SENT, NOBODY (no phone to send to), SETTLED (dealt with first), LATE, REFUSED.
+  status    String    @default("WAITING")
+  sendAfter DateTime  @map("send_after")
+  expiresAt DateTime  @map("expires_at")
+  attempts  Int       @default(0)
+  phones    Int?
+  lastError String?   @map("last_error")
+  createdAt DateTime  @default(now()) @map("created_at")
+  doneAt    DateTime? @map("done_at")
+
+  @@unique([clientId, key])
+  @@index([status, sendAfter])
+  @@index([createdAt])
+  @@map("phone_notices")
+}
+
+/// A bell alert already turned into a notice, and what it said then.
+model PhoneNoticeAlert {
+  alertId  String   @id @map("alert_id")
+  clientId String   @map("client_id")
+  said     String
+  seenAt   DateTime @default(now()) @map("seen_at")
+
+  @@index([seenAt])
+  @@map("phone_notice_alerts")
 }

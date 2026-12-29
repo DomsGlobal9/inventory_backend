@@ -196,6 +196,11 @@ const envSchema = z.object({
   SHOP_BASE_URL: optionalStr(z.string().url("SHOP_BASE_URL must be a valid URL, e.g. https://shop.scaleezy.com")
     .refine(v => !/[?#]/.test(v) && !v.endsWith('/'), "SHOP_BASE_URL must not end in / or contain ? or #")),
 
+  // Notices on phones (services/phone-notices), through ScaleEzy's push service. Both empty: no phone is sent anything, and
+  // the app is told so when it asks. The key is the server one (sk_...) of the product "ScaleEzy" there.
+  PUSH_GATEWAY_URL: optionalStr(z.string().url("PUSH_GATEWAY_URL must be a valid URL")),
+  PUSH_GATEWAY_SECRET_KEY: optionalStr(z.string().min(16, "PUSH_GATEWAY_SECRET_KEY should be at least 16 characters")),
+
   WHATSAPP_SERVICE_URL: optionalStr(z.string().url("WHATSAPP_SERVICE_URL must be a valid URL")),
   // This module's key, made once on the service (`npm run create-module`).
   WHATSAPP_SERVICE_KEY: optionalStr(z.string().min(16, "WHATSAPP_SERVICE_KEY should be at least 16 characters")),

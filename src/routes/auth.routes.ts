@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { login, logout, session, updateMyProfile, changeMyPassword, logoutOtherDevices, markTourSeen, appTicket, appOpen, renewDevice, myDevices, signOutMyDevice } from '../controllers/auth.controller';
+import { login, logout, session, updateMyProfile, changeMyPassword, logoutOtherDevices, markTourSeen, appTicket, appOpen, renewDevice, myDevices, signOutMyDevice, noticesOn, noticesOff, myNotices, chooseNotice } from '../controllers/auth.controller';
 import { authenticate } from '../middleware/auth.middleware';
 import { cookieCheckOptions } from '../lib/cookies';
 
@@ -22,6 +22,11 @@ router.post('/open', appOpen);
 router.post('/device/renew', renewDevice);
 router.get('/devices', authenticate, myDevices);
 router.delete('/devices/:id', authenticate, signOutMyDevice);
+// Notices on this phone (services/phone-notices): the app hands over its push token; and what the person wants to hear about.
+router.put('/device/notices', authenticate, noticesOn);
+router.delete('/device/notices', authenticate, noticesOff);
+router.get('/me/notices', authenticate, myNotices);
+router.patch('/me/notices', authenticate, chooseNotice);
 router.patch('/me', authenticate, updateMyProfile);
 // The short tour of the app is shown once; this is the person saying they have had it.
 router.post('/tour-seen', authenticate, markTourSeen);

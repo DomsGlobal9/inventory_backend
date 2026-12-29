@@ -10,6 +10,7 @@ import { forgetOldViews } from '../services/shop-views';
 import { forgetOldRooms } from '../services/fitting-room';
 import { forgetOldDevices } from '../services/app-devices';
 import { forgetOldRequests } from '../services/once-only';
+import { forgetOldNotices } from '../services/phone-notices';
 import { forgetOldSessions } from '../services/online-shop/sessions';
 import { forgetOldBags } from '../services/online-shop/saved-bag';
 import { fillMissingBarcodes } from '../services/variant-barcodes';
@@ -118,6 +119,8 @@ export class HousekeepingScheduler {
     // App devices signed out long ago, and the answers kept for a change sent twice (29 Dec 2026).
     const appDevices = await forgetOldDevices(now)
       .catch(error => { console.error('[Housekeeping] app device clean-up failed:', (error as Error)?.message); return 0; });
+    await forgetOldNotices(now)
+      .catch(error => { console.error('[Housekeeping] phone notices clean-up failed:', (error as Error)?.message); });
     const onceRequests = await forgetOldRequests(now)
       .catch(error => { console.error('[Housekeeping] once-only clean-up failed:', (error as Error)?.message); return 0; });
 

@@ -1,3 +1,4 @@
+import * as phoneNotices from '../services/phone-notices';
 import * as payLinks from '../services/pay-links';
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
@@ -123,6 +124,11 @@ const act = (fn: (req: Request) => Promise<unknown>, audit?: (req: Request, data
     } catch (error) { return respondWithError(res, error, { status: unexpected }); }
   };
 const key = (req: Request) => String(req.params.key ?? '').trim().toLowerCase();
+
+// ---- Notices on phones (29 Dec 2026, services/phone-notices) ----------------------------------------
+// { key, kind, title, body, screen, id?, userIds }: CRM decides who; only those with CRM in their role, on phones signed in
+// now and not switched off by them, get it. The same key again is the same notice. on:false = not set up on this server.
+router.post('/shops/:clientId/phone-notices', shop, act(req => phoneNotices.fromCrm(clientIdOf(req), req.body)));
 
 // ---- Locations and the Customer card's suggestions ------------------------------------------------
 

@@ -11,6 +11,7 @@ import { respondWithError } from '../utils/respondWithError';
 import { forgetIdentity } from '../lib/identityCache';
 import { recordAccountEvent } from '../services/security-log';
 import { appsOf, endSignIn, isChallenge, isTicketApp, makeTicket, SAY as APP_SAY, takeTicket, TicketApp } from '../services/app-switch';
+import * as phoneNotices from '../services/phone-notices';
 import { carryOn, devicesOf, endByRenewal, endDeviceOf, readDevice, renew, SAY as DEVICE_SAY, signInDevice } from '../services/app-devices';
 
 /** What a refused sign-in says (one sentence for every reason: it must not tell a stranger which part was wrong). */
@@ -253,6 +254,43 @@ export const myDevices = async (req: Request, res: Response) => {
   }
 };
 
+export const noticesOn = async (req: Request, res: Response) => {
+  try {
+    const data = await phoneNotices.switchOn((req as any).user, req.body);
+    res.json({ success: true, data });
+  } catch (error: any) {
+    // `reason` is for the app: try again later, or stop asking.
+    if (error?.reason) return res.status(error.statusCode).json({ success: false, reason: error.reason, message: error.message });
+    return respondWithError(res, error, { status: 500, message: 'Notifications could not be switched on. Please try again.' });
+  }
+};
+export const noticesOff = async (req: Request, res: Response) => {
+  try {
+    res.json({ success: true, data: await phoneNotices.switchOff((req as any).user) });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'Notifications could not be switched off. Please try again.' });
+  }
+};
+const noticeChoices = async (me: any) => {
+  const { modules } = await modulesOf(me.clientId);
+  return phoneNotices.choicesOf(me, appsOf(me, modules));
+};
+export const myNotices = async (req: Request, res: Response) => {
+  try {
+    res.json({ success: true, data: await noticeChoices((req as any).user) });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'Your notification choices could not be loaded. Please try again.' });
+  }
+};
+export const chooseNotice = async (req: Request, res: Response) => {
+  try {
+    const me = (req as any).user;
+    await phoneNotices.choose(me, req.body?.kind, req.body?.on);
+    res.json({ success: true, data: await noticeChoices(me) });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'Your choice could not be saved. Please try again.' });
+  }
+};
 export const signOutMyDevice = async (req: Request, res: Response) => {
   try {
     const me = (req as any).user;
