@@ -760,7 +760,7 @@ async function tellPlatformAdmins(what: 'LOGGED_OUT' | 'DISCONNECTED' | 'BACK') 
     'To connect it again (about 2 minutes, with the ScaleEzy phone in your hand):',
     '1. On the phone: WhatsApp > Linked devices. Leave any "ScaleEzy (Chrome)" there alone.',
     '2. On the computer, in backend/whatsapp-service/service, run:',
-    '   npm run link:scaleezy -- --base https://whatsapp-service-gv88.onrender.com',
+    '   npm run link:scaleezy -- --base https://whatsapp.domsglobal.co',
     '3. A QR page opens by itself. Scan it from Linked devices > Link a device.',
     'Full guide: backend/whatsapp-service/docs/HOW-IT-WORKS.md, "Reconnecting a number that logged out".'
   ].join('\n');

@@ -37,7 +37,7 @@ This is the answer to the hostname question, and it needs deciding before anythi
 into the Shopify app screen — **a redirect URL is effectively permanent**, because changing it
 later means every already-installed merchant has to reinstall.
 
-ScaleEzy is a multi-module SaaS behind a gateway at `api-super-admin.onrender.com`, which
+ScaleEzy is a multi-module SaaS behind a gateway at `gateway.domsglobal.co`, which
 proxies to modules via `/api/gateway/<slug>/<path>`. I read that proxy. Every request through
 it must present **either** a super-admin session **or** an `x-api-key`, and it resolves the
 tenant from an `x-active-client-id` header.
@@ -267,7 +267,7 @@ the three.
 
 | | |
 |---|---|
-| Inventory backend | `https://inventory-backend-6vk5.onrender.com` |
+| Inventory backend | `https://inventory-api.domsglobal.co` |
 | Gateway registry (`inventory`, PRODUCTION) | corrected from `http://localhost:3001` to the above; `healthEndpoint` set to `/health` |
 | `shopify.scaleezy.com` | not yet created — the remaining blocker |
 | Shopify credentials | not set anywhere; the routes fail closed until they are |

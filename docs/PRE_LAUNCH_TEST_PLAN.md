@@ -7,11 +7,11 @@ thing someone can do, an expected result, and a verdict.
 
 | Piece | Address |
 |---|---|
-| Inventory API | `https://inventory-backend-6vk5.onrender.com` |
+| Inventory API | `https://inventory-api.domsglobal.co` |
 | Inventory UI | `https://inventory.scaleezy.com` |
 | Try-On (shopper) | `https://www.tryon2buy.com` |
 | Try-On API | `https://tryon2buy-backend.onrender.com` |
-| Gateway | `https://api-super-admin.onrender.com` |
+| Gateway | `https://gateway.domsglobal.co` |
 | Database | Supabase `aws-0-ap-southeast-2` (Sydney) |
 
 **Verdicts:** `PASS` · `FAIL` · `BLOCKED` (needs something I cannot do) · `—` (not yet run)

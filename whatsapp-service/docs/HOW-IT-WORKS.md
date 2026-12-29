@@ -154,7 +154,7 @@ In PowerShell:
 ```powershell
 cd D:\villy\inventory\backend\whatsapp-service\service
 $env:ADMIN_KEY = "<paste the ADMIN_KEY>"
-npm run link:scaleezy -- --base https://whatsapp-service-gv88.onrender.com
+npm run link:scaleezy -- --base https://whatsapp.domsglobal.co
 ```
 
 1. A page with a QR code opens in the browser (it is the file `scaleezy-qr.html`; it refreshes
@@ -165,7 +165,7 @@ npm run link:scaleezy -- --base https://whatsapp-service-gv88.onrender.com
 4. The command prints **The ScaleEzy number is linked.** Then check everything:
 
 ```powershell
-npm run smoke -- --base https://whatsapp-service-gv88.onrender.com
+npm run smoke -- --base https://whatsapp.domsglobal.co
 ```
 
    It must end with **Smoke test passed.**
@@ -173,7 +173,7 @@ npm run smoke -- --base https://whatsapp-service-gv88.onrender.com
 No camera, or the QR will not scan? Use a code instead:
 
 ```powershell
-npm run link:scaleezy -- --base https://whatsapp-service-gv88.onrender.com --code 918142424642
+npm run link:scaleezy -- --base https://whatsapp.domsglobal.co --code 918142424642
 ```
 
 It prints an 8-letter code. On the phone: Linked devices → Link a device → **Link with phone

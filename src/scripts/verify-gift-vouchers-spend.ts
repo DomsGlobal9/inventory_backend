@@ -31,7 +31,7 @@ import * as gv from '../services/gift-vouchers';
 import { dayBookService } from '../services/daybook.service';
 
 const API = process.env.TEST_API_URL || 'http://localhost:4006/api/v1';
-const LIVE = 'https://inventory-backend-1-ym8d.onrender.com/health';
+const LIVE = 'https://inventory-api.domsglobal.co/health';
 const STAMP = Date.now();
 const C = `gvs-${STAMP}`;
 const PRICE = 300000;

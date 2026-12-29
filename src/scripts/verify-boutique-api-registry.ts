@@ -473,7 +473,7 @@ test server, in a throwaway shop, and recording what came back. **Every example 
 
 | | |
 |---|---|
-| Base URL | \`https://inventory-backend-1-ym8d.onrender.com/api/v1/internal/boutique\` |
+| Base URL | \`https://inventory-api.domsglobal.co/api/v1/internal/boutique\` |
 | Every call | \`Authorization: Bearer <pass>\` (RS256 JWT: scope ["modules:boutique"], tenant, onBehalfOf { userId, name, can }, aud "inventory", exp within 15 min) |
 | Every change (POST, PUT, DELETE) | \`Idempotency-Key: <a new id per change>\`; the same key again gives the first answer |
 | Answers | JSON \`{ "success": true, "data": … }\` or \`{ "success": false, "message": "…" }\` (the label sheet is a PDF) |
@@ -518,7 +518,7 @@ test server, in a throwaway shop, and recording what came back. **Every example 
 `;
   fs.writeFileSync(path.join(OUT_DIR, 'ScaleEzy-Boutique-API-Registry.md'), md);
   fs.writeFileSync(path.join(OUT_DIR, 'boutique-api-registry.json'), j({
-    generated: new Date().toISOString(), baseUrl: 'https://inventory-backend-1-ym8d.onrender.com/api/v1/internal/boutique',
+    generated: new Date().toISOString(), baseUrl: 'https://inventory-api.domsglobal.co/api/v1/internal/boutique',
     endpoints: recs.map(r => ({ group: r.group, title: r.title, method: r.method, path: r.template, needs: r.can, does: r.does, kind: r.kind, query: r.query ?? null, body: r.body ?? null, status: r.status, contentType: r.contentType, response: r.response, notes: r.notes ?? [] }))
   }));
   console.log(`\nwrote handouts/ScaleEzy-Boutique-API-Registry.md (${recs.length} calls) and boutique-api-registry.json`);
