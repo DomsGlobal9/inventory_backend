@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { prisma } from '../../lib/prisma';
 import { toMinor } from '../pricing/money';
 import { paymentSummary } from '../payments/payment-rules';
@@ -104,11 +105,14 @@ export async function cancel(a: Actor, orderNumber: string) {
   return { order: await getOne(a, orderNumber), refund };
 }
 
+/** A boutique request id may be short or carry . _ : -- the refund's own key may not, so such an id is turned into one that always comes out the same. */
+const refundKey = (a: Actor, key: string) => /^[A-Za-z0-9-]{16,64}$/.test(key) || !key ? key : createHash('sha256').update(`${a.clientId}:${key}`).digest('hex');
+
 /** Give part (or all) of an online payment back, with the reason. requestKey makes a retry safe. */
 export async function refund(a: Actor, orderNumber: string, body: any, key: string) {
   mustAct(a);
   const o = await own(a, orderNumber);
-  const out = await said(() => onlinePayments.refundByOwner(a.clientId, null, { salesOrderId: o.id, amount: body?.amount, reason: `${String(body?.reason ?? '').slice(0, 200)} -- ${by(a)}`, requestKey: body?.requestKey ?? key }));
+  const out = await said(() => onlinePayments.refundByOwner(a.clientId, null, { salesOrderId: o.id, amount: body?.amount, reason: `${String(body?.reason ?? '').slice(0, 200)} -- ${by(a)}`, requestKey: refundKey(a, String(body?.requestKey ?? key)) }));
   return { order: await getOne(a, orderNumber), refund: out };
 }
 

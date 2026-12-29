@@ -277,13 +277,13 @@ export class ReturnService {
       if (!salesReturn) throw notFound('Return not found');
 
       if (salesReturn.status === 'COMPLETED' || salesReturn.status === 'REJECTED') {
-        throw new Error(`Return is already in terminal state: ${salesReturn.status}`);
+        throw conflict(salesReturn.status === 'COMPLETED' ? 'This return is already finished.' : 'This return was refused, so it cannot be finished.');
       }
 
       // Validation: Fails immediately if any item still has a PENDING disposition.
       const hasPending = salesReturn.items.some(item => item.disposition === 'PENDING');
       if (hasPending) {
-        throw new Error('Cannot complete return: One or more items still have a PENDING disposition');
+        throw conflict('Say what was found for every piece first: back on sale, damaged or scrap.');
       }
 
       // Loop over items atomically

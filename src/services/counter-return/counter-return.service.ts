@@ -588,7 +588,20 @@ export async function payBackOnline(clientId: string, returnId: string): Promise
     where: { id: returnId, clientId, status: 'COMPLETED', refundStatus: 'PENDING' },
     select: { id: true, refundTotal: true, returnNumber: true, locationId: true, salesOrderId: true, salesOrder: { select: { locationId: true, customerId: true } } }
   });
-  if (!ret || !(await onlinePayments.roomToGiveBack(prisma, clientId, ret.salesOrderId, false))) return;
+  const room = ret && await onlinePayments.roomToGiveBack(prisma, clientId, ret.salesOrderId, false);
+  if (!ret || !room) return;
+  // All of it went back before the goods did (a refund on the order): nothing is owed any more. Only once that money
+  // has really gone -- a refund still on its way may yet fail.
+  if (room.leftPaise <= 0) {
+    const gone = await prisma.onlineRefund.aggregate({ where: { onlinePaymentId: room.onlinePaymentId, status: 'PROCESSED' }, _sum: { amountPaise: true } });
+    if ((gone._sum.amountPaise ?? 0) + room.elsewherePaise >= room.paidPaise) {
+      await prisma.salesReturn.updateMany({
+        where: { id: ret.id, refundStatus: 'PENDING' },
+        data: { refundStatus: 'REFUNDED', refundMethod: 'ONLINE', refundedAt: new Date(), refundedById: null }
+      });
+      return;
+    }
+  }
   const locationId = ret.locationId || ret.salesOrder.locationId;
   if (!locationId) return;
   await payOut(clientId, ret, { method: 'ONLINE', reference: null, locationId, userId: null });
