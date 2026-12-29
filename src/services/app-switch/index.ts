@@ -79,6 +79,9 @@ export async function hasEnded(id: string): Promise<boolean> {
 
 export async function endSignIn(signIn: { id: string; until: Date }): Promise<void> {
   remember(signIn.id, true);
-  await prisma.endedSignIn.upsert({ where: { id: signIn.id }, create: { id: signIn.id, until: signIn.until }, update: {} });
+  // A phone with the app (services/app-devices): it may not renew, and a newer pass than this one runs out within the hour.
+  const { count } = await prisma.appDevice.updateMany({ where: { id: signIn.id, endedAt: null }, data: { endedAt: new Date() } });
+  const until = count ? new Date(Math.max(signIn.until.getTime(), Date.now() + 3_600_000)) : signIn.until;
+  await prisma.endedSignIn.upsert({ where: { id: signIn.id }, create: { id: signIn.id, until }, update: {} });
   prisma.endedSignIn.deleteMany({ where: { until: { lt: new Date() } } }).catch(() => {});
 }

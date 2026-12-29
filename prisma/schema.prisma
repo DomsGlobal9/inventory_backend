@@ -6326,3 +6326,46 @@ model EndedSignIn {
   @@index([until])
   @@map("ended_sign_ins")
 }
+
+/// A phone or tablet signed in with the app (services/app-devices). Its id is the sign-in id every pass carries (sid).
+model AppDevice {
+  id             String    @id
+  clientId       String    @map("client_id")
+  userId         String    @map("user_id")
+  /// Made by the app once per installation: signing in again on the same phone replaces the earlier sign-in.
+  installId      String    @map("install_id")
+  name           String
+  platform       String
+  appVersion     String?   @map("app_version")
+  sessionVersion Int       @map("session_version")
+  /// Which renewal token is the newest, and the one it replaced (its answer may have been lost on the way).
+  step           Int       @default(1)
+  stepBefore     Int?      @map("step_before")
+  steppedAt      DateTime  @default(now()) @map("stepped_at")
+  lastUsedAt     DateTime  @default(now()) @map("last_used_at")
+  endsAt         DateTime  @map("ends_at")
+  endedAt        DateTime? @map("ended_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([clientId, userId])
+  @@index([clientId, installId])
+  @@index([lastUsedAt])
+  @@map("app_devices")
+}
+
+/// A change sent with an Idempotency-Key and the answer it got (services/once-only). Kept 2 days.
+model OnceRequest {
+  clientId    String   @map("client_id")
+  userId      String   @map("user_id")
+  key         String
+  fingerprint String
+  /// 0 still being saved, -1 not known whether it was saved, else the HTTP status it answered.
+  status      Int      @default(0)
+  /// Encrypted: an answer can hold a customer's details or a new password.
+  answer      String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@id([clientId, userId, key])
+  @@index([createdAt])
+  @@map("once_requests")
+}

@@ -228,3 +228,25 @@ export const resendMemberCredentials = async (req: Request, res: Response) => {
     res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to resend the login' });
   }
 };
+
+export const listMemberDevices = async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const devices = await teamService.listDevices({ clientId: user.clientId, userId: req.params.id as string, requesterIsSuperAdmin: isSuperAdmin(req), requesterPermissions: user.permissions ?? [], thisDevice: user.signIn?.id });
+    res.json({ success: true, data: devices });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'The devices could not be loaded. Please try again.' });
+  }
+};
+
+export const signOutMemberDevice = async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    await teamService.signOutDevice({ clientId: user.clientId, userId: req.params.id as string, deviceId: req.params.deviceId as string, requesterIsSuperAdmin: isSuperAdmin(req), requesterPermissions: user.permissions ?? [] });
+    res.locals.auditAction = 'DEVICE_SIGNED_OUT';
+    res.locals.auditEntityId = req.params.id;
+    res.json({ success: true, message: 'That device is signed out.' });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'The device could not be signed out. Please try again.' });
+  }
+};

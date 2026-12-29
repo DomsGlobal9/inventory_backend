@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { login, logout, session, updateMyProfile, changeMyPassword, logoutOtherDevices, markTourSeen, appTicket, appOpen } from '../controllers/auth.controller';
+import { login, logout, session, updateMyProfile, changeMyPassword, logoutOtherDevices, markTourSeen, appTicket, appOpen, renewDevice, myDevices, signOutMyDevice } from '../controllers/auth.controller';
 import { authenticate } from '../middleware/auth.middleware';
 import { cookieCheckOptions } from '../lib/cookies';
 
@@ -17,6 +17,11 @@ router.get('/session', authenticate, session);
 // One sign-in for Inventory and CRM (PLAN-one-login.md): a ticket to open another app, and opening Inventory with one.
 router.post('/ticket', authenticate, appTicket);
 router.post('/open', appOpen);
+// The phone app (services/app-devices): signing in is /login with `device`; this keeps it signed in. No login is asked: the
+// access token has usually run out by now, and the renewal token is the proof.
+router.post('/device/renew', renewDevice);
+router.get('/devices', authenticate, myDevices);
+router.delete('/devices/:id', authenticate, signOutMyDevice);
 router.patch('/me', authenticate, updateMyProfile);
 // The short tour of the app is shown once; this is the person saying they have had it.
 router.post('/tour-seen', authenticate, markTourSeen);

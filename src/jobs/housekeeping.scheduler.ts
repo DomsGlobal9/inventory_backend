@@ -8,6 +8,8 @@ import { purgeUnusedCampaignMedia } from '../services/campaigns';
 import { shopCheckout, shopOtp } from '../services/online-shop';
 import { forgetOldViews } from '../services/shop-views';
 import { forgetOldRooms } from '../services/fitting-room';
+import { forgetOldDevices } from '../services/app-devices';
+import { forgetOldRequests } from '../services/once-only';
 import { forgetOldSessions } from '../services/online-shop/sessions';
 import { forgetOldBags } from '../services/online-shop/saved-bag';
 import { fillMissingBarcodes } from '../services/variant-barcodes';
@@ -113,6 +115,12 @@ export class HousekeepingScheduler {
     const fittingRooms = await forgetOldRooms(now)
       .catch(error => { console.error('[Housekeeping] fitting room clean-up failed:', (error as Error)?.message); return 0; });
 
+    // App devices signed out long ago, and the answers kept for a change sent twice (29 Dec 2026).
+    const appDevices = await forgetOldDevices(now)
+      .catch(error => { console.error('[Housekeeping] app device clean-up failed:', (error as Error)?.message); return 0; });
+    const onceRequests = await forgetOldRequests(now)
+      .catch(error => { console.error('[Housekeeping] once-only clean-up failed:', (error as Error)?.message); return 0; });
+
     // Online shop sign-ins that ran out, or were signed out over a month ago.
     const shopSignIns = await forgetOldSessions(now)
       .catch(error => { console.error('[Housekeeping] shop sign-in clean-up failed:', (error as Error)?.message); return 0; });
@@ -131,7 +139,7 @@ export class HousekeepingScheduler {
       unusedQuotes: quotes.count, oauthStates, privacyRequestsRetried,
       whatsappEvents: whatsappEvents.count, firstFillsReminded: shelfFills.reminded,
       shelfSaveKeys: shelfSaveKeys.count, shortLinkTaps: shortLinks.taps, testShortLinks: shortLinks.testLinks,
-      staleHolds, phoneCodes, tillHolds, shopViews, fittingRooms
+      staleHolds, phoneCodes, tillHolds, shopViews, fittingRooms, appDevices, onceRequests
     };
   }
 

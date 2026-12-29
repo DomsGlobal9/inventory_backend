@@ -70,7 +70,7 @@ export async function pruneAuditLogs(clientId: string): Promise<void> {
       )`;
 }
 
-export type AccountEvent = 'SIGNED_IN' | 'SIGN_IN_FAILED' | 'SIGN_IN_BLOCKED' | 'PASSWORD_CHANGED' | 'SIGNED_OUT_OTHER_DEVICES';
+export type AccountEvent = 'SIGNED_IN' | 'SIGN_IN_FAILED' | 'SIGN_IN_BLOCKED' | 'PASSWORD_CHANGED' | 'SIGNED_OUT_OTHER_DEVICES' | 'DEVICE_SIGNED_OUT' | 'DEVICE_COPIED';
 
 /**
  * Records something that happened to one account. Never throws and is not awaited by callers:
@@ -111,6 +111,9 @@ const SENTENCES: Record<string, string> = {
   'ACCOUNT:SIGN_IN_BLOCKED': 'Someone tried to sign in as {target}, whose account is switched off',
   'ACCOUNT:PASSWORD_CHANGED': '{actor} changed their own password',
   'ACCOUNT:SIGNED_OUT_OTHER_DEVICES': '{actor} signed out of every other device',
+  'ACCOUNT:DEVICE_SIGNED_OUT': '{actor} signed out of one of their devices',
+  'ACCOUNT:DEVICE_COPIED': 'An app sign-in of {target} was used from two places, so it was ended',
+  'TEAM:DEVICE_SIGNED_OUT': '{actor} signed {target} out of a device',
   'USER_CREDENTIAL:PASSWORD_VIEWED': "{actor} viewed {target}'s password",
   'USER_CREDENTIAL:PASSWORD_VIEW_REFUSED': "{actor} tried to view {target}'s password and was refused",
   'TEAM:MEMBERS': '{actor} added {target} to the team',
@@ -126,7 +129,7 @@ const SENTENCES: Record<string, string> = {
 };
 
 /** Rows an owner should look at twice. */
-const WARNINGS = new Set(['ACCOUNT:SIGN_IN_FAILED', 'ACCOUNT:SIGN_IN_BLOCKED', 'USER_CREDENTIAL:PASSWORD_VIEW_REFUSED']);
+const WARNINGS = new Set(['ACCOUNT:SIGN_IN_FAILED', 'ACCOUNT:SIGN_IN_BLOCKED', 'ACCOUNT:DEVICE_COPIED', 'USER_CREDENTIAL:PASSWORD_VIEW_REFUSED']);
 
 export type SecurityLogEntry = {
   id: string;

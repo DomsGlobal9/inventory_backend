@@ -73,6 +73,7 @@ import counterReturnRoutes from './counter-return.routes';
 import clientErrorRoutes from './client-error.routes';
 import supportTicketRoutes from './support-ticket.routes';
 import teamRoutes from './team.routes';
+import { onceOnly } from '../services/once-only';
 
 const router = Router();
 
@@ -144,6 +145,8 @@ router.use('/links-api', linksApiRoutes);
 
 // Global Authentication Enforcement for all business APIs
 router.use(authenticate);
+// A change sent twice with one Idempotency-Key is made once (the phone app). Before the activity log: a repeat is not activity.
+router.use(onceOnly);
 // Platform-wide "latest activity" signal for the Platform Console -- every authenticated
 // hit on any business route, not just logins, bumps User.lastActiveAt (throttled).
 router.use(trackActivity);

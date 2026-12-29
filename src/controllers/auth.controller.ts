@@ -11,6 +11,7 @@ import { respondWithError } from '../utils/respondWithError';
 import { forgetIdentity } from '../lib/identityCache';
 import { recordAccountEvent } from '../services/security-log';
 import { appsOf, endSignIn, isChallenge, isTicketApp, makeTicket, SAY as APP_SAY, takeTicket, TicketApp } from '../services/app-switch';
+import { carryOn, devicesOf, endByRenewal, endDeviceOf, readDevice, renew, SAY as DEVICE_SAY, signInDevice } from '../services/app-devices';
 
 /** What a refused sign-in says (one sentence for every reason: it must not tell a stranger which part was wrong). */
 const SIGN_IN_REFUSED = 'The email or password is not right, or this login is switched off. Check both, or ask your shop owner.';
@@ -62,6 +63,9 @@ export const login = async (req: Request, res: Response) => {
     if (!email || !password) {
       return res.status(400).json({ success: false, message: 'Missing credentials' });
     }
+    // The phone app says which device it is on and is answered with tokens, not a cookie (services/app-devices).
+    const device = req.body.device === undefined ? null : readDevice(req.body.device);
+    if (req.body.device !== undefined && !device) return res.status(400).json({ success: false, reason: 'bad_device', message: DEVICE_SAY.badDevice });
 
     // Guessing: see lib/loginThrottle. Checked before any password is compared.
     const throttleKey = loginKey('shop', email);
@@ -157,12 +161,6 @@ export const login = async (req: Request, res: Response) => {
       : granted;
     const permissions = Array.from(expandPermissions(effective));
 
-    const token = AuthService.generateToken({
-      userId: user.id,
-      clientId: user.clientId,
-      sessionVersion: user.sessionVersion
-    });
-
     const [, { modules, known }, shop] = await Promise.all([
       prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), lastActiveAt: new Date() } }),
       modulesOf(user.clientId),
@@ -173,11 +171,13 @@ export const login = async (req: Request, res: Response) => {
       req.cookies?.token && endSessionOf(req.cookies.token).catch(err => console.error('auth: could not end the earlier sign-in', err?.message))
     ]);
 
-    res.cookie('token', token, authCookieOptions);
+    const onDevice = device ? await signInDevice(user, device) : null;
+    if (!onDevice) res.cookie('token', AuthService.generateToken({ userId: user.id, clientId: user.clientId, sessionVersion: user.sessionVersion }), authCookieOptions);
 
     res.json({
       success: true,
       data: {
+        ...(onDevice ?? {}),
         user: {
           id: user.id,
           // The tenant the session belongs to. /auth/session already exposed this (as
@@ -205,6 +205,8 @@ export const logout = async (req: Request, res: Response) => {
   // This device's sign-in ends in every ScaleEzy app it opened (services/app-switch). Never a reason to fail a sign-out.
   const token = req.cookies?.token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '');
   if (token) await endSessionOf(token).catch(err => console.error('auth: could not end the sign-in everywhere', err?.message));
+  // The app's access token may have run out hours ago; its renewal token still says which device this is.
+  if (req.body?.renewalToken) await endByRenewal(req.body.renewalToken).catch(err => console.error('auth: could not end a device', err?.message));
   // Must match the attributes the cookie was set with, or the browser keeps it.
   //
   // Signing out does not end the account's other sign-ins: a shop that shares one login across tills
@@ -223,10 +225,42 @@ export const logoutOtherDevices = async (req: Request, res: Response) => {
     const updated = await prisma.user.update({ where: { id: authUser.id }, data: { sessionVersion: { increment: 1 } } });
     forgetIdentity(updated.id);
     recordAccountEvent({ clientId: updated.clientId, accountUserId: updated.id, actorUserId: updated.id, action: 'SIGNED_OUT_OTHER_DEVICES', ipAddress: req.ip });
-    res.cookie('token', AuthService.generateToken({ userId: updated.id, clientId: updated.clientId, sessionVersion: updated.sessionVersion }), authCookieOptions);
-    res.json({ success: true, message: 'Signed out of every other device.' });
+    const pass = await carryOn(authUser.signIn?.id, updated);
+    if (!pass) res.cookie('token', AuthService.generateToken({ userId: updated.id, clientId: updated.clientId, sessionVersion: updated.sessionVersion }), authCookieOptions);
+    res.json({ success: true, message: 'Signed out of every other device.', ...(pass ? { data: { pass } } : {}) });
   } catch (error: any) {
     return respondWithError(res, error, { status: 500, message: 'Could not sign out the other devices' });
+  }
+};
+
+/** The app's next pair of tokens. 401 only when the person must sign in again; anything else is worth another try. */
+export const renewDevice = async (req: Request, res: Response) => {
+  try {
+    const pass = await renew(req.body?.renewalToken, req.body?.appVersion, req.ip);
+    if (!pass) return res.status(401).json({ success: false, reason: 'sign_in_again', message: DEVICE_SAY.again });
+    res.json({ success: true, data: { pass } });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 503, message: 'We could not reach your account just now. Please try again.' });
+  }
+};
+
+export const myDevices = async (req: Request, res: Response) => {
+  try {
+    const me = (req as any).user;
+    res.json({ success: true, data: await devicesOf(me.clientId, me.id, me.signIn?.id) });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'Your devices could not be loaded. Please try again.' });
+  }
+};
+
+export const signOutMyDevice = async (req: Request, res: Response) => {
+  try {
+    const me = (req as any).user;
+    await endDeviceOf(me.clientId, me.id, req.params.id as string);
+    recordAccountEvent({ clientId: me.clientId, accountUserId: me.id, actorUserId: me.id, action: 'DEVICE_SIGNED_OUT', ipAddress: req.ip });
+    res.json({ success: true, message: 'That device is signed out.' });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'The device could not be signed out. Please try again.' });
   }
 };
 
@@ -483,11 +517,12 @@ export const changeMyPassword = async (req: Request, res: Response) => {
     forgetIdentity(user.id);
     recordAccountEvent({ clientId: changed.clientId, accountUserId: changed.id, actorUserId: changed.id, action: 'PASSWORD_CHANGED', ipAddress: req.ip });
     // This device stays signed in, on a token carrying the new number.
-    res.cookie('token', AuthService.generateToken({ userId: changed.id, clientId: changed.clientId, sessionVersion: changed.sessionVersion }), authCookieOptions);
+    const pass = await carryOn(authUser.signIn?.id, changed);
+    if (!pass) res.cookie('token', AuthService.generateToken({ userId: changed.id, clientId: changed.clientId, sessionVersion: changed.sessionVersion }), authCookieOptions);
 
     // Not emailed. The person who changed it is the person holding it, and mailing a password
     // to someone who just typed it adds a copy in an inbox for no benefit.
-    res.json({ success: true, data: { changed: true } });
+    res.json({ success: true, data: { changed: true, ...(pass ? { pass } : {}) } });
   } catch (error: any) {
     return respondWithError(res, error, { status: 500, message: 'Failed to change the password' });
   }

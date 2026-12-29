@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { AuthService } from './auth.service';
 import { forgetIdentity } from '../lib/identityCache';
+import { devicesOf, endDeviceOf } from './app-devices';
 import { encryptCredential, decryptCredential } from '../lib/credentialEncryption';
 import { buildUnifiedAuditFeed } from './audit-feed.service';
 import { mailService } from './mail.service';
@@ -233,6 +234,17 @@ export class TeamService {
     }
     await prisma.user.update({ where: { id: target.id }, data: { locationIds: wanted } });
     return { id: target.id, locationIds: wanted };
+  }
+
+  /** The phones and tablets a person is signed in on with the app. */
+  async listDevices(params: { clientId: string; userId: string; requesterIsSuperAdmin: boolean; requesterPermissions?: string[]; thisDevice?: string }) {
+    await this.assertCanManageTarget(params.clientId, params.userId, params.requesterIsSuperAdmin, params.requesterPermissions);
+    return devicesOf(params.clientId, params.userId, params.thisDevice);
+  }
+
+  async signOutDevice(params: { clientId: string; userId: string; deviceId: string; requesterIsSuperAdmin: boolean; requesterPermissions?: string[] }) {
+    await this.assertCanManageTarget(params.clientId, params.userId, params.requesterIsSuperAdmin, params.requesterPermissions);
+    await endDeviceOf(params.clientId, params.userId, params.deviceId);
   }
 
   async setMemberStatus(params: { clientId: string; userId: string; status: 'ACTIVE' | 'INACTIVE'; requesterUserId: string; requesterIsSuperAdmin: boolean; requesterPermissions?: string[] }) {

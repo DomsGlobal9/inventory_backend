@@ -4,7 +4,7 @@ import {
   listMembers, listRoles, listActivity, listSecurityEvents, inviteMember, updateMemberRole, setMemberStatus, setMemberStores,
   viewMemberPassword,
   resendMemberCredentials,
-  sendMemberCredentialsWhatsApp, setMemberPassword
+  sendMemberCredentialsWhatsApp, setMemberPassword, listMemberDevices, signOutMemberDevice
 } from '../controllers/team.controller';
 
 const router = Router();
@@ -33,5 +33,8 @@ router.post('/members/:id/password/view', requirePermission('team:view_password'
 router.post('/members/:id/credentials/resend', resendMemberCredentials);
 router.post('/members/:id/credentials/whatsapp', sendMemberCredentialsWhatsApp);
 router.post('/members/:id/password', setMemberPassword);
+// Phones and tablets this person is signed in on with the app; one can be signed out alone (a lost phone).
+router.get('/members/:id/devices', listMemberDevices);
+router.delete('/members/:id/devices/:deviceId', signOutMemberDevice);
 
 export default router;
