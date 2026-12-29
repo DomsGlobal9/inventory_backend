@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { prisma } from '../../lib/prisma';
-import { supabase } from '../../lib/supabase';
+import { mediaStorage } from '../../lib/mediaStorage';
 import { badRequest, notFound } from '../../utils/httpError';
 import { imageService } from '../image.service';
 
@@ -455,12 +455,12 @@ export async function fromLink(clientId: string, input: { productId?: unknown; c
   const { bytes, type } = await download(url);
   const ext = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg';
   const storagePath = `${clientId}/${productId}/${Date.now()}_${mark}.${ext}`;
-  const { error } = await supabase.storage.from('inventory-images').upload(storagePath, bytes, { contentType: type, upsert: false });
+  const { error } = await mediaStorage.from('inventory-images').upload(storagePath, bytes, { contentType: type, upsert: false });
   if (error) {
     console.error('[product-photos] storage refused a photo:', error.message);
     throw { statusCode: 502, message: 'The photo could not be saved just now. Try again in a minute.' };
   }
-  const publicUrl = supabase.storage.from('inventory-images').getPublicUrl(storagePath).data.publicUrl;
+  const publicUrl = mediaStorage.from('inventory-images').getPublicUrl(storagePath).data.publicUrl;
   // A primary is per set (the piece, or one size of a colour), as addImage keeps it: the first photo
   // of a set that has none becomes its main one, and a set that already has one keeps it.
   const hasPrimary = new Set(product.images.map(i => i.variantId ?? ''));

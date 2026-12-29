@@ -159,7 +159,7 @@ const SITE = 'http://127.0.0.1:18201';
     const prep = await owner('POST', `/products/${A.id}/images/upload-url`, { fileName: name0 });
     const { storagePath, signedUrl, publicUrl } = prep.body?.data ?? {};
     if (LIVE) check('storage hands out an upload address on the real bucket', /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/upload\/sign\/inventory-images\//.test(String(signedUrl)), String(signedUrl).slice(0, 60));
-    else check('storage hands out an upload address (the stand-in, never the real bucket)', /^http:\/\/(127\.0\.0\.1|localhost):18200\//.test(String(signedUrl)), signedUrl);
+    else check('storage hands out an upload address (the stand-in, never the real bucket)', /^http:\/\/(127\.0\.0\.1|localhost):(18200\/|\d+\/api\/v1\/media\/upload)/.test(String(signedUrl)), signedUrl);
     stored.add(storagePath);
     const jpeg = await fetch(`${SITE}/red.jpg`).then(r => r.arrayBuffer());
     const put = await fetch(signedUrl, { method: 'PUT', body: Buffer.from(jpeg), headers: { 'content-type': 'image/jpeg' } });
@@ -186,7 +186,7 @@ const SITE = 'http://127.0.0.1:18201';
       const got = await fetch(r.body?.data?.publicUrl).then(async x => ({ status: x.status, jpeg: Buffer.from(await x.arrayBuffer()).subarray(0, 3).toString('hex') })).catch(() => null);
       eq('it is in the real bucket, and is the picture', got, { status: 200, jpeg: 'ffd8ff' });
     } else {
-      check('it went to the storage stand-in', (await fetch(`http://127.0.0.1:18200/storage/v1/object/public/inventory-images/${r.body?.data?.storagePath}`)).status === 200, r.body?.data?.storagePath);
+      check('it went to the storage stand-in', /127\.0\.0\.1:(18200|18251)/.test(r.body?.data?.publicUrl) && (await fetch(r.body?.data?.publicUrl)).status === 200, r.body?.data?.storagePath);
     }
     eq('it names the product and that it is a draft, for the publish step', [r.body?.data?.productTitle, r.body?.data?.productStatus], [B.title, 'DRAFT']);
     r = await link(`${SITE}/red.jpg`);

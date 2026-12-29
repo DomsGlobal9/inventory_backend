@@ -67,7 +67,7 @@ async function main() {
     const upload = async (name: string, bytes: Buffer, type: string, variantIds: (string | null)[], extra: any = {}) => {
       const prep = await own.post(`/products/${P}/images/upload-url`, { fileName: name });
       const { storagePath, signedUrl, publicUrl } = prep.data?.data ?? {};
-      if (!String(signedUrl).startsWith('http://127.0.0.1:18200/')) throw new Error(`Not the stand-in: ${String(signedUrl).slice(0, 40)}`);
+      if (!/^http:\/\/127\.0\.0\.1:(18200\/|\d+\/api\/v1\/media\/upload)/.test(String(signedUrl))) throw new Error(`Not the stand-in: ${String(signedUrl).slice(0, 40)}`);
       await fetch(signedUrl, { method: 'PUT', body: bytes, headers: { 'content-type': type } });
       const rows = [];
       for (const variantId of variantIds) {
@@ -125,7 +125,7 @@ async function main() {
     let shopUrls: string[] = [];
     try {
       const pp: any = await publicProduct({ clientId: C, locationIds: [shop.locationId], allPhotos: true }, made.data?.data?.productCode);
-      shopUrls = JSON.stringify(pp).match(/http:\/\/127\.0\.0\.1:18200[^"]+/g) ?? [];
+      shopUrls = JSON.stringify(pp).match(/http:\/\/127\.0\.0\.1:(?:18200|18251)[^"]+/g) ?? [];
     } catch (e: any) { shopUrls = [`error: ${e?.message}`]; }
     check('the online shop\'s product page shows the turned photo (its new address), not the old one', shopUrls.includes(url4) && !shopUrls.includes(a1.url), shopUrls);
 

@@ -133,6 +133,18 @@ const envSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: optionalStr(z.string().min(1)),
   SUPABASE_ANON_KEY: optionalStr(z.string().min(1)),
 
+  // Our own photo storage, Garage on the Dell server (lib/mediaStorage.ts). The S3_ names are the ones its own login
+  // file uses. They may be set while new photos still go to Supabase: tools/moveMedia.ts copies the old ones first.
+  MEDIA_STORAGE_PROVIDER: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.enum(['supabase', 'garage']).default('supabase')),
+  MEDIA_PUBLIC_URL: optionalStr(z.string().url("MEDIA_PUBLIC_URL must be the address photos open at, e.g. https://images.domsglobal.co/inventory-images").transform(u => u.replace(/\/+$/, ''))),
+  // Where browsers send a photo: this backend's own address. PUBLIC_API_URL when not set.
+  MEDIA_UPLOAD_BASE_URL: optionalStr(z.string().url("MEDIA_UPLOAD_BASE_URL must be this backend's address, e.g. https://inventory-api.domsglobal.co")),
+  S3_ENDPOINT: optionalStr(z.string().url("S3_ENDPOINT must be the storage address, e.g. http://server-storage:3900")),
+  S3_REGION: optionalStr(z.string().min(1)),
+  S3_BUCKET: optionalStr(z.string().min(1)),
+  S3_ACCESS_KEY_ID: optionalStr(z.string().min(1)),
+  S3_SECRET_ACCESS_KEY: optionalStr(z.string().min(1)),
+
   // Optional by design -- both fail SAFE when unset (the service-key branch cannot match,
   // and the admin-secret endpoint refuses everything), so they are validated for shape
   // only rather than required.
@@ -324,6 +336,14 @@ const _env = envSchema.superRefine((val, ctx) => {
 
   if (val.AUTH_MODE === 'gateway' && !val.GATEWAY_PUBLIC_KEY_PATH) {
     require('GATEWAY_PUBLIC_KEY_PATH', "required when AUTH_MODE is gateway");
+  }
+
+  // Half set, every upload would fail in front of a shop: better not to start.
+  if (val.MEDIA_STORAGE_PROVIDER === 'garage') {
+    for (const name of ['MEDIA_PUBLIC_URL', 'S3_ENDPOINT', 'S3_REGION', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
+      if (!val[name]) require(name, 'required when MEDIA_STORAGE_PROVIDER is garage');
+    }
+    if (!val.MEDIA_UPLOAD_BASE_URL && !val.PUBLIC_API_URL) require('MEDIA_UPLOAD_BASE_URL', 'required when MEDIA_STORAGE_PROVIDER is garage and PUBLIC_API_URL is not set');
   }
 
   // Production-only requirements. Everything below boots fine without these in dev; in

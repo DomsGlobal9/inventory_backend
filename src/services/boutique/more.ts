@@ -14,7 +14,7 @@
 import { randomBytes } from 'node:crypto';
 import { Prisma, InventoryReason } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
-import { supabase } from '../../lib/supabase';
+import { mediaStorage, pathOfUrl, sizeOfPhoto } from '../../lib/mediaStorage';
 import { factorOf, formatQty, type SoldBy } from '../../lib/units';
 import {
   type Actor, type Db, problem, itemView, itemWhere, listItems, baseQty, variantOf, storeOf, reserve, release, movementView
@@ -377,12 +377,12 @@ export async function photoUploads(actor: Actor, input: { files?: unknown }) {
     if (size > MAX_PHOTO_BYTES) throw problem(`Photo ${i + 1} is over 10 MB. Make it smaller and try again.`);
     const safe = String(f?.name ?? 'photo').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 40) || 'photo';
     const path = `${actor.clientId}/boutique/${month}/${Date.now()}-${randomBytes(4).toString('hex')}-${safe}.${PHOTO_TYPES[type]}`;
-    const { data, error } = await supabase.storage.from('inventory-images').createSignedUploadUrl(path);
+    const { data, error } = await mediaStorage.from('inventory-images').createSignedUploadUrl(path);
     if (error || !data) {
       console.error('[boutique photos] could not prepare upload:', error?.message || 'no answer from storage');
       throw problem('The photos cannot be uploaded just now. Please try again in a minute.', 502);
     }
-    const { data: pub } = supabase.storage.from('inventory-images').getPublicUrl(path);
+    const { data: pub } = mediaStorage.from('inventory-images').getPublicUrl(path);
     out.push({ name: f?.name ?? null, uploadUrl: data.signedUrl, token: data.token, contentType: type, publicUrl: pub.publicUrl });
   }
   return { files: out, maxBytes: MAX_PHOTO_BYTES };
@@ -397,20 +397,19 @@ export { itemView };
  */
 export async function checkOwnPhotos(clientId: string, urls: unknown) {
   if (!Array.isArray(urls)) return;
-  const base = supabase.storage.from('inventory-images').getPublicUrl('').data.publicUrl.replace(/\/$/, '');
   for (const [i, raw] of urls.entries()) {
     const url = String(raw ?? '');
-    if (!url.startsWith(`${base}/`)) continue;
+    const named = pathOfUrl(url);
+    if (named === null) continue;
     let path = '';
-    try { path = decodeURIComponent(url.slice(base.length + 1).split(/[?#]/)[0]); } catch { /* a broken %-sequence: refused below */ }
+    try { path = decodeURIComponent(named.split(/[?#]/)[0]); } catch { /* a broken %-sequence: refused below */ }
     // "<shop>/../<other shop>/x.jpg" would pass a plain prefix check: only plain names inside this shop's folder.
     if (!path || path.split('/').some(seg => seg === '..' || seg === '.' || seg === '') || path.includes('\\') || !/^[A-Za-z0-9._\-/]+$/.test(path)
       || !path.startsWith(`${clientId}/`)) throw problem(`Photo ${i + 1} belongs to another shop. Upload it again for this one.`, 403);
-    const head = await fetch(url, { method: 'HEAD' }).catch(() => null);
-    if (!head || head.status === 404 || head.status === 400) throw problem(`Photo ${i + 1} was not uploaded. Upload it again, then save the item.`);
-    const size = Number(head.headers.get('content-length') ?? 0);
+    const size = await sizeOfPhoto(url, path).catch(() => null);
+    if (size === null) throw problem(`Photo ${i + 1} was not uploaded. Upload it again, then save the item.`);
     if (size > MAX_PHOTO_BYTES) {
-      await supabase.storage.from('inventory-images').remove([path]).catch(() => undefined);
+      await mediaStorage.from('inventory-images').remove([path]).catch(() => undefined);
       throw problem(`Photo ${i + 1} is over 10 MB, so it was removed. Make it smaller and upload it again.`);
     }
   }

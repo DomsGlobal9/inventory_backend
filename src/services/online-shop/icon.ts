@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { prisma } from '../../lib/prisma';
-import { supabase } from '../../lib/supabase';
+import { mediaStorage } from '../../lib/mediaStorage';
 import { prepareIcon, ICON_SIDE } from '../../lib/imagePrep';
 import { OnlineShopRuleError } from './rules';
 
@@ -23,7 +23,7 @@ const FOLDER = 'shop-icons';
 /** Quietly; a picture nothing points at any more is not worth failing a request over. */
 async function forget(path: string | null | undefined) {
   if (!path) return;
-  await supabase.storage.from(BUCKET).remove([path]).catch(() => {});
+  await mediaStorage.from(BUCKET).remove([path]).catch(() => {});
 }
 
 export async function setIcon(clientId: string, input: { base64?: unknown }) {
@@ -47,14 +47,14 @@ export async function setIcon(clientId: string, input: { base64?: unknown }) {
   // A name nobody can guess, like the banners': the address of a shop's file should say nothing
   // about the shop.
   const iconPath = `${FOLDER}/${crypto.randomBytes(16).toString('hex')}.png`;
-  const { error } = await supabase.storage.from(BUCKET).upload(iconPath, png, {
+  const { error } = await mediaStorage.from(BUCKET).upload(iconPath, png, {
     contentType: 'image/png',
     cacheControl: '3600',
     upsert: false
   });
   if (error) throw new OnlineShopRuleError('The picture could not be saved just now. Please try again.');
 
-  const iconUrl = supabase.storage.from(BUCKET).getPublicUrl(iconPath).data.publicUrl;
+  const iconUrl = mediaStorage.from(BUCKET).getPublicUrl(iconPath).data.publicUrl;
 
   const previous = shop.iconPath;
   try {

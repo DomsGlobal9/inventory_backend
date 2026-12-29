@@ -3,7 +3,7 @@ import { imageRepository } from '../repositories/image.repository';
 import { productRepository } from '../repositories/product.repository';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { supabase } from '../lib/supabase';
+import { mediaStorage } from '../lib/mediaStorage';
 import { MAX_PIXELS } from '../lib/imagePrep';
 import { heavySlot } from '../lib/heavyWork';
 
@@ -52,7 +52,7 @@ export class ImageService {
 
     const storagePath = this.storagePathFor(clientId, productId, fileName);
 
-    const { error } = await supabase.storage
+    const { error } = await mediaStorage
       .from('inventory-images')
       .upload(storagePath, bytes, { contentType, upsert: false });
 
@@ -60,7 +60,7 @@ export class ImageService {
       throw { statusCode: 502, message: `Could not store the picture: ${error.message}` };
     }
 
-    const { data: publicUrlData } = supabase.storage.from('inventory-images').getPublicUrl(storagePath);
+    const { data: publicUrlData } = mediaStorage.from('inventory-images').getPublicUrl(storagePath);
     return { storagePath, publicUrl: publicUrlData.publicUrl, fileName, fileSize: bytes.length };
   }
 
@@ -84,7 +84,7 @@ export class ImageService {
 
     const storagePath = this.storagePathFor(clientId, productId, fileName);
 
-    const { data, error } = await supabase.storage
+    const { data, error } = await mediaStorage
       .from('inventory-images')
       .createSignedUploadUrl(storagePath);
 
@@ -94,7 +94,7 @@ export class ImageService {
       throw { statusCode: 502, message: 'The picture could not be uploaded just now. Please try again in a minute.' };
     }
 
-    const { data: publicUrlData } = supabase.storage.from('inventory-images').getPublicUrl(storagePath);
+    const { data: publicUrlData } = mediaStorage.from('inventory-images').getPublicUrl(storagePath);
 
     return {
       storagePath,
@@ -211,7 +211,7 @@ export class ImageService {
       if (data.storagePath && data.storagePath !== outcome.row.storagePath) {
         const used = await prisma.productImage.count({ where: { storagePath: data.storagePath } });
         if (used === 0) {
-          const { error } = await supabase.storage.from('inventory-images').remove([data.storagePath]);
+          const { error } = await mediaStorage.from('inventory-images').remove([data.storagePath]);
           if (error) console.warn('[images] could not remove a repeated upload; it stays as an unused file:', error.message);
         }
       }
@@ -248,7 +248,7 @@ export class ImageService {
       throw { statusCode: 400, message: 'This photo cannot be turned here. Delete it and upload it again the right way up.' };
     }
 
-    const { data: blob, error: readError } = await supabase.storage.from('inventory-images').download(image.storagePath);
+    const { data: blob, error: readError } = await mediaStorage.from('inventory-images').download(image.storagePath);
     if (readError || !blob) {
       console.error('[images] rotate: could not read the photo:', readError?.message || 'no data');
       throw { statusCode: 502, message: 'The photo could not be turned just now. Please try again in a minute.' };
@@ -284,12 +284,12 @@ export class ImageService {
 
     const base = String(image.fileName || 'photo').replace(/\.[a-z0-9]+$/i, '').slice(0, 80);
     const storagePath = this.storagePathFor(clientId, image.productId, `${base}-turned.${ext}`);
-    const { error: writeError } = await supabase.storage.from('inventory-images').upload(storagePath, output, { contentType, upsert: false });
+    const { error: writeError } = await mediaStorage.from('inventory-images').upload(storagePath, output, { contentType, upsert: false });
     if (writeError) {
       console.error('[images] rotate: could not store the turned photo:', writeError.message);
       throw { statusCode: 502, message: 'The photo could not be turned just now. Please try again in a minute.' };
     }
-    const url = supabase.storage.from('inventory-images').getPublicUrl(storagePath).data.publicUrl;
+    const url = mediaStorage.from('inventory-images').getPublicUrl(storagePath).data.publicUrl;
 
     // Only if the photo is still the one that was read: two turns pressed on two screens at once must not lose one.
     const moved = await prisma.productImage.updateMany({
@@ -297,7 +297,7 @@ export class ImageService {
       data: { url, storagePath }
     });
     if (moved.count === 0) {
-      await supabase.storage.from('inventory-images').remove([storagePath]).catch(() => undefined);
+      await mediaStorage.from('inventory-images').remove([storagePath]).catch(() => undefined);
       throw { statusCode: 409, message: 'This photo was just changed. Please look at it again and turn it if it still needs it.' };
     }
     await markProductForShopify(image.productId);
@@ -393,7 +393,7 @@ export class ImageService {
 
     if (image.storagePath && sharedWith === 0) {
       try {
-        const { error } = await supabase.storage.from('inventory-images').remove([image.storagePath]);
+        const { error } = await mediaStorage.from('inventory-images').remove([image.storagePath]);
         if (error) {
           console.error("Failed to delete from Supabase:", error);
         }

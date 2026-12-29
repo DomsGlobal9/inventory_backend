@@ -10,6 +10,7 @@
  */
 
 import crypto from 'crypto';
+import { sameWherever } from '../../lib/mediaStorage';
 import type { StorefrontProduct } from '../storefront-catalogue.service';
 import { inclusiveFromTaxable } from '../pricing/tax';
 
@@ -215,7 +216,8 @@ export function renderProduct(p: StorefrontProduct): Rendered {
     variants: rendered,
     images,
     hash: hashCanonical(canonical),
-    imagesHash: crypto.createHash('sha256').update(JSON.stringify(images.map(i => i.url))).digest('hex').slice(0, 32),
+    // A photo that only moved to our own storage is the same photo: Shopify is not sent all of them again.
+    imagesHash: crypto.createHash('sha256').update(JSON.stringify(images.map(i => sameWherever(i.url)))).digest('hex').slice(0, 32),
     refusal: null
   };
 }

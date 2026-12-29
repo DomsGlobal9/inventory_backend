@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import sharp, { type Metadata } from 'sharp';
 import type { OnlineShopBannerLink } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
-import { supabase } from '../../lib/supabase';
+import { mediaStorage } from '../../lib/mediaStorage';
 import { prepareImage, MAX_PIXELS } from '../../lib/imagePrep';
 import { storefrontCatalogueService } from '../storefront-catalogue.service';
 import { OnlineShopRuleError } from './rules';
@@ -219,14 +219,14 @@ export async function add(clientId: string, userId: string | null, input: {
 
   // A name nobody can guess, so the address of a shop's banner says nothing about the shop.
   const imagePath = `${FOLDER}/${crypto.randomBytes(16).toString('hex')}.jpg`;
-  const { error } = await supabase.storage.from(BUCKET).upload(imagePath, prepared.jpeg, {
+  const { error } = await mediaStorage.from(BUCKET).upload(imagePath, prepared.jpeg, {
     contentType: 'image/jpeg',
     cacheControl: '3600',
     upsert: false
   });
   if (error) throw new OnlineShopRuleError('The picture could not be saved just now. Please try again.');
 
-  const imageUrl = supabase.storage.from(BUCKET).getPublicUrl(imagePath).data.publicUrl;
+  const imageUrl = mediaStorage.from(BUCKET).getPublicUrl(imagePath).data.publicUrl;
 
   try {
     await prisma.onlineShopBanner.create({
@@ -246,7 +246,7 @@ export async function add(clientId: string, userId: string | null, input: {
     return listFor(clientId);
   } catch (e) {
     // Nothing points at the file: take it away rather than leave it in the bucket for ever.
-    await supabase.storage.from(BUCKET).remove([imagePath]).catch(() => undefined);
+    await mediaStorage.from(BUCKET).remove([imagePath]).catch(() => undefined);
     throw e;
   }
 }
@@ -304,6 +304,6 @@ export async function remove(clientId: string, id: string) {
   // The row first: a banner still on the page whose picture has gone is worse than a file left
   // behind, and the file is cleaned up either way.
   await prisma.onlineShopBanner.delete({ where: { id } });
-  if (row.imagePath) await supabase.storage.from(BUCKET).remove([row.imagePath]).catch(() => undefined);
+  if (row.imagePath) await mediaStorage.from(BUCKET).remove([row.imagePath]).catch(() => undefined);
   return listFor(clientId);
 }

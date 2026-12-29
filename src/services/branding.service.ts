@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { supabase } from '../lib/supabase';
+import { mediaStorage } from '../lib/mediaStorage';
 import { forgetShopSettings } from '../lib/clientSettings';
 
 const BUCKET = 'inventory-images';
@@ -154,14 +154,14 @@ export class BrandingService {
 
     const storagePath = `${clientId}/branding/${Date.now()}_${safeName}`;
 
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUploadUrl(storagePath);
+    const { data, error } = await mediaStorage.from(BUCKET).createSignedUploadUrl(storagePath);
     if (error || !data) {
       // The storage's own words ("fetch failed", bucket names) mean nothing to a shop; keep them in the log.
       console.error('[upload] could not prepare upload:', error?.message || 'no answer from storage');
       throw { statusCode: 502, message: 'The logo could not be uploaded just now. Please try again in a minute.' };
     }
 
-    const { data: publicUrlData } = supabase.storage.from(BUCKET).getPublicUrl(storagePath);
+    const { data: publicUrlData } = mediaStorage.from(BUCKET).getPublicUrl(storagePath);
 
     return { storagePath, token: data.token, signedUrl: data.signedUrl, publicUrl: publicUrlData.publicUrl };
   }
@@ -183,7 +183,7 @@ export class BrandingService {
       select: { logoPath: true }
     });
 
-    const { data: publicUrlData } = supabase.storage.from(BUCKET).getPublicUrl(storagePath);
+    const { data: publicUrlData } = mediaStorage.from(BUCKET).getPublicUrl(storagePath);
     const saved = await this.upsert(clientId, {
       logoUrl: publicUrlData.publicUrl,
       logoPath: storagePath
@@ -220,7 +220,7 @@ export class BrandingService {
    */
   private async removeObject(path: string) {
     try {
-      const { error } = await supabase.storage.from(BUCKET).remove([path]);
+      const { error } = await mediaStorage.from(BUCKET).remove([path]);
       if (error) console.error(`[branding] could not remove old logo ${path}:`, error.message);
     } catch (err) {
       console.error(`[branding] could not remove old logo ${path}:`, err);

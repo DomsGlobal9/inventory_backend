@@ -3,6 +3,9 @@
  *
  *   storage stand-in    127.0.0.1:18200   Supabase storage API (upload / public read / download / list / remove /
  *                                         signed upload) into a temp folder -- no test picture reaches real storage
+ *   own storage         127.0.0.1:18250   Garage on the Dell (S3: save / read / look / delete, with its key) and, on
+ *                                         18251, its public read-only address. Used for new photos only when started
+ *                                         with MEDIA_STORAGE_PROVIDER=garage
  *   WhatsApp stand-in   127.0.0.1:18199   accepts every message, writes it to whatsapp.jsonl (OTP codes for robots)
  *   Razorpay stand-in   127.0.0.1:18300   orders, UPI QR codes (+ /bharatqr/pay/test to "pay" one), VPA checks
  *   the backend         PORT (4046)       the env it is started with, plus the overrides below
@@ -50,6 +53,10 @@ http.createServer(async (req, res) => {
     const p = decodeURIComponent(url.pathname);
     const raw = await body(req);
     let m;
+    if ((m = p.match(/^\/storage\/v1\/object\/public\/(.+)$/)) && req.method === 'HEAD') {
+      const file = safe(m[1]);
+      res.writeHead(fs.existsSync(file) ? 200 : 404, fs.existsSync(file) ? { 'content-length': fs.statSync(file).size } : {}); return res.end();
+    }
     if ((m = p.match(/^\/storage\/v1\/object\/(?:public|authenticated)\/(.+)$/)) && req.method === 'GET' || (m = p.match(/^\/storage\/v1\/object\/(?!list\/|sign\/|upload\/)(.+)$/)) && req.method === 'GET') {
       const file = safe(m[1]);
       if (!fs.existsSync(file)) return json(res, 404, { statusCode: '404', error: 'not_found', message: 'Object not found' });
@@ -92,6 +99,34 @@ http.createServer(async (req, res) => {
     json(res, 404, { message: `not in the storage stand-in: ${req.method} ${p}` });
   } catch (e) { json(res, 400, { message: String(e?.message || e) }); }
 }).listen(18200, '127.0.0.1', () => console.log('storage stand-in on 18200 ->', FILES));
+
+// ── our own storage ─────────────────────────────────────────────────────────────────────────────
+const OWN = path.join(STANDINS, 'own-storage');
+fs.mkdirSync(OWN, { recursive: true });
+const own = (urlPath) => { const full = path.join(OWN, decodeURIComponent(urlPath)); if (!full.startsWith(OWN + path.sep)) throw new Error('outside'); return full; };
+const show = (req, res, file) => {
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end(req.method === 'HEAD' ? undefined : 'no such key'); }
+  const about = JSON.parse(fs.readFileSync(`${file}~about`, 'utf8'));
+  res.writeHead(200, { ...about, 'content-length': fs.statSync(file).size, 'access-control-allow-origin': '*' });
+  return res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(file));
+};
+http.createServer(async (req, res) => {
+  try {
+    const raw = await body(req), file = own(new URL(req.url, 'http://x').pathname);
+    const signed = new RegExp('^AWS4-HMAC-SHA256 Credential=standin-key/\\d{8}/garage/s3/aws4_request,SignedHeaders=[a-z0-9;-]+,Signature=[0-9a-f]{64}$');
+    if (!signed.test(req.headers.authorization || '') || req.headers['x-amz-content-sha256'] !== crypto.createHash('sha256').update(raw).digest('hex')) { res.writeHead(403); return res.end('AccessDenied'); }
+    if (req.method === 'PUT') {
+      fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, raw);
+      fs.writeFileSync(`${file}~about`, JSON.stringify({ 'content-type': req.headers['content-type'], 'cache-control': req.headers['cache-control'] }));
+      res.writeHead(200); return res.end();
+    }
+    if (req.method === 'DELETE') { fs.rmSync(file, { force: true }); fs.rmSync(`${file}~about`, { force: true }); res.writeHead(204); return res.end(); }
+    return show(req, res, file);
+  } catch (e) { res.writeHead(400); res.end(String(e?.message || e)); }
+}).listen(18250, '127.0.0.1', () => console.log('own storage stand-in on 18250, read only on 18251 ->', OWN));
+http.createServer((req, res) => {
+  try { if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(403); return res.end(); } show(req, res, own(new URL(req.url, 'http://x').pathname)); } catch { res.writeHead(400); res.end(); }
+}).listen(18251, '127.0.0.1');
 
 // ── WhatsApp ────────────────────────────────────────────────────────────────────────────────────
 const WA_LOG = path.join(STANDINS, 'whatsapp.jsonl');
@@ -152,6 +187,9 @@ const env = {
   ...process.env,
   PORT: process.env.PORT || '4046',
   SUPABASE_URL: 'http://127.0.0.1:18200', TARGET_SUPABASE_URL: 'http://127.0.0.1:18200', SUPABASE_SERVICE_ROLE_KEY: 'standin-key-local-only-0001',
+  S3_ENDPOINT: 'http://127.0.0.1:18250', S3_REGION: 'garage', S3_BUCKET: 'inventory-images', S3_ACCESS_KEY_ID: 'standin-key', S3_SECRET_ACCESS_KEY: 'standin-secret',
+  MEDIA_PUBLIC_URL: 'http://127.0.0.1:18251/inventory-images', MEDIA_UPLOAD_BASE_URL: `http://127.0.0.1:${process.env.PORT || '4046'}`,
+  MEDIA_STORAGE_PROVIDER: process.env.MEDIA_STORAGE_PROVIDER || 'supabase',
   WHATSAPP_SERVICE_URL: 'http://127.0.0.1:18199', WHATSAPP_SERVICE_KEY: 'standin-key-local-only-0001',
   RAZORPAY_API_URL: 'http://127.0.0.1:18300/v1',
   POS_EVENTS_URL: 'http://localhost:4187/api/v1/inventory/events', POS_API_URL: 'http://127.0.0.1:4197/api/v1',

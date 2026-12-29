@@ -22,6 +22,7 @@ import { linkHostGate, linkPathRouter } from './routes/link-open.routes';
 import { shopV1Gate } from './routes/shop-v1.gate';
 import shopPublicRoutes from './routes/shop-public.routes';
 import { shopHostGate } from './routes/shop-page.routes';
+import mediaUploadRoutes from './routes/media-upload.routes';
 import { errorHandler } from './middleware/error.middleware';
 
 import { prisma } from './lib/prisma';
@@ -84,6 +85,8 @@ app.use(shopHostGate);
 // app), behind a partner app key that reaches only its own boutique's shops. Ahead of /shop so /shop/v1 is never a shop.
 app.use('/shop/v1', cors({ origin: '*', credentials: false, methods: ['GET', 'POST'] }), shopV1Gate, shopPublicRoutes);
 app.use('/shop', cors({ origin: '*', credentials: false, methods: ['GET', 'POST'] }), shopPublicRoutes);
+// A photo on its way to our own storage. The signed link is the permission, so like the shop it carries no cookies.
+app.use('/api/v1/media', mediaUploadRoutes);
 // The app's own origin, and only it, may send cookies.
 const appCors = cors({
   origin: (origin, callback) => {

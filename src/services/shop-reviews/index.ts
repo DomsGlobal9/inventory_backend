@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import { MAX_PIXELS } from '../../lib/imagePrep';
 import { withHeavySlot, BUSY_MESSAGE } from '../../lib/heavyWork';
 import { prisma } from '../../lib/prisma';
-import { supabase } from '../../lib/supabase';
+import { mediaStorage, pathOfUrl, sizeOfPhoto } from '../../lib/mediaStorage';
 import { summary as orderSummary } from '../online-shop/checkout';
 import { whoIs } from '../online-shop/otp';
 import { OnlineShopRuleError } from '../online-shop/rules';
@@ -169,9 +169,9 @@ export async function save(clientId: string, token: unknown, codeRaw: unknown, i
     const known = photosOf(existing?.photos).find(p => p.url === url);
     if (known) { photos.push(known); continue; }
     const mine = photoFolder(clientId, phone);
-    const base = supabase.storage.from(BUCKET).getPublicUrl(mine).data.publicUrl;
-    const name = url.startsWith(base) ? url.slice(base.length) : '';
-    if (!/^[\w-]+\.jpg$/.test(name) || !(await stored(url))) throw rule('One of those photos could not be used. Add it again.');
+    const at = pathOfUrl(url);
+    const name = at?.startsWith(mine) ? at.slice(mine.length) : '';
+    if (!/^[\w-]+\.jpg$/.test(name) || !(await stored(url, mine + name))) throw rule('One of those photos could not be used. Add it again.');
     photos.push({ url, path: mine + name });
   }
 
@@ -237,30 +237,24 @@ export async function addPhoto(clientId: string, token: unknown, codeRaw: unknow
     throw rule('That file could not be read as a photo. Choose a JPG or PNG.');
   }
   const path = `${photoFolder(clientId, phone)}${randomUUID()}.jpg`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, jpeg, { contentType: 'image/jpeg', upsert: false });
+  const { error } = await mediaStorage.from(BUCKET).upload(path, jpeg, { contentType: 'image/jpeg', upsert: false });
   if (error) {
     console.error('[shop-reviews] a photo could not be stored:', error.message);
     throw rule('That photo could not be saved. Please try again.');
   }
-  return { url: supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl };
+  return { url: mediaStorage.from(BUCKET).getPublicUrl(path).data.publicUrl };
 }
 
 /** Where this number's photographs go: the address itself says whose it is, so nobody can claim another's. */
 const photoFolder = (clientId: string, phone: string) => `reviews/${clientId}/${createHash('sha256').update(`${clientId}:${phone}`).digest('hex').slice(0, 16)}-`;
 
 /** The picture really is in storage: a made-up address would show a broken image on the shop for good. */
-async function stored(url: string) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    await res.body?.cancel();
-    return res.ok;
-  } catch { return false; }
-}
+const stored = (url: string, path: string) => sizeOfPhoto(url, path).then(size => size !== null, () => false);
 
 async function removePhotos(photos: Photo[]) {
   const paths = photos.map(p => p.path).filter(Boolean);
   if (!paths.length) return;
-  const { error } = await supabase.storage.from(BUCKET).remove(paths);
+  const { error } = await mediaStorage.from(BUCKET).remove(paths);
   if (error) console.error('[shop-reviews] photos left in storage:', error.message);
 }
 

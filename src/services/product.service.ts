@@ -7,7 +7,7 @@ import { generateSequentialCode } from '../utils/codeGenerator';
 import { prisma } from '../lib/prisma';
 import { ensureLists, listsFor } from './fabric-details';
 import { mergeDetails, kindTypeOf, DetailError } from '../lib/fabric-details';
-import { supabase } from '../lib/supabase';
+import { mediaStorage } from '../lib/mediaStorage';
 import { storefrontEventService } from './storefront-event.service';
 import { shopperTryOnProductService, type ScanUrlOptions } from './shopper-tryon';
 import { StorefrontEventType } from '@prisma/client';
@@ -500,7 +500,7 @@ export class ProductService {
 
     const paths = images.map(i => i.storagePath).filter((p): p is string => !!p);
     if (paths.length > 0) {
-      const { error } = await supabase.storage.from('inventory-images').remove(paths);
+      const { error } = await mediaStorage.from('inventory-images').remove(paths);
       if (error) {
         console.error(`Failed to clean up ${paths.length} storage file(s) for deleted product ${id}:`, error);
       }
@@ -582,7 +582,7 @@ export class ProductService {
       for (const i of images) if (i.storagePath) paths.push(i.storagePath);
     }
     for (let i = 0; i < paths.length; i += 100) {
-      const { error } = await supabase.storage.from('inventory-images').remove(paths.slice(i, i + 100));
+      const { error } = await mediaStorage.from('inventory-images').remove(paths.slice(i, i + 100));
       if (error) console.error(`[products] ${paths.length} photo file(s) of deleted products not removed:`, error.message);
     }
     return { deleted, photos, kept };

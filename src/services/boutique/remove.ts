@@ -25,7 +25,7 @@
  * Each item is deleted inside its own savepoint, so in a bulk call one refusal undoes nothing else.
  */
 import { refuseIfOnCredit } from '../supplier-credit';
-import { supabase } from '../../lib/supabase';
+import { mediaStorage } from '../../lib/mediaStorage';
 import { afterCommit } from '../../lib/afterCommit';
 import { inventoryMutationService } from '../inventory-mutation.service';
 import { factorOf, formatQty, type SoldBy } from '../../lib/units';
@@ -238,7 +238,7 @@ function settle(clientId: string, done: Done) {
   tellShops(clientId, done.touched);
   if (done.photos.length) {
     afterCommit(() => {
-      void supabase.storage.from('inventory-images').remove(done.photos)
+      void mediaStorage.from('inventory-images').remove(done.photos)
         .then(({ error }) => { if (error) console.error(`[boutique] could not remove ${done.photos.length} photograph(s) of a deleted item:`, error.message); })
         .catch(err => console.error('[boutique] could not remove a deleted item\'s photographs', err));
     });

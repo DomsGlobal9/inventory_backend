@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { supabase } from '../../lib/supabase';
+import { mediaStorage } from '../../lib/mediaStorage';
 import { prepareImage } from '../../lib/imagePrep';
 import { tryOnUsageService } from '../tryon';
 import { garmentTryOns } from '../garment-tryons';
@@ -109,7 +109,7 @@ export async function wearIt(params: {
   }
 
   const path = `${FOLDER}/${crypto.randomBytes(24).toString('hex')}.jpg`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, prepared.jpeg, {
+  const { error } = await mediaStorage.from(BUCKET).upload(path, prepared.jpeg, {
     contentType: 'image/jpeg',
     // Nothing should cache a picture of somebody that is about to be deleted.
     cacheControl: 'no-store',
@@ -117,7 +117,7 @@ export async function wearIt(params: {
   });
   if (error) throw new TryOnWearError('That photograph could not be used just now. Please try again.', 503);
 
-  const humanImageUrl = supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  const humanImageUrl = mediaStorage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 
   try {
     const result = await shopperTryOnGatewayService.generate({
@@ -152,6 +152,6 @@ export async function wearIt(params: {
      * The photograph goes, always. Not awaited into the answer -- nobody should wait on our
      * tidying -- but it does happen, on every path out of here.
      */
-    void supabase.storage.from(BUCKET).remove([path]).catch(() => undefined);
+    void mediaStorage.from(BUCKET).remove([path]).catch(() => undefined);
   }
 }

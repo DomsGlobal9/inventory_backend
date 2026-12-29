@@ -144,7 +144,7 @@ async function main() {
     r = await call(`/products/${A.code}/reviews/photo`, { token: t1, photo });
     check('a photo uploads', r.status === 200 && !!r.body?.data?.url, r.body);
     const url1: string = r.body?.data?.url ?? '';
-    check('...to the storage stand-in, not real storage', url1.includes('127.0.0.1:18200'), url1);
+    check('...to the storage stand-in, not real storage', /127\.0\.0\.1:(18200|18251)/.test(url1), url1);
     uploaded.push(url1);
     const stored = Buffer.from(await (await fetch(url1)).arrayBuffer());
     check('...re-drawn: the hidden data in the file is gone', stored.length > 0 && !stored.includes('SECRET-EXIF-MARK') && png.includes('SECRET-EXIF-MARK'));
@@ -173,7 +173,11 @@ async function main() {
     check('second save: changes the same review, not a second one', r.status === 200 && r.body?.data?.summary?.count === 1 && r.body?.data?.summary?.average === 4, r.body);
     const row2 = await prisma.shopReview.findFirstOrThrow({ where: { productId: A.id } });
     check('...marked edited, and the same row', row2.id === row.id && !!row2.editedAt);
-    const gone = await fetch(url1);
+    // The app deletes it after answering, so it may take a moment.
+    const tookOff = Date.now();
+    let gone = await fetch(url1);
+    while (gone.status === 200 && Date.now() - tookOff < 5000) { await new Promise(r => setTimeout(r, 100)); gone = await fetch(url1); }
+    console.log(`       (gone after ${Date.now() - tookOff} ms)`);
     check('...the photo taken off is deleted from storage', gone.status === 404 || gone.status === 400, gone.status);
 
     const raced = await product('R'); const oR = await order(P1, raced); await deliver(oR);

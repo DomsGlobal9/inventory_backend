@@ -9,8 +9,7 @@
  */
 import { prepareImage as prep, type Prepared } from '../../lib/imagePrep';
 import { prisma } from '../../lib/prisma';
-import { supabase } from '../../lib/supabase';
-import { env } from '../../config/env';
+import { mediaStorage, pathOfUrl } from '../../lib/mediaStorage';
 import { badRequest, notFound } from '../../utils/httpError';
 import { literal } from '../../utils/likeText';
 
@@ -58,8 +57,7 @@ export async function productPhoto(clientId: string, productImageId: unknown) {
   const owner = img.product ?? img.variant?.product ?? null;
   const status = String(owner?.status ?? '');
   if (status === 'ARCHIVED' || status === 'TRASHED') throw badRequest('That product is archived or in the bin, so its photos are not used. Bring the product back, or upload the picture instead.');
-  const ours = env.SUPABASE_URL ? `${env.SUPABASE_URL.replace(/\/+$/, '')}/storage/v1/object/public/` : null;
-  if (!ours || !img.url.startsWith(ours)) throw badRequest('That product photo is not stored with ScaleEzy, so it cannot be used. Upload the picture instead.');
+  if (pathOfUrl(img.url) === null) throw badRequest('That product photo is not stored with ScaleEzy, so it cannot be used. Upload the picture instead.');
   return { id: img.id, url: img.url, productId: img.productId ?? img.variant?.productId ?? null, title: owner?.title ?? '' };
 }
 
@@ -132,7 +130,7 @@ export async function purgeUnused(now = new Date(), opts: { onlyClients?: string
     }
   }
   if (gone.length === 0) return 0;
-  const { error } = await supabase.storage.from(BUCKET).remove(gone);
+  const { error } = await mediaStorage.from(BUCKET).remove(gone);
   // A file left behind is only wasted space; the next run cannot find it again, so say so.
   if (error) console.error('[campaign media] rows removed but files left:', gone.join(', '), error.message);
   return gone.length;

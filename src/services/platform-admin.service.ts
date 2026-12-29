@@ -15,7 +15,7 @@ import { supportTicketService } from './support-ticket.service';
 import { buildUnifiedAuditFeed } from './audit-feed.service';
 import { encryptCredential, decryptCredential } from '../lib/credentialEncryption';
 import { mailService } from './mail.service';
-import { supabase } from '../lib/supabase';
+import { mediaStorage } from '../lib/mediaStorage';
 
 const generateTempPassword = () => readablePassword();   // same scheme as team.service.ts
 
@@ -884,7 +884,7 @@ export class PlatformAdminService {
     // and then fail the transaction, leaving records pointing at images that no longer exist.
     let imagesRemoved = 0;
     if (storagePaths.length > 0) {
-      const { error } = await supabase.storage.from('inventory-images').remove(storagePaths);
+      const { error } = await mediaStorage.from('inventory-images').remove(storagePaths);
       if (error) console.error(`[DeleteClient] ${storagePaths.length} images left in storage for ${clientId}:`, error);
       else imagesRemoved = storagePaths.length;
     }
