@@ -9,6 +9,7 @@
  * looks before saving again; a refusal (4xx) saved nothing, so its key is free again.
  */
 import crypto from 'crypto';
+import type { Prisma } from '@prisma/client';
 import { NextFunction, Request, Response } from 'express';
 import { decryptCredential, encryptCredential } from '../../lib/credentialEncryption';
 import { prisma } from '../../lib/prisma';
@@ -76,7 +77,8 @@ export async function onceOnly(req: Request, res: Response, next: NextFunction) 
       // Express turns an object into text and calls send again with it.
       if (body !== null && typeof body === 'object' && !Buffer.isBuffer(body)) return send(body);
       state = 'keeping';
-      const json = typeof body === 'string' && /json/.test(String(res.get('Content-Type') ?? ''));
+      // `onceNoAnswer`: a route whose answer must not be kept, such as the name of a customer just erased.
+      const json = !res.locals.onceNoAnswer && typeof body === 'string' && /json/.test(String(res.get('Content-Type') ?? ''));
       keep(res.statusCode, json ? body : null).catch(failed).finally(() => { state = 'sent'; send(body); });
       return res;
     }) as typeof res.send;
@@ -85,6 +87,13 @@ export async function onceOnly(req: Request, res: Response, next: NextFunction) 
     next();
   } catch (err) { next(err); }
 }
+
+/**
+ * A customer was erased, and a kept answer may name them. They are encrypted, so which ones cannot be searched: all of the
+ * shop's lose their content. That each change was made stays known, so a repeat still changes nothing.
+ */
+export const forgetAnswers = (tx: Prisma.TransactionClient, clientId: string) =>
+  tx.onceRequest.updateMany({ where: { clientId, answer: { not: null } }, data: { answer: null } });
 
 /** Housekeeping. */
 export const forgetOldRequests = async (now: Date) => (await prisma.onceRequest.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - KEPT_MS) } } })).count;

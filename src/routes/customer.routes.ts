@@ -131,6 +131,7 @@ router.get('/:id/delete-preview', ownerOnly, async (req, res) => {
 router.delete('/:id', ownerOnly, async (req, res) => {
   try {
     await refuseIfProfileMoved((req as any).clientId);
+    res.locals.onceNoAnswer = true;
     const result = await customerDelete.deleteCustomer((req as any).clientId, String(req.params.id), req.body?.confirm);
     res.locals.auditAction = result.mode === 'REMOVE' ? 'CUSTOMER_DELETED' : 'CUSTOMER_ERASED';
     res.locals.auditEntityId = String(req.params.id);

@@ -13,14 +13,19 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { queueErasures, POS_MODULE, ERASED_KIND } from '../pos-push';
+import { forgetAnswers } from '../once-only';
 
 export const KEEP_DAYS = 30;
 const PAGE = 200;
 
 type Tx = Prisma.TransactionClient;
 
-/** Note the numbers of people just erased, inside the caller's transaction. Empty or missing numbers are skipped. */
+/**
+ * Note the numbers of people just erased, inside the caller's transaction. Empty or missing numbers are skipped.
+ * Every erase comes through here, so the answers kept for the phone app (services/once-only) lose their content here too.
+ */
 export async function noteErasures(tx: Tx, clientId: string, phones: (string | null | undefined)[]) {
+  await forgetAnswers(tx, clientId);
   const clean = [...new Set(phones.map(p => String(p ?? '').trim()).filter(Boolean))];
   if (!clean.length) return 0;
   const r = await tx.customerErasure.createMany({ data: clean.map(phone => ({ clientId, phone })) });

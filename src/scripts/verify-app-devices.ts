@@ -181,6 +181,15 @@ async function main() {
     const o1 = await order(), o6 = await order();
     check('an order sent twice: one order, the same number', o1.status < 300 && o6.status === o1.status && o6.data.data?.id === o1.data.data?.id && (await prisma.salesOrder.count({ where: { clientId: C } })) === 1, [o1.status, o1.data]);
 
+    console.log('\n6b2. A customer is erased');
+    const kn = key(), who = { name: 'Lakshmi Test', phone: `98${String(Date.now()).slice(-8)}` }, make = () => call('post', '/customers', K(kn), who);
+    const made = await make(), madeId = made.data.data?.id, keptFor = (k: string) => prisma.onceRequest.findFirst({ where: { clientId: C, key: k } });
+    check('a customer made in the app: the answer is kept', made.status < 300 && !!(await keptFor(kn))?.answer, made.data);
+    const kd = key(), del = await call('delete', `/customers/${madeId}`, K(kd), { confirm: who.phone.slice(-4) });
+    check('erased: no kept answer holds anything, the delete\'s own included', del.status === 200 && (await prisma.onceRequest.count({ where: { clientId: C, answer: { not: null } } })) === 0 && (await keptFor(kd))?.status === 200, [del.status, del.data]);
+    const remake = await make();
+    check('...and the old save sent again does not bring them back', remake.data.repeated === true && !/Lakshmi/.test(JSON.stringify(remake.data)) && (await prisma.customer.count({ where: { clientId: C, name: 'Lakshmi Test', deletedAt: null } })) === 0, remake.data);
+
     console.log('\n6c. Answers of every kind (the same code, on a tiny server)');
     const app = express(); let ran = 0, holdOn = Promise.resolve();
     app.use(express.json(), (req: any, _res: any, next: any) => { req.user = { id: sales.id, clientId: C }; next(); }, onceOnly as any);
