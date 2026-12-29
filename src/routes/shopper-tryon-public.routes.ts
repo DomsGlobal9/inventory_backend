@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { shopperTryOnGatewayService, shopperTryOnProductService } from '../services/shopper-tryon';
 import { tryOnUsageService } from '../services/tryon';
 import { garmentTryOns } from '../services/garment-tryons';
@@ -235,7 +235,7 @@ const likeLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 60,
   // In a fitting room, per room: every customer on the shop's wifi shares one address.
-  keyGenerator: async (req) => { const room = await roomOf(req); return room ? `room:${room.code}` : req.ip ?? 'unknown'; },
+  keyGenerator: async (req) => { const room = await roomOf(req); return room ? `room:${room.code}` : ipKeyGenerator(req.ip ?? ''); },
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many taps just now. Wait a moment and try again.' }
