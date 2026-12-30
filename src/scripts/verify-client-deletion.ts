@@ -152,11 +152,13 @@ async function main() {
   check('the client reads as suspended', await platformAdminService.isClientSuspended(doomed));
 
   const afterSuspend = await footprint(doomed);
-  check('nothing was deleted by suspending',
-    JSON.stringify(afterSuspend) === JSON.stringify(doomedBefore));
+  const { client_pauses: remembered, ...untouched } = afterSuspend;
+  check('nothing was deleted by suspending', JSON.stringify(untouched) === JSON.stringify(doomedBefore));
+  check('  ...and what was on is written down, once, for switching back on', remembered === 1, `${remembered}`);
 
   await platformAdminService.setClientSuspended(doomed, false);
   check('and it can be reinstated', !(await platformAdminService.isClientSuspended(doomed)));
+  check('  ...and that note is gone again', !(await footprint(doomed)).client_pauses);
 
   // ─── THE CONFIRMATION ─────────────────────────────────────────────────────
   console.log('\nDELETION CANNOT HAPPEN BY ACCIDENT');
@@ -176,6 +178,8 @@ async function main() {
   check('every wrong confirmation is refused', true);
   check('and nothing was deleted while refusing',
     JSON.stringify(await footprint(doomed)) === JSON.stringify(doomedBefore));
+  // Most shops that are erased were suspended first, so the note about them must go too.
+  await platformAdminService.setClientSuspended(doomed, true);
 
   // ─── THE DELETE ───────────────────────────────────────────────────────────
   console.log('\nDELETING ERASES EVERYTHING, AND ONLY THIS TENANT');

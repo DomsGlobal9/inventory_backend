@@ -5,12 +5,15 @@
  *   3. every shop on one page: used, limit, left, product photos, failures, today's failures
  *   4. a new shop starts with the number set (50 until changed), an existing shop is never moved by it
  *   5. nonsense is refused; only ScaleEzy may look or change
+ *   6. making photos and the customers' Try-On, switched off and on: nothing is made while off, the limit comes back
  *   DATABASE_URL=<local> DIRECT_URL=<local> VERIFY_API_URL=http://localhost:4067/api/v1 npx tsx src/scripts/verify-photo-limits-page.ts
  */
 import { execSync } from 'node:child_process';
 import axios from 'axios';
 import { prisma } from '../lib/prisma';
 import { tryOnUsageService, NEW_SHOP_DEFAULT } from '../services/tryon/usage.service';
+import { photoJobQueue } from '../services/photo-jobs/queue';
+import { wearIt } from '../services/shopper-tryon/wear.service';
 import { makeThrowawayShop, type Throwaway } from './lib/throwaway-shop';
 
 const BASE = process.env.VERIFY_API_URL || 'http://localhost:4067/api/v1';
@@ -78,6 +81,33 @@ async function main() {
     console.log('5. WHO AND WHAT IS REFUSED');
     for (const bad of [-1, 2.5, 'ten', {}, undefined]) { const r = await call('PATCH', '/photo-limits/new-shops', { monthlyLimit: bad }); check(`"${JSON.stringify(bad)}" is refused in words`, r.status === 400 && !!r.message && !/prisma|NaN|undefined/i.test(r.message), r); }
     check('a shop owner cannot see or change it', (await call('GET', '/photo-limits', undefined, `token=${a.tokens.SUPER_ADMIN}`)).status === 401 && (await call('PATCH', '/photo-limits/new-shops', { monthlyLimit: 1 }, `token=${a.tokens.SUPER_ADMIN}`)).status === 401);
+
+    console.log('6. OFF AND ON');
+    const flip = (on: unknown, service?: string) => call('PUT', `/clients/${A}/tryon-switch`, { on, ...(service && { service }) });
+    const why = (s?: 'SHOPPER_TRYON') => tryOnUsageService.assertWithinLimit(A, s).then(() => null, (e) => e);
+    await call('PATCH', `/clients/${A}/tryon-limit`, { monthlyLimit: 100 });
+    const off = await flip(false);
+    check('photos off: refused in words that say so, and the limit is kept', off.status === 200 && off.data.switchedOff && off.data.overLimit && off.data.monthlyLimit === 100 && /switched off/.test((await why())?.message), off);
+    check('product photos alone are refused too', await tryOnUsageService.assertSwitchedOn(A).then(() => false, (e) => e.switchedOff === true));
+    const waits = await photoJobQueue.limitState(A);
+    check('the shop is told before the press, for both kinds', /switched off/.test(waits.views ?? '') && /switched off/.test(waits.shots ?? ''), waits);
+    check('another shop is not touched', !(await over(b.clientId)));
+    const row = async () => (await call('GET', '/photo-limits')).data.shops.find((x: any) => x.clientId === A);
+    let r = await row();
+    check('the page shows photos off, Try-On still on with its own count and limit', r.on === false && r.limit === 100 && r.tryOn.on === true && r.tryOn.used === 2 && r.tryOn.limit === 2, r);
+    await call('PATCH', `/clients/${A}/tryon-limit`, { monthlyLimit: 120 });
+    check('changing the limit while off does not switch it on', (await row()).on === false && await limitOf(A) === 120);
+    const back = await flip(true); r = await row();
+    check('photos on again: as before, with the limit', back.data.switchedOff === false && !(await over(A)) && r.on === true && r.limit === 120, back);
+    await call('PATCH', `/clients/${A}/tryon-limit`, { monthlyLimit: null, service: 'SHOPPER_TRYON' });
+    check('Try-On goes, then off, then on', !(await over(A, 'SHOPPER_TRYON')) && (await flip(false, 'SHOPPER_TRYON')).data.switchedOff && /Try-On is switched off/.test((await why('SHOPPER_TRYON'))?.message)
+      && !(await over(A)) && !(await flip(true, 'SHOPPER_TRYON')).data.switchedOff && !(await over(A, 'SHOPPER_TRYON')));
+    await flip(false, 'SHOPPER_TRYON');
+    const worn = await wearIt({ clientId: A, garment: { imageUrl: 'https://example.invalid/a.jpg', title: 'Saree' }, photoBase64: '', from: 'SHOP_PAGE' }).then(() => null, (e) => e);
+    check('a shopper reads a plain sentence, not that ScaleEzy switched it off', worn?.statusCode === 503 && worn.message === 'Try-on is not available just now.', worn?.message);
+    for (const [on, service] of [['no', undefined], [undefined, undefined], [true, 'PAYROLL']] as const) { const x = await flip(on, service); check(`"${on}" for "${service ?? 'photos'}" is refused in words`, x.status === 400 && !!x.message, x); }
+    check('a shop owner cannot switch it', (await call('PUT', `/clients/${A}/tryon-switch`, { on: true }, `token=${a.tokens.SUPER_ADMIN}`)).status === 401);
+    check('the audit log says who switched what', !!(await prisma.platformAdminAction.findFirst({ where: { action: 'SET_TRYON_SWITCH', targetLabel: { contains: 'Try-On off' }, targetId: A } })));
   } finally {
     for (const s of shops) await s.remove().catch(() => undefined);
     await prisma.clientServiceLimit.deleteMany({ where: { clientId: '*new-shops*' } });

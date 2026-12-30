@@ -63,7 +63,10 @@ export interface UsageSummary {
   remaining: number | null;
   /** True once usage is close enough that the merchant should be told before it bites. */
   approachingLimit: boolean;
+  /** Nothing more can be made: the allowance is used up, or ScaleEzy switched it off. */
   overLimit: boolean;
+  /** Switched off by ScaleEzy for this shop. The limit is kept. */
+  switchedOff: boolean;
 }
 
 /**
@@ -97,7 +100,15 @@ const NEW_SHOPS = '*new-shops*';
 /** Until ScaleEzy changes it (the owner, 10 Dec 2026). */
 export const NEW_SHOP_DEFAULT = 50;
 
-export class TryOnUsageService {
+export /** 429 like a used-up allowance, so everything that already waits or refuses then does the same now; `switchedOff` tells them apart. */
+const switchedOffError = (service: TryOnService) => Object.assign(
+  new Error(service === 'CATALOG_TRYON'
+    ? 'Making photos is switched off for this shop. Please contact ScaleEzy.'
+    : 'Try-On is switched off for this shop. Please contact ScaleEzy.'),
+  { statusCode: 429, switchedOff: true }
+);
+
+class TryOnUsageService {
   /** The shop's own day, so a day's usage matches the day the merchant experienced. */
   private async dayKeyFor(clientId: string): Promise<string> {
     const { timezone } = await getShopSettings(clientId);
@@ -190,7 +201,7 @@ export class TryOnUsageService {
       }),
       prisma.clientServiceLimit.findUnique({
         where: { uq_client_service_limit: { clientId, service } },
-        select: { monthlyLimit: true }
+        select: { monthlyLimit: true, switchedOff: true }
       })
     ]);
 
@@ -204,6 +215,7 @@ export class TryOnUsageService {
 
     const generations = countedOf(service, completed, failed);
     const monthlyLimit = limitRow?.monthlyLimit ?? null;
+    const switchedOff = limitRow?.switchedOff ?? false;
     const remaining = monthlyLimit === null ? null : Math.max(monthlyLimit - generations, 0);
 
     return {
@@ -228,7 +240,8 @@ export class TryOnUsageService {
         monthlyLimit !== null &&
         generations < monthlyLimit &&
         (generations >= monthlyLimit * WARN_AT_FRACTION || (remaining ?? 0) <= WARN_WHEN_REMAINING),
-      overLimit: monthlyLimit !== null && generations >= monthlyLimit
+      overLimit: switchedOff || (monthlyLimit !== null && generations >= monthlyLimit),
+      switchedOff
     };
   }
 
@@ -246,6 +259,7 @@ export class TryOnUsageService {
    */
   async assertWithinLimit(clientId: string, service: TryOnService = 'CATALOG_TRYON') {
     const usage = await this.summary(clientId, undefined, service);
+    if (usage.switchedOff) throw switchedOffError(service);
     if (usage.overLimit) {
       throw Object.assign(
         new Error(
@@ -256,6 +270,22 @@ export class TryOnUsageService {
       );
     }
     return usage;
+  }
+
+  /** Refuses when ScaleEzy switched this off. For work that uses none of the allowance, such as product photos alone. */
+  async assertSwitchedOn(clientId: string, service: TryOnService = 'CATALOG_TRYON') {
+    const row = await prisma.clientServiceLimit.findUnique({ where: { uq_client_service_limit: { clientId, service } }, select: { switchedOff: true } });
+    if (row?.switchedOff) throw switchedOffError(service);
+  }
+
+  /** On or off for one shop. Its limit is not touched, so on again means exactly as before. */
+  async setSwitch(clientId: string, on: boolean, updatedByAdmin: string, service: TryOnService = 'CATALOG_TRYON') {
+    await prisma.clientServiceLimit.upsert({
+      where: { uq_client_service_limit: { clientId, service } },
+      create: { clientId, service, monthlyLimit: null, switchedOff: !on, updatedByAdmin },
+      update: { switchedOff: !on, updatedByAdmin }
+    });
+    return this.summary(clientId, undefined, service);
   }
 
   /** Daily usage for a client, for the console's chart, with the same catalog/colour split. */
@@ -318,19 +348,24 @@ export class TryOnUsageService {
       prisma.user.findMany({ distinct: ['clientId'], select: { clientId: true } }),
       prisma.clientSettings.findMany({ select: { clientId: true, businessName: true } }),
       prisma.platformClient.findMany({ select: { clientId: true, name: true } }),
-      prisma.tryOnUsage.findMany({ where: { service: 'CATALOG_TRYON', day: { startsWith: month } }, select: { clientId: true, day: true, completed: true, failed: true, shotsCompleted: true } }),
-      prisma.clientServiceLimit.findMany({ where: { service: 'CATALOG_TRYON' }, select: { clientId: true, monthlyLimit: true } }),
+      prisma.tryOnUsage.findMany({ where: { service: { in: ['CATALOG_TRYON', 'SHOPPER_TRYON'] }, day: { startsWith: month } }, select: { clientId: true, service: true, day: true, completed: true, failed: true, shotsCompleted: true } }),
+      prisma.clientServiceLimit.findMany({ where: { service: { in: ['CATALOG_TRYON', 'SHOPPER_TRYON'] } }, select: { clientId: true, service: true, monthlyLimit: true, switchedOff: true } }),
       this.newShopDefault()
     ]);
-    const limitOf = new Map(limits.map(l => [l.clientId, l.monthlyLimit]));
+    const setOf = new Map(limits.map(l => [`${l.service} ${l.clientId}`, l]));
     const nameOf = (id: string) => settings.find(s => s.clientId === id)?.businessName || clients.find(c => c.clientId === id)?.name || id;
     const list = tenants.map(({ clientId }) => {
       const name = nameOf(clientId);
-      const mine = rows.filter(r => r.clientId === clientId), sum = (f: (r: typeof rows[number]) => number) => mine.reduce((t, r) => t + f(r), 0);
-      const used = countedOf('CATALOG_TRYON', sum(r => r.completed), sum(r => r.failed)), limit = limitOf.get(clientId) ?? null;
+      const theirs = rows.filter(r => r.clientId === clientId);
+      const mine = theirs.filter(r => r.service === 'CATALOG_TRYON'), sum = (f: (r: typeof rows[number]) => number) => mine.reduce((t, r) => t + f(r), 0);
+      const used = countedOf('CATALOG_TRYON', sum(r => r.completed), sum(r => r.failed)), set = setOf.get(`CATALOG_TRYON ${clientId}`), limit = set?.monthlyLimit ?? null;
+      const tried = theirs.filter(r => r.service === 'SHOPPER_TRYON'), tryOn = setOf.get(`SHOPPER_TRYON ${clientId}`);
       return {
         clientId, name, used, limit, left: limit === null ? null : Math.max(limit - used, 0),
-        productPhotos: sum(r => r.shotsCompleted), failed: sum(r => r.failed), failedToday: sum(r => (r.day === today ? r.failed : 0))
+        productPhotos: sum(r => r.shotsCompleted), failed: sum(r => r.failed), failedToday: sum(r => (r.day === today ? r.failed : 0)),
+        on: !set?.switchedOff,
+        // A shopper's try-on counts its failures too, as the limit does.
+        tryOn: { used: tried.reduce((t, r) => t + countedOf('SHOPPER_TRYON', r.completed, r.failed), 0), limit: tryOn?.monthlyLimit ?? null, on: !tryOn?.switchedOff }
       };
     });
     // The busiest first; a shop that has made nothing, by name.

@@ -520,10 +520,13 @@ export class PhotoJobRunner {
 
     // Checked before anything is started, so a shop out of allowance is told rather than charged.
     try {
-      if (!shotsOnly) await tryOnUsageService.assertWithinLimit(job.clientId);
+      await (shotsOnly ? tryOnUsageService.assertSwitchedOn(job.clientId) : tryOnUsageService.assertWithinLimit(job.clientId));
     } catch (err: any) {
       // 30 Nov 2026: the allowance used up is waited out (looked at every hour), never an ending the shop must retry.
-      if (await waitAgain("This month's photo allowance for your shop is used up. It is made by itself once ScaleEzy raises it.", 60 * 60_000, err?.message ?? err, 'LIMIT')) return;
+      const waits = err?.switchedOff
+        ? 'Making photos is switched off for your shop. It is made by itself once ScaleEzy switches it on.'
+        : "This month's photo allowance for your shop is used up. It is made by itself once ScaleEzy raises it.";
+      if (await waitAgain(waits, 60 * 60_000, err?.message ?? err, 'LIMIT')) return;
       await fail(safeMessage(err?.message, 'This shop has used its picture generations for the month.'), err?.message ?? err,
         { code: 'LIMIT', httpStatus: err?.statusCode });
       return;

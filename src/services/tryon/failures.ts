@@ -63,17 +63,22 @@ export function reasonOf(f: { httpStatus: number | null; code: string | null; er
   return [f.httpStatus, f.code, short].filter(Boolean).join(' · ');
 }
 
-export async function listTryOnFailures(opts: { service?: string; clientId?: string; days?: number; limit?: number } = {}, now = new Date()) {
+export async function listTryOnFailures(opts: { service?: string; clientId?: string; days?: number; limit?: number; page?: number; q?: string; shops?: string[] } = {}, now = new Date()) {
   const days = Math.min(Math.max(Number(opts.days) || 7, 1), KEEP_DAYS);
   const since = new Date(now.getTime() - days * 86_400_000);
   const where = {
     createdAt: { gte: since },
     ...(opts.service ? { service: opts.service } : {}),
-    ...(opts.clientId ? { clientId: opts.clientId } : {})
+    ...(opts.clientId ? { clientId: opts.clientId } : {}),
+    ...(opts.q ? { OR: [{ clientId: { contains: opts.q, mode: 'insensitive' as const } }, { clientId: { in: opts.shops ?? [] } }] } : {})
   };
+  const take = Math.min(Math.max(Math.floor(Number(opts.limit)) || 200, 1), 500);
+  const total = await prisma.tryOnFailure.count({ where });
+  // The page asked for, or the last one there is.
+  const skip = (Math.min(Math.max(opts.page ?? 1, 1), Math.max(1, Math.ceil(total / take))) - 1) * take;
   const hourAgo = new Date(now.getTime() - 3_600_000), dayAgo = new Date(now.getTime() - 86_400_000);
   const [rows, lastDay, lastHour] = await Promise.all([
-    prisma.tryOnFailure.findMany({ where, orderBy: { createdAt: 'desc' }, take: Math.min(Math.max(Math.floor(Number(opts.limit)) || 200, 1), 500) }),
+    prisma.tryOnFailure.findMany({ where, orderBy: { createdAt: 'desc' }, skip, take }),
     prisma.tryOnFailure.findMany({ where: { createdAt: { gte: dayAgo } }, select: { service: true, clientId: true, httpStatus: true, code: true, error: true } }),
     prisma.tryOnFailure.findMany({ where: { createdAt: { gte: hourAgo } }, select: { clientId: true, httpStatus: true, code: true, error: true } })
   ]);
@@ -88,6 +93,7 @@ export async function listTryOnFailures(opts: { service?: string; clientId?: str
   const jobIds = [...new Set(rows.map(r => r.jobId).filter((id): id is string => !!id))];
   const kinds = new Map((jobIds.length ? await prisma.photoJob.findMany({ where: { id: { in: jobIds } }, select: { id: true, kind: true } }) : []).map(j => [j.id, j.kind]));
   return {
+    total,
     rows: rows.map(r => ({ ...r, jobKind: r.jobId ? kinds.get(r.jobId) ?? null : null })),
     lastDay: {
       total: lastDay.length,

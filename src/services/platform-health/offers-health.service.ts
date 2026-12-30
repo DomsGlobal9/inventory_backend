@@ -78,7 +78,8 @@ export class OffersHealthService {
       prisma.shopifyOrderInbox.count({ where: { resolvedAt: null, clientId: null } }),
       prisma.role.findMany({
         where: { name: { in: builtIn.map(r => r.name) } },
-        select: { clientId: true, name: true, permissions: { select: { permission: { select: { key: true } } } } }
+        // Only the offer permissions: reading every permission of every role took most of the page's time.
+        select: { clientId: true, name: true, permissions: { where: { permission: { key: { startsWith: 'offer:' } } }, select: { permission: { select: { key: true } } } } }
       })
     ]);
 
