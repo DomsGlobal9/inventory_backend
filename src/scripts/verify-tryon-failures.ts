@@ -87,9 +87,9 @@ async function main() {
 
   console.log('\nD2. COLOUR PHOTOS ARE NAMED AS SUCH, AND THE MENU CAN ASK FOR ONE ROW');
   // A real job row so the list can look its kind up. FAILED, so no worker anywhere will claim it.
-  // productId must be a real product; the demo help-shop lends one. The job stays under the
+  // productId must be a real product; whichever is there lends one. The job stays under the
   // throwaway shop id, so no shop's screen lists it, and it is deleted at the end.
-  const lent = await prisma.product.findFirst({ where: { clientId: 'lakshmi-silks-demo-helpshop-1791264977589' }, select: { id: true } });
+  const lent = await prisma.product.findFirst({ select: { id: true } });
   const colourJob = await prisma.photoJob.create({ data: { ...job, productId: lent!.id, id: undefined, kind: 'COLOUR', status: 'FAILED', jobKey: 'colour-Red', createdAt: undefined, updatedAt: undefined } as any });
   recordTryOnFailure({ clientId: T, service: 'CATALOG_TRYON', place: 'PHOTO_JOB', code: 'STUDIO_ERROR', error: 'colour run failed', jobId: colourJob.id });
   await settle();

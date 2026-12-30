@@ -33,6 +33,7 @@ const ROUTES: { method: string; pattern: RegExp; action: string; targetType: str
   { method: 'POST',   pattern: /^\/clients\/([^/]+)\/service-keys$/, action: 'SET_SERVICE_KEY',               targetType: 'CLIENT' },
   { method: 'DELETE', pattern: /^\/clients\/([^/]+)\/service-keys$/, action: 'REVOKE_SERVICE_KEY',            targetType: 'CLIENT' },
   { method: 'PATCH',  pattern: /^\/clients\/([^/]+)\/tryon-limit$/,  action: 'SET_TRYON_LIMIT',               targetType: 'CLIENT' },
+  { method: 'PUT',    pattern: /^\/clients\/([^/]+)\/tryon-switch$/, action: 'SET_TRYON_SWITCH',              targetType: 'CLIENT' },
   { method: 'POST',   pattern: /^\/sessions\/([^/]+)\/end$/,         action: 'END_ASSUMED_SESSION',           targetType: 'SESSION' },
   { method: 'POST',   pattern: /^\/platform-admins$/,                action: 'CREATE_PLATFORM_ADMIN',         targetType: 'PLATFORM_ADMIN' },
   { method: 'PATCH',  pattern: /^\/platform-admins\/([^/]+)\/status$/,   action: 'SET_PLATFORM_ADMIN_STATUS',     targetType: 'PLATFORM_ADMIN' },

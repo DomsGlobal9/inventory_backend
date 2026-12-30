@@ -3509,6 +3509,9 @@ model ClientServiceLimit {
   /// Generations per calendar month. Null is unlimited.
   monthlyLimit Int? @map("monthly_limit")
 
+  /// Switched off by ScaleEzy: nothing is made, whatever the limit says. The limit stays, for when it is on again.
+  switchedOff Boolean @default(false) @map("switched_off")
+
   updatedByAdmin String   @map("updated_by_admin")
   updatedAt      DateTime @updatedAt @map("updated_at")
   createdAt      DateTime @default(now()) @map("created_at")
@@ -5675,6 +5678,19 @@ model CustomerErasure {
 }
 
 /// A boutique (CRM-B tenant) that uses this shop's products and stock (PLAN-boutique-sync.md).
+/// What was on when ScaleEzy switched this client off (30 Dec 2026): switching it on brings back exactly that. A person
+/// the shop had switched off itself, a till it had paused, an online shop it had closed all stay as the shop left them.
+model ClientPause {
+  clientId    String   @id @map("client_id")
+  people      String[] @default([])
+  /// [{ id, status }]: the tills and websites that were working.
+  connections Json     @default("[]")
+  shopWasOpen Boolean  @default(false) @map("shop_was_open")
+  pausedAt    DateTime @default(now()) @map("paused_at")
+
+  @@map("client_pauses")
+}
+
 model BoutiqueLink {
   clientId   String    @id @map("client_id")
   tenant     String    @unique

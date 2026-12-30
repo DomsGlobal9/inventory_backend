@@ -85,6 +85,8 @@ export async function checkShop(clientId: string, opts: { oldKeyUsed?: boolean; 
   const off = (m: string) => recorded.some(r => r.module === m && !r.on);
   const boutiqueOn = recorded.some(r => r.module === 'boutique' && r.on);
   if (off('pos') || (off('inventory') && !boutiqueOn)) return { clientId, action: 'skipped', why: 'POS is switched off, or this client keeps no data in Inventory' };
+  // Its key was stopped on purpose (30 Dec 2026): a till still calling must not talk itself back on.
+  if (await prisma.clientPause.findUnique({ where: { clientId }, select: { clientId: true } })) return { clientId, action: 'skipped', why: 'ScaleEzy switched this client off' };
   const finding = await diagnose(clientId, now, opts.oldKeyUsed);
   if (!finding) return { clientId, action: 'healthy' };
 

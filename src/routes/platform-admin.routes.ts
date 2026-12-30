@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { verifyPlatformAdmin } from '../middleware/platform-admin.middleware';
 import { links, LinkRuleError } from '../services/links';
 import * as platformWhatsApp from '../services/whatsapp/platform';
-import { listTryOnFailures, tryOnUsageService } from '../services/tryon';
+import { tryOnUsageService } from '../services/tryon';
 import { WhatsAppServiceError } from '../services/whatsapp/client';
 import {
   login,
@@ -34,8 +34,12 @@ import {
   revokeClientServiceKey,
   getClientTryOnUsage,
   setClientTryOnLimit,
+  setClientTryOnSwitch,
   getOffersHealth,
-  getTillHealth
+  getTillHealth,
+  getStockHealth, getPhotoLimits,
+  getCrmClients,
+  getTryOnFailures
 } from '../controllers/platform-admin.controller';
 import { readOnboardingForm } from '../controllers/platform-admin.controller';
 import { platformAdminService } from '../services/platform-admin.service';
@@ -260,12 +264,9 @@ consoleRouter.delete('/clients/:clientId/service-keys', revokeClientServiceKey);
 // Usage against allowance, and setting that allowance.
 consoleRouter.get('/clients/:clientId/tryon-usage', getClientTryOnUsage);
 consoleRouter.patch('/clients/:clientId/tryon-limit', setClientTryOnLimit);
+consoleRouter.put('/clients/:clientId/tryon-switch', setClientTryOnSwitch);
 // Every shop's photo limit on one page, and what a new shop starts with (10 Dec 2026).
-consoleRouter.get('/photo-limits', async (_req, res, next) => {
-  try {
-    res.json({ success: true, data: await tryOnUsageService.everyShop() });
-  } catch (e) { next(e); }
-});
+consoleRouter.get('/photo-limits', getPhotoLimits);
 consoleRouter.patch('/photo-limits/new-shops', async (req, res) => {
   try {
     const raw = req.body?.monthlyLimit, limit = raw === null || raw === '' ? null : Number(raw);
@@ -283,15 +284,12 @@ consoleRouter.post('/platform-admins/:id/password', resetPlatformAdminPassword);
 consoleRouter.get('/audit-log', listAuditLog);
 consoleRouter.get('/client-errors', listClientErrors);
 // Try-on failures with the far end's real words (shops only ever see a friendly sentence).
-consoleRouter.get('/tryon-failures', async (req, res, next) => {
-  try {
-    const q = req.query as Record<string, string | undefined>;
-    res.json({ success: true, data: await listTryOnFailures({ service: q.service || undefined, clientId: q.clientId || undefined, days: Number(q.days) || 7, limit: Number(q.limit) || undefined }) });
-  } catch (e) { next(e); }
-});
+consoleRouter.get('/tryon-failures', getTryOnFailures);
 // Offers and Shopify across every shop: copies failing, orders waiting, codes run out. Read only.
 consoleRouter.get('/offers-health', getOffersHealth);
 consoleRouter.get('/till-health', getTillHealth);
+consoleRouter.get('/stock-health', getStockHealth);
+consoleRouter.get('/crm-clients', getCrmClients);
 // Support messages as they are written, for every shop.
 consoleRouter.get('/live', consoleLive);
 consoleRouter.get('/support-tickets', listSupportTickets);

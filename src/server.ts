@@ -18,6 +18,7 @@ void tuneSharp();
 import cors from 'cors';
 import { env } from './config/env';
 import { requestLogger } from './middleware/request-logger';
+import superAdminDoor from './routes/super-admin-door.routes';
 import { linkHostGate, linkPathRouter } from './routes/link-open.routes';
 import { shopV1Gate } from './routes/shop-v1.gate';
 import shopPublicRoutes from './routes/shop-public.routes';
@@ -65,6 +66,9 @@ app.use(realClientIp);
 
 // Global Middleware
 app.use(helmet()); // HTTP Security Headers
+
+// ScaleEzy Super Admin's private, signed door. Ahead of everything a browser needs: it reads the raw body itself.
+app.use('/api/internal/superadmin', superAdminDoor);
 
 // Short links. On go.scaleezy.com nothing else of this server is reachable; elsewhere /l/<code>.
 // Ahead of CORS, cookies and body parsing: opening a link needs none of them.

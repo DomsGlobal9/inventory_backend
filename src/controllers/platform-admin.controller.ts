@@ -11,6 +11,8 @@ import { tryOnUsageService } from '../services/tryon';
 import { catalogChargesFor } from '../services/tryon';
 import { authCookieOptions, platformAdminCookieOptions, clearCookieOptions } from '../lib/cookies';
 import { respondWithError } from '../utils/respondWithError';
+import * as lists from '../services/platform-lists';
+import { listTryOnFailures } from '../services/tryon';
 
 const cookieOptions = platformAdminCookieOptions;
 
@@ -83,6 +85,21 @@ export const session = async (req: Request, res: Response) => {
   const admin = (req as any).platformAdmin;
   res.json({ success: true, authenticated: true, admin });
 };
+
+/** A list: whole when no page is asked for (the old Console), one page when one is. */
+const listed = (whole: () => Promise<unknown>, paged: (ask: lists.PageAsk, req: Request) => Promise<{ rows: unknown; meta: unknown; summary?: unknown }>, message: string) =>
+  async (req: Request, res: Response) => {
+    try {
+      const asked = lists.pageQuery.safeParse(req.query);
+      if (!asked.success) return res.status(400).json({ success: false, message: 'This page of the list could not be read. Open the page again.' });
+      const { page } = asked.data;
+      if (page === undefined) return res.json({ success: true, data: await whole() });
+      const { rows, ...rest } = await paged({ ...asked.data, page }, req);
+      return res.json({ success: true, data: rows, ...rest });
+    } catch (error) {
+      return respondWithError(res, error, { status: 500, message });
+    }
+  };
 
 export const listClients = async (_req: Request, res: Response) => {
   try {
@@ -193,56 +210,23 @@ export const endAssumedSession = async (req: Request, res: Response) => {
   }
 };
 
-export const listAuditLog = async (_req: Request, res: Response) => {
-  try {
-    const log = await platformAdminService.listAuditLog();
-    res.json({ success: true, data: log });
-  } catch (error) {
-    return respondWithError(res, error, { status: 500, message: 'Failed to load audit log' });
-  }
-};
+export const listAuditLog = listed(() => platformAdminService.listAuditLog(), lists.activityPage, 'Failed to load audit log');
 
 /** Offers and Shopify across every shop, worst first. Read only. */
-export const getOffersHealth = async (_req: Request, res: Response) => {
-  try {
-    const data = await offersHealthService.overview();
-    res.json({ success: true, data });
-  } catch (error) {
-    return respondWithError(res, error, { status: 500, message: 'Failed to load offers and Shopify health' });
-  }
-};
+export const getOffersHealth = listed(() => offersHealthService.overview(), lists.offersPage, 'Failed to load offers and Shopify health');
 
-export const getTillHealth = async (_req: Request, res: Response) => {
-  try {
-    res.json({ success: true, data: await tillHealthService.overview() });
-  } catch (error) {
-    return respondWithError(res, error, { status: 500, message: 'Failed to load till link health' });
-  }
-};
+export const getTillHealth = listed(() => tillHealthService.overview(), lists.tillsPage, 'Failed to load till link health');
 
-export const listClientErrors = async (_req: Request, res: Response) => {
-  try {
-    const errors = await platformAdminService.listClientErrors();
-    res.json({ success: true, data: errors });
-  } catch (error) {
-    return respondWithError(res, error, { status: 500, message: 'Failed to load client errors' });
-  }
-};
+export const listClientErrors = listed(() => platformAdminService.listClientErrors(), lists.errorsPage, 'Failed to load client errors');
 
-export const listSupportTickets = async (_req: Request, res: Response) => {
-  try {
-    const tickets = await platformAdminService.listAllSupportTickets();
-    res.json({ success: true, data: tickets });
-  } catch (error) {
-    return respondWithError(res, error, { status: 500, message: 'Failed to load support tickets' });
-  }
-};
+export const listSupportTickets = listed(() => platformAdminService.listAllSupportTickets(), lists.ticketsPage, 'Failed to load support tickets');
 
 export const getSupportTicket = async (req: Request, res: Response) => {
   try {
     const ticket = await platformAdminService.getSupportTicket(req.params.id as string);
     if (!ticket) return res.status(404).json({ success: false, message: 'Ticket not found' });
-    res.json({ success: true, data: ticket });
+    const [named] = await lists.withShopNames([ticket]);
+    res.json({ success: true, data: named });
   } catch (error) {
     return respondWithError(res, error, { status: 500, message: 'Failed to load ticket' });
   }
@@ -510,6 +494,21 @@ export const getClientTryOnUsage = async (req: Request, res: Response) => {
   }
 };
 
+/** Making photos (CATALOG_TRYON) or the customers' Try-On (SHOPPER_TRYON), on or off for one shop. The limit is kept. */
+export const setClientTryOnSwitch = async (req: Request, res: Response) => {
+  const { on, service: asked } = req.body ?? {};
+  if (asked !== undefined && !KEYED_SERVICES.includes(asked)) return res.status(400).json({ success: false, message: 'Say which service to switch.' });
+  if (typeof on !== 'boolean') return res.status(400).json({ success: false, message: 'Say whether it is on or off.' });
+  try {
+    const clientId = String(req.params.clientId), service = asKeyedService(req.body?.service);
+    res.locals.auditTargetLabel = `${clientId}: ${service === 'SHOPPER_TRYON' ? 'Try-On' : 'making photos'} ${on ? 'on' : 'off'}`;
+    const data = await tryOnUsageService.setSwitch(clientId, on, (req as any).platformAdmin?.email ?? 'unknown admin', service);
+    res.json({ success: true, data });
+  } catch (error: any) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.statusCode ? error.message : 'That could not be saved just now. Please try again.' });
+  }
+};
+
 /** Sets a client's monthly allowance. An empty or null value means unlimited. */
 export const setClientTryOnLimit = async (req: Request, res: Response) => {
   try {
@@ -529,3 +528,19 @@ export const setClientTryOnLimit = async (req: Request, res: Response) => {
     res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to set the limit' });
   }
 };
+
+/** Open stock alerts per shop, a page at a time. */
+export const getStockHealth = listed(async () => (await lists.stockPage({ page: 1, pageSize: 100_000, q: '', show: 'all' })).rows, lists.stockPage, 'Failed to load stock health');
+
+/** Try-on failures with the far end's real words (shops only ever see a friendly sentence). */
+export const getTryOnFailures = (req: Request, res: Response) => {
+  const q = req.query as Record<string, string | undefined>;
+  const more = { service: q.service || undefined, clientId: q.clientId || undefined, days: Number(q.days) || 7 };
+  return listed(() => listTryOnFailures({ ...more, limit: Number(q.limit) || undefined }), ask => lists.failuresPage(ask, more), 'Failed to load try-on failures')(req, res);
+};
+
+/** What each shop used of its photo sets and try-ons this month, and how many it may use. */
+export const getPhotoLimits = listed(() => tryOnUsageService.everyShop(), lists.photosPage, 'Failed to load the photo limits');
+
+/** The clients with CRM, and whether CRM has answered for each. */
+export const getCrmClients = listed(async () => (await lists.crmPage({ page: 1, pageSize: 100_000, q: '', show: 'all' })).rows, lists.crmPage, 'Failed to load the CRM clients');

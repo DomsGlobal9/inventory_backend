@@ -489,6 +489,34 @@ export const appOpen = async (req: Request, res: Response) => {
   }
 };
 
+/** ScaleEzy support opened this shop from Super Admin (services/super-admin): the ticket becomes this browser's sign-in, for the visit. */
+export const visitEnter = async (req: Request, res: Response) => {
+  try {
+    const { enterVisit } = await import('../services/super-admin');
+    const out = await enterVisit(req.body?.ticket, req.body?.verifier);
+    if (!out || !(await sessionForToken(out.token))) return res.status(410).json({ success: false, reason: 'ticket_expired', message: APP_SAY.expired });
+    res.cookie('token', out.token, authCookieOptions);
+    res.json({ success: true, data: out.visit });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'The shop could not be opened just now. Please try again.' });
+  }
+};
+
+/** The end of that visit: the sign-in stops working everywhere, and the shop's record says how long it lasted. */
+export const visitLeave = async (req: Request, res: Response) => {
+  try {
+    const signIn = (req as any).user?.signIn;
+    if (signIn?.viaConsole) {
+      await endSignIn(signIn);
+      await prisma.platformAdminSession.updateMany({ where: { id: signIn.id, endedAt: null }, data: { endedAt: new Date() } });
+      res.clearCookie('token', clearCookieOptions);
+    }
+    res.json({ success: true });
+  } catch (error: any) {
+    return respondWithError(res, error, { status: 500, message: 'The visit could not be ended just now. Please try again.' });
+  }
+};
+
 /**
  * Lets a Super Admin change their OWN password.
  *

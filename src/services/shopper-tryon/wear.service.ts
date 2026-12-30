@@ -84,11 +84,10 @@ export async function wearIt(params: {
   try {
     await tryOnUsageService.assertWithinLimit(clientId, 'SHOPPER_TRYON');
   } catch (e: any) {
+    const usedUp = e?.statusCode === 429 && !e.switchedOff;
     throw new TryOnWearError(
-      e?.statusCode === 429
-        ? 'This shop has used all its try-ons for now.'
-        : 'Try-on is not available just now.',
-      e?.statusCode === 429 ? 429 : 503
+      usedUp ? 'This shop has used all its try-ons for now.' : 'Try-on is not available just now.',
+      usedUp ? 429 : 503
     );
   }
 

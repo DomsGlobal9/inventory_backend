@@ -15,7 +15,7 @@ export const appUrls = (base: string) => ({
   inventory: `${base}/dashboard`,
   pos: (process.env.POS_APP_URL || 'https://pos.scaleezy.com').replace(/\/+$/, ''),
   // CRM's own address (CRM, 26 Nov: the root; it shows its sign-in, the same ScaleEzy email and password).
-  crm: (process.env.CRM_APP_URL || 'https://scaleezy-crm-frontend.vercel.app').replace(/\/+$/, '') || null
+  crm: (process.env.CRM_APP_URL || 'https://crm.scaleezy.com').replace(/\/+$/, '') || null
 });
 
 /** What each module is, how to open it, and the first thing to do, in the owner's words. */

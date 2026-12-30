@@ -34,7 +34,14 @@ const sha = (s: string, as: 'hex' | 'base64url') => crypto.createHash('sha256').
 const B64 = /^[A-Za-z0-9_-]{43}$/;
 export const isChallenge = (c: unknown): c is string => typeof c === 'string' && B64.test(c);
 
-export async function makeTicket(input: { app: TicketApp; challenge: string; user: { id: string; clientId: string }; sessionVersion: number; signIn: SignIn }): Promise<string> {
+type TicketInput = { challenge: string; user: { id: string; clientId: string }; sessionVersion: number; signIn: SignIn };
+/** A shop opened by ScaleEzy support from Super Admin (services/super-admin). Its own kind: no app can use one, nor it theirs. */
+const SUPPORT = 'support';
+export const makeSupportTicket = (input: TicketInput) => makeAny({ ...input, app: SUPPORT });
+export const takeSupportTicket = (ticket: unknown, verifier: unknown) => takeAny(SUPPORT, ticket, verifier);
+
+export const makeTicket = (input: TicketInput & { app: TicketApp }): Promise<string> => makeAny(input);
+async function makeAny(input: { app: TicketApp | typeof SUPPORT; challenge: string; user: { id: string; clientId: string }; sessionVersion: number; signIn: SignIn }): Promise<string> {
   const ticket = crypto.randomBytes(32).toString('base64url');
   await prisma.signInTicket.create({
     data: {
@@ -48,7 +55,8 @@ export async function makeTicket(input: { app: TicketApp; challenge: string; use
 }
 
 /** Take a ticket: gone whatever the answer is, so it can never be tried twice. Null = used, too old, or not for this app or browser. */
-export async function takeTicket(app: TicketApp, ticket: unknown, verifier: unknown) {
+export const takeTicket = (app: TicketApp, ticket: unknown, verifier: unknown) => takeAny(app, ticket, verifier);
+async function takeAny(app: TicketApp | typeof SUPPORT, ticket: unknown, verifier: unknown) {
   if (typeof ticket !== 'string' || typeof verifier !== 'string' || !B64.test(ticket) || !B64.test(verifier)) return null;
   const rows = await prisma.$queryRaw<{ app: string; challenge: string; userId: string; clientId: string; sessionVersion: number; signInId: string; signInUntil: Date; expiresAt: Date }[]>`
     DELETE FROM sign_in_tickets WHERE id = ${sha(ticket, 'hex')}

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthService } from '../services/auth.service';
 import { prisma } from '../lib/prisma';
+import { isProven } from '../services/super-admin/proven';
 
 export interface PlatformAdminIdentity {
   id: string;
@@ -20,6 +21,8 @@ export async function adminStillHere(req: Request): Promise<boolean> {
 // a platform admin is not a `User` row and carries no `clientId`, so it must never be
 // able to fall through into tenant-scoped routes via this cookie.
 export const verifyPlatformAdmin = async (req: Request, res: Response, next: NextFunction) => {
+  // Super Admin's signed call (routes/super-admin-door.routes.ts): it has checked the person, and named them.
+  if (isProven(req)) return next();
   try {
     const token = req.cookies?.platform_admin_token;
 

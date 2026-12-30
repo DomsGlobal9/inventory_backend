@@ -28,6 +28,11 @@ const PART_ORDER = ['pallu', 'border', 'work'];
 const partRank = (slot?: string | null) => { const i = PART_ORDER.indexOf(slot ?? ''); return i < 0 ? PART_ORDER.length : i; };
 
 /** A colour a job could not be made for, and why -- in words the shop is shown as written. */
+/** The allowance is used up, or ScaleEzy switched photo making off: what the shop reads beside a job that waits. */
+const whyPaused = (e: { switchedOff?: boolean }) => (e?.switchedOff
+  ? 'Making photos is switched off for your shop. Please contact ScaleEzy.'
+  : "This month's photo allowance for your shop is used up.");
+
 export interface Refusal { colour: string; why: string; }
 
 export interface EnqueueRequest {
@@ -223,7 +228,9 @@ export class PhotoJobQueue {
    * for its key; product photos only against ScaleEzy's limit. null = not reached.
    */
   async limitState(clientId: string): Promise<{ views: string | null; shots: string | null }> {
-    const own = await tryOnUsageService.assertWithinLimit(clientId).then(() => null, () => "This month's photo allowance for your shop is used up.");
+    const off = await tryOnUsageService.assertSwitchedOn(clientId).then(() => null, (e) => whyPaused(e));
+    if (off) return { views: off, shots: off };
+    const own = await tryOnUsageService.assertWithinLimit(clientId).then(() => null, (e) => whyPaused(e));
     const key = await catalogMonthlyLimit(clientId).catch(() => null);
     const studio = key?.reached ? "This month's photo limit is reached." : null;
     return { views: own ?? studio, shots: studio };
@@ -263,11 +270,8 @@ export class PhotoJobQueue {
      * limit was raised (Swathy's PRD-000077..085). The jobs are made and WAIT, and the shop is told they are waiting.
      */
     let paused: string | null = null;
-    if (req.kind !== 'SHOTS') {
-      await tryOnUsageService.assertWithinLimit(req.clientId).catch(() => {
-        paused = "This month's photo allowance for your shop is used up.";
-      });
-    }
+    const ask = req.kind === 'SHOTS' ? tryOnUsageService.assertSwitchedOn(req.clientId) : tryOnUsageService.assertWithinLimit(req.clientId);
+    await ask.catch((e) => { paused = whyPaused(e); });
     if (!paused) {
       const limit = await catalogMonthlyLimit(req.clientId);
       if (limit?.reached) paused = "This month's photo limit is reached.";

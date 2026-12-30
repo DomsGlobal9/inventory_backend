@@ -504,26 +504,58 @@ export class PlatformAdminService {
    * website carrying on being updated with live stock, which is the opposite of suspended.
    */
   async setClientSuspended(clientId: string, suspended: boolean) {
-    const status = suspended ? 'INACTIVE' : 'ACTIVE';
+    const result = await prisma.$transaction(async (tx) => {
+      // Two presses at once wait for each other, or the second would write down a shop that is already off.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`client-pause:${clientId}`}))`;
+      const pause = await tx.clientPause.findUnique({ where: { clientId } });
 
-    const [users, connections] = await prisma.$transaction([
-      // Suspending ends every sign-in for good, so reinstating does not revive one copied meanwhile.
-      prisma.user.updateMany({ where: { clientId }, data: suspended ? { status, sessionVersion: { increment: 1 } } : { status } }),
-      suspended
-        ? prisma.storefrontConnection.updateMany({
-            where: { clientId, status: 'ACTIVE' }, data: { status: 'DISABLED' }
-          })
-        // Reinstating deliberately does NOT switch storefronts back on. A connection may have
-        // been paused by the merchant themselves before any of this, and turning it on for
-        // them would publish stock they had chosen to stop publishing.
-        : prisma.storefrontConnection.updateMany({ where: { id: '__none__' }, data: {} })
-    ]);
+      if (suspended) {
+        const [people, connections, shop] = await Promise.all([
+          tx.user.findMany({ where: { clientId, status: 'ACTIVE' }, select: { id: true } }),
+          // A till that has not finished its first sync sells too, so it stops as well.
+          tx.storefrontConnection.findMany({ where: { clientId, status: { in: ['ACTIVE', 'PENDING_SYNC'] } }, select: { id: true, status: true } }),
+          tx.onlineShop.findFirst({ where: { clientId, isLive: true }, select: { id: true } })
+        ]);
+        const before = (pause?.connections ?? []) as { id: string; status: string }[];
+        const kept = {
+          people: [...new Set([...(pause?.people ?? []), ...people.map(p => p.id)])],
+          connections: [...before.filter(b => !connections.some(c => c.id === b.id)), ...connections],
+          shopWasOpen: !!shop || !!pause?.shopWasOpen
+        };
+        if (people.length || connections.length || shop || pause) {
+          await tx.clientPause.upsert({ where: { clientId }, create: { clientId, ...kept }, update: kept });
+        }
+        // Ends every sign-in for good, so switching on does not revive one copied meanwhile.
+        await tx.user.updateMany({ where: { id: { in: people.map(p => p.id) } }, data: { status: 'INACTIVE', sessionVersion: { increment: 1 } } });
+        await tx.storefrontConnection.updateMany({ where: { id: { in: connections.map(c => c.id) } }, data: { status: 'DISABLED' } });
+        // The shop's page says it is closed: nobody may order from, or pay, a shop whose own people cannot sign in.
+        if (shop) await tx.onlineShop.updateMany({ where: { clientId }, data: { isLive: false } });
+        return { people: people.length, connections: connections.length };
+      }
+
+      // Switched off before 30 Dec 2026, when nothing was written down: everybody comes back and the tills stay as they are.
+      if (!pause) {
+        const anyoneIn = await tx.user.count({ where: { clientId, status: 'ACTIVE' } });
+        if (anyoneIn) return { people: 0, connections: 0 };
+        return { people: (await tx.user.updateMany({ where: { clientId }, data: { status: 'ACTIVE' } })).count, connections: 0 };
+      }
+      const people = await tx.user.updateMany({ where: { clientId, id: { in: pause.people } }, data: { status: 'ACTIVE' } });
+      let connections = 0;
+      for (const c of pause.connections as { id: string; status: 'ACTIVE' | 'PENDING_SYNC' }[]) {
+        connections += (await tx.storefrontConnection.updateMany({ where: { clientId, id: c.id, status: 'DISABLED' }, data: { status: c.status } })).count;
+      }
+      if (pause.shopWasOpen) await tx.onlineShop.updateMany({ where: { clientId }, data: { isLive: true } });
+      await tx.clientPause.delete({ where: { clientId } });
+      // A module that could not be told while the client was off is told now, not at its next half hour.
+      await tx.moduleConnect.updateMany({ where: { clientId, status: 'RETRYING' }, data: { nextAttemptAt: new Date() } });
+      return { people: people.count, connections };
+    }, { timeout: 20_000 });
 
     // Suspension is the button someone presses when they want a shop out now, so the cached
     // identities of everyone in it go immediately rather than at the end of their TTL.
     forgetClientIdentities(clientId);
 
-    return { clientId, suspended, usersAffected: users.count, connectionsPaused: connections.count };
+    return { clientId, suspended, usersAffected: result.people, connectionsPaused: suspended ? result.connections : 0, connectionsBack: suspended ? 0 : result.connections };
   }
 
   /** Whether every user in a client is currently deactivated. */

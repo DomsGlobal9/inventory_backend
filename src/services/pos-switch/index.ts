@@ -95,6 +95,9 @@ async function ownerOf(clientId: string, given?: Partial<Owner> | null): Promise
   return u ? { name: u.name ?? 'Owner', email: u.email, phone: u.phone ?? null } : null;
 }
 
+/** Switched off as a whole by ScaleEzy: no key is made for it, and its own comes back when it is switched on. */
+const isPaused = async (clientId: string) => !!(await prisma.clientPause.findUnique({ where: { clientId }, select: { clientId: true } }));
+
 async function shopNameOf(clientId: string) {
   const [s, b] = await Promise.all([
     prisma.clientSettings.findUnique({ where: { clientId }, select: { businessName: true } }),
@@ -115,6 +118,7 @@ export async function status(clientId: string) {
  */
 export async function switchOn(clientId: string, by: By, givenOwner?: Partial<Owner> | null) {
   if (!posSwitchConfigured()) fail(503, 'POS is not set up here yet (POS_API_URL and Inventory\'s service key).');
+  if (await isPaused(clientId)) fail(409, 'This client is switched off. Switch the client on first.');
   const store = await tillStore(clientId);
   if (!store) fail(409, 'This shop has no store switched on. Add or switch on a store first.');
   const owner = await ownerOf(clientId, givenOwner);
@@ -143,6 +147,8 @@ export async function switchOn(clientId: string, by: By, givenOwner?: Partial<Ow
  */
 export async function connect(clientId: string, body: Record<string, any>, by: By | null) {
   if (!posSwitchConfigured()) fail(503, 'POS is not set up here yet (POS_API_URL and Inventory\'s service key).');
+  // Kept for later, not refused: it is sent again until the client is back (client-modules/connect).
+  if (await isPaused(clientId)) fail(503, 'This client is switched off. POS is told when it is switched on.');
   // The till reads items, stock and bills from Inventory while Inventory OR Boutique is on (22 Dec 2026: the Boutique
   // app keeps its data here, so a boutique with Inventory switched off keeps its till key and link; agreed with POS).
   const withInventory = Array.isArray(body.modules) && (body.modules.includes('inventory') || body.modules.includes('boutique'));

@@ -58,6 +58,10 @@ const envSchema = z.object({
 
   JWT_SECRET: z.string().min(1, "JWT_SECRET is required"),
 
+  // ScaleEzy Super Admin's key for its private door (routes/super-admin-door.routes.ts). Only on the server, the same
+  // value on both sides. Empty: the door is closed.
+  SUPERADMIN_CONSOLE_KEY: optionalStr(z.string().min(32, "SUPERADMIN_CONSOLE_KEY must have at least 32 letters")),
+
   // Used for the CORS allow-list. The localhost default is correct for dev and actively
   // wrong in production: it silently rejects every request from the deployed frontend,
   // which shows up as inexplicable browser CORS errors while curl works fine.

@@ -33,6 +33,7 @@ type Why = 'NOT_FOUND' | 'NOT_ON_SALE' | 'NO_PHOTO';
 export async function available(clientId: string): Promise<{ available: boolean; reason: 'NOT_SET_UP' | 'USED_UP' | null; message: string | null }> {
   if (!env.SHOPPER_TRYON_GATEWAY_URL || !env.SHOPPER_TRYON_APP_URL) return { available: false, reason: 'NOT_SET_UP', message: 'Try-On is not set up yet. Please contact ScaleEzy.' };
   const usage = await tryOnUsageService.summary(clientId, undefined, 'SHOPPER_TRYON');
+  if (usage.switchedOff) return { available: false, reason: 'NOT_SET_UP', message: 'Try-On is switched off for this shop. Please contact ScaleEzy.' };
   if (usage.overLimit) return { available: false, reason: 'USED_UP', message: 'This month\'s try-ons are used up. Ask ScaleEzy to raise the limit.' };
   return { available: true, reason: null, message: null };
 }

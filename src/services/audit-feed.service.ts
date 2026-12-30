@@ -99,7 +99,7 @@ export async function buildUnifiedAuditFeed(params: {
   const adminActionEvents = adminActions.map(a => ({
     id: `admin-action-${a.id}`,
     type: 'ADMIN_ACTION' as const,
-    title: `${a.adminName} (Scaleezy) ${ADMIN_ACTION_LABELS[a.action] ?? a.action.replace(/_/g, ' ').toLowerCase()}${a.targetLabel ? ` -- ${a.targetLabel}` : ''}`,
+    title: describeAdminAction(a),
     clientId: a.targetType === 'CLIENT' ? a.targetId ?? '' : '',
     actorName: a.adminName,
     timestamp: a.createdAt,
@@ -121,7 +121,7 @@ export async function buildUnifiedAuditFeed(params: {
  * user credential" and "Priya Reddy status offer". A new route that is not listed here still
  * reads as a sentence -- see areaOf -- but belongs in this list.
  */
-const ACTION_LABELS: Record<string, string> = {
+export const ACTION_LABELS: Record<string, string> = {
   // Team and sign-in
   'TEAM:MEMBERS': 'added a team member',
   'TEAM:ROLE': "changed a team member's role",
@@ -326,7 +326,7 @@ export function describeActivity(actorName: string, entityType: string, action: 
  * usually scanning it because they are worried, and "viewed a shop owner's password in plain
  * text" is the sentence that answers them -- "VIEW_PASSWORD" is not.
  */
-const ADMIN_ACTION_LABELS: Record<string, string> = {
+export const ADMIN_ACTION_LABELS: Record<string, string> = {
   VIEW_PASSWORD: "viewed a user's password in plain text",
   RESET_USER_PASSWORD: "set a new password for a user",
   ONBOARD_CLIENT: 'created a new client',
@@ -335,6 +335,7 @@ const ADMIN_ACTION_LABELS: Record<string, string> = {
   SET_SERVICE_KEY: 'issued a service key',
   REVOKE_SERVICE_KEY: 'revoked a service key',
   SET_TRYON_LIMIT: 'changed a try-on limit',
+  SET_TRYON_SWITCH: 'switched Try-On or photo making',
   ASSUME_CLIENT: "entered a client's account",
   END_ASSUMED_SESSION: 'left an assumed account',
   CREATE_PLATFORM_ADMIN: 'created another platform admin',
@@ -364,3 +365,7 @@ const ADMIN_ACTION_LABELS: Record<string, string> = {
   TURN_OFF_SHOP_APP_KEY: 'switched off a shop app key',
   TURN_ON_SHOP_APP_KEY: 'switched a shop app key back on'
 };
+
+/** One sentence for something our own team did. */
+export const describeAdminAction = (a: { adminName: string; action: string; targetLabel: string | null }) =>
+  `${a.adminName} (Scaleezy) ${ADMIN_ACTION_LABELS[a.action] ?? a.action.replace(/_/g, ' ').toLowerCase()}${a.targetLabel ? ` -- ${a.targetLabel}` : ''}`;
