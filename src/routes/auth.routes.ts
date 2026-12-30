@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { login, logout, session, updateMyProfile, changeMyPassword, logoutOtherDevices, markTourSeen, appTicket, appOpen, renewDevice, myDevices, signOutMyDevice, noticesOn, noticesOff, myNotices, chooseNotice } from '../controllers/auth.controller';
+import { login, logout, session, updateMyProfile, changeMyPassword, logoutOtherDevices, markTourSeen, appTicket, appOpen, renewDevice, myDevices, signOutMyDevice, visitEnter, visitLeave, noticesOn, noticesOff, myNotices, chooseNotice } from '../controllers/auth.controller';
 import { authenticate } from '../middleware/auth.middleware';
 import { cookieCheckOptions } from '../lib/cookies';
 
@@ -17,6 +17,9 @@ router.get('/session', authenticate, session);
 // One sign-in for Inventory and CRM (PLAN-one-login.md): a ticket to open another app, and opening Inventory with one.
 router.post('/ticket', authenticate, appTicket);
 router.post('/open', appOpen);
+// ScaleEzy support in a client's shop, from Super Admin (services/super-admin).
+router.post('/visit/enter', visitEnter);
+router.post('/visit/leave', authenticate, visitLeave);
 // The phone app (services/app-devices): signing in is /login with `device`; this keeps it signed in. No login is asked: the
 // access token has usually run out by now, and the renewal token is the proof.
 router.post('/device/renew', renewDevice);
