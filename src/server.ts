@@ -43,6 +43,7 @@ import { StorefrontDispatcherService } from './services/storefront-dispatcher.se
 
 import cookieParser from 'cookie-parser';
 import { sameSiteWrites } from './middleware/same-site-writes.middleware';
+import { isWebsiteSignIn } from './lib/websiteSignIn';
 import helmet from 'helmet';
 
 const app = express();
@@ -98,6 +99,8 @@ const appCors = cors({
   },
   credentials: true,
 });
+// The website's Log in page: its origin on the sign-in paths only (lib/websiteSignIn.ts).
+const websiteCors = cors({ origin: true, credentials: true, methods: ['GET', 'POST'] });
 
 /**
  * Try-On, scanned from a garment tag, is the one surface a DIFFERENT origin calls from a
@@ -120,7 +123,7 @@ app.use(PUBLIC_TRYON_PATH, cors({ origin: true, credentials: false }));
 // Access-Control-Allow-Origin the scoped one just set.
 app.use((req, res, next) => {
   if (req.path.startsWith(PUBLIC_TRYON_PATH)) return next();
-  return appCors(req, res, next);
+  return (isWebsiteSignIn(req) ? websiteCors : appCors)(req, res, next);
 });
 app.use(cookieParser());
 // A change made with the login cookie must come from our own app (see the middleware).

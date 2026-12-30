@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { env } from '../config/env';
+import { isWebsiteSignIn } from '../lib/websiteSignIn';
 
 /**
  * A change made with the login cookie must come from our own app.
@@ -31,7 +32,7 @@ export const sameSiteWrites = (req: Request, res: Response, next: NextFunction) 
   if (READS.has(req.method)) return next();
   const carriesCookie = !!(req.cookies?.token || req.cookies?.platform_admin_token);
   const bearer = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ');
-  if (!carriesCookie || bearer) return next();
+  if (!carriesCookie || bearer || isWebsiteSignIn(req)) return next();
 
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin : null;
   // Browsers send Origin on every cross-site POST; an older one that does not still says where the

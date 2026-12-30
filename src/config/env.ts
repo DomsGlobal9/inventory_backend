@@ -63,6 +63,9 @@ const envSchema = z.object({
   // which shows up as inexplicable browser CORS errors while curl works fine.
   FRONTEND_URL: z.string().default('http://localhost:5173'),
 
+  // The marketing website, whose Log in page may sign people in and nothing else (lib/websiteSignIn.ts).
+  WEBSITE_ORIGINS: z.string().default('https://www.scaleezy.com,https://scaleezy.com'),
+
   // The public address for Razorpay's webhooks, e.g. https://shop.scaleezy.com -- the shop host lets
   // that one path through to the API (shopHostGate), so a branded, stable address can be pasted into
   // Razorpay once. Only used to tell a shop the webhook address (Settings -> Payments). Unset, the
