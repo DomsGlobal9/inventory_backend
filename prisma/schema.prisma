@@ -6321,6 +6321,19 @@ model SignInTicket {
   @@map("sign_in_tickets")
 }
 
+/// "Forgot password": a link sent by email, good once (services/password-reset). The id is a hash of the secret in the link.
+model PasswordReset {
+  id             String   @id
+  clientId       String   @map("client_id")
+  userId         String   @map("user_id")
+  sessionVersion Int      @map("session_version")
+  expiresAt      DateTime @map("expires_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("password_resets")
+}
+
 /// A sign-in that was signed out, kept until its token would have run out anyway (services/app-switch).
 model EndedSignIn {
   id    String   @id

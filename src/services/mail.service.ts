@@ -2,6 +2,7 @@ import { env } from '../config/env';
 import { modulesChangedEmail, type ModuleName } from './mail-templates/modules';
 import { sendMail, emailConfigured, verifyMailConfiguration, SendResult } from '../lib/mailer';
 import { loginEmail, welcomeEmail } from './mail-templates/onboarding';
+import { passwordResetEmail } from './mail-templates/password-reset';
 
 /**
  * Every message this application is allowed to send.
@@ -61,6 +62,12 @@ export class MailService {
     // The link has to match who the message is for (loginEmail picks it).
     const message = loginEmail({ base: env.FRONTEND_URL.replace(/\/$/, ''), ...input });
     return sendMail({ to: input.email, subject: message.subject, text: message.text, html: message.html, kind: 'credentials' });
+  }
+
+  /** Forgot password: a link to choose a new one, for each shop this email has a login in (services/password-reset). */
+  async sendPasswordReset(input: { recipientName: string; email: string; links: { shopName: string | null; url: string }[] }): Promise<SendResult> {
+    const message = passwordResetEmail({ base: env.FRONTEND_URL.replace(/\/$/, ''), ...input });
+    return sendMail({ to: input.email, subject: message.subject, text: message.text, html: message.html, kind: 'password-reset' });
   }
 
   /**

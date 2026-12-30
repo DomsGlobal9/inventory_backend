@@ -5,6 +5,7 @@ import { AuthService } from './auth.service';
 import { forgetIdentity } from '../lib/identityCache';
 import { devicesOf, endDeviceOf } from './app-devices';
 import { encryptCredential, decryptCredential } from '../lib/credentialEncryption';
+import { newPassword } from '../lib/newPassword';
 import { buildUnifiedAuditFeed } from './audit-feed.service';
 import { mailService } from './mail.service';
 import { normalisePhone } from '../lib/phone';
@@ -410,12 +411,7 @@ export class TeamService {
     if (!target) throw Object.assign(new Error('Team member not found'), { statusCode: 404 });
 
     const finalPassword = params.customPassword || generateTempPassword();
-    const [hashed, passwordEncrypted] = await Promise.all([
-      AuthService.hashPassword(finalPassword),
-      Promise.resolve(encryptCredential(finalPassword))
-    ]);
-    // Both copies (sign-in hash and the viewable one), and every existing sign-in of theirs ends.
-    await prisma.user.update({ where: { id: params.userId }, data: { password: hashed, passwordEncrypted, sessionVersion: { increment: 1 } } });
+    await prisma.user.update({ where: { id: params.userId }, data: await newPassword(finalPassword) });
     forgetIdentity(params.userId);
 
     // The password just changed, so the holder cannot sign in until they are told the new one.

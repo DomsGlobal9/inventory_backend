@@ -5,7 +5,7 @@ import { lockedFor, recordFailure, clearFailures, loginKey, tooManyMessage } fro
 import { prisma } from '../lib/prisma';
 import { AuthService } from '../services/auth.service';
 import { authCookieOptions, clearCookieOptions } from '../lib/cookies';
-import { encryptCredential } from '../lib/credentialEncryption';
+import { newPassword as withPassword } from '../lib/newPassword';
 import { WILDCARD_PERMISSION, expandPermissions, holdsEverything } from '../config/permissions';
 import { respondWithError } from '../utils/respondWithError';
 import { forgetIdentity } from '../lib/identityCache';
@@ -541,16 +541,11 @@ export const changeMyPassword = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'The new password is the same as the current one' });
     }
 
-    // Both copies: the hash signs people in, and the encrypted copy is what Team & Users and the
-    // platform console show. The session number goes up, ending every other sign-in of this account --
-    // the reason people change a password is usually that someone else may know it.
+    // Ends every other sign-in of this account too: the reason people change a password is usually that
+    // someone else may know it.
     const changed = await prisma.user.update({
       where: { id: user.id },
-      data: {
-        password: await AuthService.hashPassword(newPassword),
-        passwordEncrypted: encryptCredential(newPassword),
-        sessionVersion: { increment: 1 }
-      }
+      data: await withPassword(newPassword)
     });
     forgetIdentity(user.id);
     recordAccountEvent({ clientId: changed.clientId, accountUserId: changed.id, actorUserId: changed.id, action: 'PASSWORD_CHANGED', ipAddress: req.ip });

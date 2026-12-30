@@ -70,7 +70,7 @@ export async function pruneAuditLogs(clientId: string): Promise<void> {
       )`;
 }
 
-export type AccountEvent = 'SIGNED_IN' | 'SIGN_IN_FAILED' | 'SIGN_IN_BLOCKED' | 'PASSWORD_CHANGED' | 'SIGNED_OUT_OTHER_DEVICES' | 'DEVICE_SIGNED_OUT' | 'DEVICE_COPIED';
+export type AccountEvent = 'SIGNED_IN' | 'SIGN_IN_FAILED' | 'SIGN_IN_BLOCKED' | 'PASSWORD_CHANGED' | 'PASSWORD_RESET' | 'SIGNED_OUT_OTHER_DEVICES' | 'DEVICE_SIGNED_OUT' | 'DEVICE_COPIED';
 
 /**
  * Records something that happened to one account. Never throws and is not awaited by callers:
@@ -110,6 +110,7 @@ const SENTENCES: Record<string, string> = {
   'ACCOUNT:SIGN_IN_FAILED': 'Someone tried to sign in as {target} with a wrong password',
   'ACCOUNT:SIGN_IN_BLOCKED': 'Someone tried to sign in as {target}, whose account is switched off',
   'ACCOUNT:PASSWORD_CHANGED': '{actor} changed their own password',
+  'ACCOUNT:PASSWORD_RESET': '{actor} chose a new password with a link sent to their email',
   'ACCOUNT:SIGNED_OUT_OTHER_DEVICES': '{actor} signed out of every other device',
   'ACCOUNT:DEVICE_SIGNED_OUT': '{actor} signed out of one of their devices',
   'ACCOUNT:DEVICE_COPIED': 'An app sign-in of {target} was used from two places, so it was ended',

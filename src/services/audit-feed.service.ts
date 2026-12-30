@@ -132,6 +132,7 @@ const ACTION_LABELS: Record<string, string> = {
   'USER_CREDENTIAL:PASSWORD_VIEW_REFUSED': "tried to view a team member's password and was refused",
   'USER:CHANGED_PASSWORD': 'changed their password',
   'ACCOUNT:PASSWORD_CHANGED': 'changed their own password',
+  'ACCOUNT:PASSWORD_RESET': 'chose a new password with a link sent to their email',
   'ACCOUNT:SIGNED_OUT_OTHER_DEVICES': 'signed out of every other device',
   'ROLE:CREATED': 'created a role',
   'ROLE:UPDATED': "changed what a role can do",
