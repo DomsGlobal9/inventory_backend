@@ -2519,6 +2519,13 @@ model SignupLead {
   modules     String[] @default([])
   sells       String?
 
+  /// Only from www.scaleezy.com: what else they asked for ("boutique", or a service by its name), their address, the page
+  /// they came from, and the number of the form, so that the same form sent twice is one lead.
+  alsoWants   String[] @default([]) @map("also_wants")
+  address     String?
+  source      String?
+  requestId   String?  @unique @map("request_id")
+
   /// Whether the phone above was proved by a code sent to it on WhatsApp.
   ///
   /// False is not the same as "fake": a lead taken while ScaleEzy's own WhatsApp was down is

@@ -62,6 +62,10 @@ const envSchema = z.object({
   // value on both sides. Empty: the door is closed.
   SUPERADMIN_CONSOLE_KEY: optionalStr(z.string().min(32, "SUPERADMIN_CONSOLE_KEY must have at least 32 letters")),
 
+  // www.scaleezy.com's key for passing on requests to join (routes/website-leads.routes.ts). The same value in the
+  // website's server settings. Empty: nothing is taken in that way.
+  WEBSITE_LEADS_KEY: optionalStr(z.string().min(32, "WEBSITE_LEADS_KEY must have at least 32 letters")),
+
   // Used for the CORS allow-list. The localhost default is correct for dev and actively
   // wrong in production: it silently rejects every request from the deployed frontend,
   // which shows up as inexplicable browser CORS errors while curl works fine.

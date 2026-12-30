@@ -8,7 +8,7 @@ import { SELLS } from '../services/shop-setup';
  * a changed list) is left out rather than losing the enquiry. Couriers carry Inventory's orders, so Logistics brings it.
  * Boutique is another team's app: it is linked from the client's page once its account exists, never asked for here.
  */
-const wantedApps = z.unknown().optional().transform(v => {
+export const wantedApps = z.unknown().optional().transform(v => {
   const asked = Array.isArray(v) ? v.slice(0, 20).map(m => String(m).trim().toLowerCase()) : [];
   return MODULES.filter(m => m !== 'boutique').filter(m => asked.includes(m) || (m === 'inventory' && asked.includes('logistics')));
 });
@@ -17,7 +17,7 @@ const wantedApps = z.unknown().optional().transform(v => {
  * Email and phone are both required: the entire purpose of a lead is that someone can be
  * reached about it, and a record with neither is not a lead, it is noise in the console.
  */
-export const createLeadSchema = z.object({
+export const contactFields = {
   companyName: z.string().trim().min(2, "Business name must be at least 2 characters").max(120),
   contactName: z.string().trim().min(2, "Your name must be at least 2 characters").max(120),
   email: z.string().trim().toLowerCase().email("Enter a valid email address").max(200),
@@ -30,6 +30,10 @@ export const createLeadSchema = z.object({
     .refine(v => (v.match(/\d/g) || []).length >= 7, "Enter a valid phone number")
     .refine(v => /^[\d\s+()-]+$/.test(v), "Phone number can only contain digits, spaces and + ( ) -"),
   message: z.string().trim().max(1000, "Message is too long").optional(),
+};
+
+export const createLeadSchema = z.object({
+  ...contactFields,
   modules: wantedApps,
   sells: z.unknown().optional().transform(v => SELLS.find(s => s === v) ?? null)
 }).transform(v => ({ ...v, sells: v.modules.includes('inventory') ? v.sells : null }));
