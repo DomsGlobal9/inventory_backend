@@ -32,15 +32,15 @@ function mayEmail(email: string): boolean {
   return true;
 }
 
-/** Emails a link to the person with this email, if there is one. In two shops: one email with a link for each shop. */
-export async function sendResetLinks(typed: string): Promise<void> {
-  const email = typed.trim().toLowerCase();
-  if (!mayEmail(email)) return;
-  const people = await prisma.user.findMany({
-    where: { email: { equals: email, mode: 'insensitive' }, status: 'ACTIVE' },
-    select: { id: true, clientId: true, name: true, email: true, sessionVersion: true }
-  });
-  if (!people.length) return;
+/** Everybody who can sign in with this email: one person per shop, nobody when there is no login or it is switched off. */
+export const peopleWithEmail = (typed: string) => prisma.user.findMany({
+  where: { email: { equals: typed.trim(), mode: 'insensitive' }, status: 'ACTIVE' },
+  select: { id: true, clientId: true, name: true, email: true, sessionVersion: true }
+});
+
+/** Emails them a link. In two shops: one email with a link for each shop. */
+export async function sendResetLinks(people: Awaited<ReturnType<typeof peopleWithEmail>>): Promise<void> {
+  if (!people.length || !mayEmail(people[0].email.trim().toLowerCase())) return;
 
   const shops = await prisma.clientSettings.findMany({ where: { clientId: { in: people.map(p => p.clientId) } }, select: { clientId: true, businessName: true } });
   const website = env.WEBSITE_ORIGINS.split(',')[0].trim().replace(/\/$/, '');

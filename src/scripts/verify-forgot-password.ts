@@ -85,11 +85,11 @@ async function main() {
     check('only a hash of the secret is kept', row.id === crypto.createHash('sha256').update(a.secrets[0]).digest('hex') && !JSON.stringify(row).includes(a.secrets[0]));
     check('it ends after 30 minutes', Math.abs(row.expiresAt.getTime() - Date.now() - 30 * 60_000) < 15_000);
     const nobody = await ask(at('nobody'), 1200);
-    check('an email nobody has: the same answer and no email', JSON.stringify(nobody.r.data) === JSON.stringify(a.r.data) && nobody.r.status === 200 && !nobody.mail);
+    check('an email nobody has: told so, and no email', nobody.r.status === 404 && nobody.r.data?.reason === 'no_login' && /No Inventory or CRM login/.test(nobody.r.data?.message) && !nobody.mail);
     for (const bad of [undefined, '', 'owner', 'a@b', { x: 1 }, 'x'.repeat(260) + '@a.co']) check(`not an email (${JSON.stringify(bad)?.slice(0, 16)}): asked to check it`, (await post('/auth/forgot-password', { email: bad })).status === 400);
     await prisma.user.update({ where: { id: stock.id }, data: { status: 'INACTIVE' as any } });
     const off = await ask(stock.email, 1200);
-    check('a login that is switched off: the same answer and no email', off.r.status === 200 && !off.mail);
+    check('a login that is switched off: told there is none, and no email', off.r.status === 404 && !off.mail);
 
     console.log('\n2. Choosing a new password');
     const fresh = `New ${S} pässword`;
@@ -160,7 +160,7 @@ async function main() {
     const allow = async (path: string, origin: string) => (await axios.options(`${BASE}${path}`, { headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' }, validateStatus: () => true })).headers['access-control-allow-origin'];
     for (const p of ['/auth/forgot-password', '/auth/reset-password']) check(`the website may call ${p}, a stranger's page may not`, await allow(p, SITE) === SITE && await allow(p, 'https://evil.example') !== 'https://evil.example');
     check('the website still may not touch anything else', await allow('/auth/me/password', SITE) !== SITE);
-    check('a browser already signed in can use it from the website', (await post('/auth/forgot-password', { email: at('nobody') }, { Cookie: cookie(now) })).status === 200);
+    check('a browser already signed in can use it from the website', (await post('/auth/forgot-password', { email: at('nobody') }, { Cookie: cookie(now) })).data?.reason === 'no_login');
   } finally {
     await prisma.passwordReset.deleteMany({ where: { clientId: { in: [shop.clientId, other.clientId] } } });
     await shop.remove(); await other.remove();
